@@ -10,7 +10,7 @@
 // and height budgets in `hooks/useSessionLayout.ts`.
 
 import { randomUUID } from "node:crypto";
-import React, { useReducer, useState, useCallback, useRef, useEffect, useMemo, useLayoutEffect, useSyncExternalStore } from "react";
+import React, { useReducer, useState, useCallback, useRef, useEffect, useMemo, useLayoutEffect } from "react";
 import {
   Box,
   Text,
@@ -52,7 +52,7 @@ import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import { loadThinkingModeFromEnv } from "../thinking-policy.ts";
 import { adaptHistoryForModel } from "../message-adapter.ts";
 import { shouldSubmitTypedModelCommand, modelCommandFromPickerInput } from "./model-command.ts";
-import { activateProfile, saveProfile } from "../profile-store.ts";
+import { activateProfile, saveProfile, removeProfile, loadProfileStoreSync } from "../profile-store.ts";
 import { createVisionPreprocessor, loadVisionConfigFromEnv } from "../preprocessors/index.ts";
 import { createAllTools, createTools } from "../tools/index.ts";
 import { type Tool } from "../tools/types.ts";
@@ -85,7 +85,11 @@ import { SubagentToolsFactory } from "./subagent-tools-factory.ts";
 import { toPersistedTodos } from "./session-serialization.ts";
 import { SessionManager } from "../session-manager.ts";
 import type { PersistedSession } from "../session-store.ts";
-import { formatMcpStatus } from "../mcp/status.ts";
+import { useMcpFailureNotice, useMcpStatus } from "./features/mcp-status/index.ts";
+import { useCopyResolvedText } from "./features/clipboard/index.ts";
+import { useTodoRunConfirmation } from "./features/todo-run-confirm/index.ts";
+import { useBgTaskBadge } from "./features/bg-task-badge/index.ts";
+import { useModelPickerDeleteConfigured } from "./features/model-profile/index.ts";
 import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
 import { GitWorkflow } from "../git/workflow.ts";
 import { BgTaskLivePanel } from "./components/BgTaskLivePanel.tsx";
@@ -100,10 +104,9 @@ import { serializeTuiModelConfig } from "./model-isolation.ts";
 
 import { TUI_COLORS as C } from "./theme.ts";
 import { createInputStore } from "./input-store.ts";
-import { PromptInput } from "./components/PromptInput.tsx";
+import { consumeEarlyInput } from "./early-input.ts";
+import { PromptArea } from "./components/PromptArea.tsx";
 import { sanitizeInput, shouldAcceptAutocompleteOnEnter, type AcMode } from "./input-utils.ts";
-import { writeClipboardText } from "./clipboard.ts";
-import { formatCopyResultNotice, resolveCopyTarget } from "./copy-text.ts";
 import { loadPlanDocument } from "../plan/index.ts";
 import { runTodos, todosRunExecutors, type TodosRunExecutors } from "./tui-core/command-runners.ts";
 import { discoverWorkspaceSkills, loadSkillNamesFromEnv } from "../skills/index.ts";
@@ -132,11 +135,11 @@ import {
   type GoalSessionContext,
   type GoalSnapshot
 } from "../goal/index.ts";
-import type { AgentSessionAppProps } from "./session/props.ts";
+import type { AgentSessionAppProps, DashboardAgentSnapshot } from "./session/props.ts";
 
 const DEFAULT_IMAGE_PROMPT = "Analyze the attached image";
 
-export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, startupSessionRequest, agentTools, allTools, agentToolsForCwd, allToolsForCwd, bgManagerForCwd, mcpStatuses, mcpTools, mcpFailure, layoutMode, writeStaticBurst, requestClearScreen, setPinnedRows, agentId, initialSessionId, initialPrompt, active, dashboardOpen, onOpenDashboard, onCloseDashboard, onSnapshot, onWorkspaceChange }: AgentSessionAppProps): React.ReactElement | null {
+export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}, startupSessionRequest, agentTools, allTools, agentToolsForCwd, allToolsForCwd, bgManagerForCwd, mcpStatuses, mcpTools, mcpFailure, layoutMode, writeStaticBurst, requestClearScreen, setPinnedRows, agentId, initialSessionId, initialPrompt, active, dashboardOpen, screenEpoch, sessionLabel, onOpenDashboard, onCloseDashboard, onSnapshot, onWorkspaceChange }: AgentSessionAppProps): React.ReactElement | null {
   bootProbe("session-render");
   const effectiveLayoutMode = layoutMode ?? resolveTuiLayoutMode();
   // Document layout shares the inline burst pipeline; only its frame policy,
@@ -212,31 +215,11 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
       return null;
     }
   }, [cwd, bgManagerForCwd]);
-  const [bgTaskCount, setBgTaskCount] = useState(0);
+  // Badge polling lives in its feature module (see src/tui/features/).
+  const { count: bgTaskCount, refresh: refreshBgTaskCount } = useBgTaskBadge(getBgManager);
   const [bgPanelOpen, setBgPanelOpen] = useState(false);
   const [pendingTodoRunPlan, setPendingTodoRunPlan] = useState<import("./state.ts").PendingTodoRunPlan | undefined>(undefined);
   const confirmedTodoRunRef = useRef<import("./state.ts").PendingTodoRunPlan | undefined>(undefined);
-  const refreshBgTaskCount = useCallback(async () => {
-    const manager = getBgManager();
-    if (!manager) return;
-    try {
-      await manager.initialize();
-      const tasks = await manager.list();
-      const count = tasks.filter((task) => task.status === "running" || task.status === "starting").length;
-      setBgTaskCount(count);
-    } catch {
-      // Count is decorative; never fail the command on a read error.
-    }
-  }, [getBgManager]);
-  // Poll while the badge is visible. The agent can start tasks without the
-  // user ever running /bg-tasks, so the first count comes from the tool-event
-  // listener below rather than from the slash command.
-  useEffect(() => {
-    const manager = getBgManager();
-    if (!manager || bgTaskCount === 0) return;
-    const timer = setInterval(() => void refreshBgTaskCount(), 1000);
-    return () => clearInterval(timer);
-  }, [bgTaskCount, getBgManager, refreshBgTaskCount]);
   // Create the subagent tool — dispatches SubagentEvents to the TUI reducer
   const subagentFactory = useLazyRef(() => new SubagentToolsFactory()).current;
   const subagentTaskRegistry = useLazyRef(() => new SubagentTaskRegistry(projectCwd)).current;
@@ -385,9 +368,18 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
   const [queuedCount, setQueuedCount] = useState(0);
   // The prompt text lives in an external store instead of component state:
   // a keystroke no longer re-renders the whole AgentSessionApp tree (feed,
-  // status bar, overlays). Only the subscribed PromptInput re-renders.
-  const inputStore = useLazyRef(() => createInputStore()).current;
-  const input = useSyncExternalStore(inputStore.subscribe, inputStore.get, inputStore.get);
+  // status bar, overlays). The live text is subscribed *locally* by the leaf
+  // components (PromptArea, Overlays) and by useAutocomplete's trigger
+  // snapshot, so a single character never re-runs this view.
+  //
+  // The first-mounted agent seeds its box with any keystrokes the user typed
+  // during the startup window (the early capture buffers them, `ink-main`
+  // stashes clean typed text via `stashEarlyInput`); later agents get "".
+  const inputStore = useLazyRef(() => createInputStore(consumeEarlyInput())).current;
+  // No top-level reactive input: the live text is read via `inputStore.get()`
+  // at the points that need it and subscribed *locally* by the leaf components
+  // (PromptArea, Overlays) and by useAutocomplete's trigger snapshot, so a
+  // single character never re-runs this view.
   const setInput = useCallback((value: string) => inputStore.set(value), [inputStore]);
   // Bump to remount the text input so ink-text-input resets cursorOffset to value.length
   // after programmatic completions (Tab @file / slash commands).
@@ -422,6 +414,17 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
   const abortControllerRef = useRef<AbortController>(new AbortController());
   /** Alias for `abortControllerRef` (keeps the long-standing `abortRef` name). */
   const abortRef = abortControllerRef;
+  // Unmount teardown: abort the in-flight turn so its LLM request, its
+  // request timers and any tool processes do not outlive this session. They
+  // keep the Node event loop alive after the UI has gone away.
+  useEffect(() => () => {
+    abortControllerRef.current.abort("session_unmounted");
+    // The background-task manager owns fs watchers and child-process pipes.
+    // Only the cwd-change effect above disposed it, so a plain unmount left
+    // them open and kept the process alive.
+    const manager = bgManagerRef.current;
+    if (manager && manager !== "unavailable" && bgManagerOwnedRef.current) manager.dispose();
+  }, []);
   const historyRef = useRef<AgentMessage[]>(createTuiAgentHistory("plan", systemPromptContext));
   const activeTodosRef = useRef(state.todoItems);
   const thinkingPolicyModeRef = useRef(loadThinkingModeFromEnv());
@@ -669,6 +672,10 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
   /** In-memory history cap: keep the conversation productive without letting the
    *  raw AgentMessage array grow past what two context windows would hold. */
   const MAX_IN_MEMORY_MESSAGES = 2_500;
+  /** Byte budget for the serialized snapshot; oversized tool-result payloads
+   *  (read outputs, logs, base64 images) dominate real session sizes, so the
+   *  tail is trimmed by bytes after the count cap. */
+  const MAX_PERSISTED_BYTES = 4_000_000;
 
   const persistSessionSnapshot = useCallback(async (messages: AgentMessage[], modelConfig?: LlmConfig) => {
     try {
@@ -676,10 +683,18 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
       const inMemory = messages.length > MAX_IN_MEMORY_MESSAGES
         ? messages.slice(-MAX_IN_MEMORY_MESSAGES)
         : messages;
-      // Write a bounded snapshot to disk.
-      const trimmed = inMemory.length > MAX_PERSISTED_MESSAGES
+      // Write a bounded snapshot to disk: cap by message count first, then by
+      // serialized size so a few huge tool results cannot inflate every
+      // checkpoint write (the serialize happens either way; this only bounds
+      // what gets written).
+      let trimmed = inMemory.length > MAX_PERSISTED_MESSAGES
         ? inMemory.slice(-MAX_PERSISTED_MESSAGES)
         : inMemory;
+      let serialized = JSON.stringify(trimmed);
+      while (serialized.length > MAX_PERSISTED_BYTES && trimmed.length > 1) {
+        trimmed = trimmed.slice(Math.floor(trimmed.length / 2));
+        serialized = JSON.stringify(trimmed);
+      }
       await getSessionManager().save({ ...sessionSnapshotFields(modelConfig), messages: trimmed });
     } catch (error) {
       dispatch({
@@ -690,48 +705,15 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     }
   }, [dispatch, getSessionManager, sessionSnapshotFields]);
 
-  const [mcpStatus, setMcpStatus] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    if (!mcpStatuses) return;
-    const refresh = () => {
-      try {
-        setMcpStatus(formatMcpStatus(mcpStatuses()));
-      } catch {
-        setMcpStatus(undefined);
-      }
-    };
-    refresh();
-    // Faster cadence while any server is still connecting: with deferred MCP
-    // startup the status bar flips from "connecting" to ready/error soon after
-    // the first frame, and a 5s wait feels broken for that transition.
-    const timer = setInterval(() => {
-      refresh();
-      const stillConnecting = mcpStatuses().some((status) => status.state === "connecting");
-      if (!stillConnecting) clearInterval(timer);
-    }, 500);
-    const settleTimer = setTimeout(() => clearInterval(timer), 30_000);
-    return () => {
-      clearInterval(timer);
-      clearTimeout(settleTimer);
-    };
-  }, [mcpStatuses]);
+  // MCP status segment lives in its feature module (see src/tui/features/).
+  const mcpStatus = useMcpStatus(mcpStatuses);
 
-  // Required-MCP failure after deferred startup: show a notice in the live UI
-  // (never a silent black-screen abort) and exit nonzero after the user sees it.
-  useEffect(() => {
-    if (!mcpFailure) return;
-    let cancelled = false;
-    void mcpFailure.promise.then((failure) => {
-      if (cancelled || !failure) return;
-      dispatch({
-        type: "ADD_NOTICE",
-        title: "MCP unavailable",
-        text: `${failure.message}\nRequired MCP servers must start before the session can run. Fix MINI_AGENT_MCP_CONFIG or mark the server optional, then restart.`,
-      });
-      exit();
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [mcpFailure, dispatch, exit]);
+  // Required-MCP failure notice also lives in the feature module.
+  useMcpFailureNotice(mcpFailure, dispatch, exit);
+
+  const handleModelPickerDeleteConfigured = useModelPickerDeleteConfigured({
+    llmRef, historyRef, setLlm, dispatch, persistSession: persistSessionSnapshot,
+  });
 
   const {
     acMode,
@@ -762,12 +744,13 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     handleAutocompleteKey,
     openModelPicker,
   } = useAutocomplete({
-    input,
+    inputStore,
     cwd,
     setInput,
     resetInputCursorToEnd,
     listSessions,
     onResumeSession: resumeSelectedSession,
+    onModelPickerDeleteConfigured: handleModelPickerDeleteConfigured,
   });
 
   // Read live acMode inside callbacks whose dependency arrays omit acMode (notably
@@ -1013,7 +996,7 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     modelCandidateCount: modelCandidates.length,
     configuredModelCandidateCount: configuredModelCandidates.length,
     profileListState,
-    input,
+    inputStore,
     pendingTodoRunPlan: Boolean(pendingTodoRunPlan),
     queuedCount,
     foregroundCommandWaiting,
@@ -1042,46 +1025,27 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     setPinnedRows?.(pinnedChromeRows);
   }, [active, pinnedChromeRows, setPinnedRows]);
 
-  const copyResolvedText = useCallback(async (target: import("./copy-text.ts").CopyTarget = "auto") => {
-    const selection = resolveCopyTarget({
-      messages: state.messages,
-      focusedIndex: state.focusedMessageIndex,
-      streamingText: state.streamingText,
-      streamingReasoning: state.streamingReasoning,
-      input,
-      target,
-    });
-    if (!selection) {
-      dispatch({ type: "ADD_NOTICE", title: "Clipboard", text: "There is no transcript to copy. Use /copy last, /copy tool, or focus a message first." });
-      return;
-    }
-    const result = await writeClipboardText(selection.text);
-    dispatch({
-      type: "ADD_NOTICE",
-      title: result.ok ? "Copied to clipboard" : "Copy failed",
-      text: result.ok
-        ? formatCopyResultNotice(selection, result.method)
-        : (result.error ?? "Unable to write to the system clipboard"),
-    });
-  }, [input, state.focusedMessageIndex, state.messages, state.streamingReasoning, state.streamingText]);
+  // /copy support lives in its feature module (see src/tui/features/).
+  const copyResolvedText = useCopyResolvedText(dispatch, {
+    messages: state.messages,
+    focusedIndex: state.focusedMessageIndex,
+    streamingText: state.streamingText,
+    streamingReasoning: state.streamingReasoning,
+    getInput: () => inputStore.get(),
+  });
 
   // ── Todo run plan confirmation ────────────────────────────────────────────
-  useInput((input, key) => {
-    const pending = pendingTodoRunPlan;
-    if (!pending) return;
-    if (input.toLowerCase() === "a" || key.return) {
-      setPendingTodoRunPlan(undefined);
-      void runTodosCommand(pending.parsed.raw, {
+  useTodoRunConfirmation(dispatch, {
+    pending: pendingTodoRunPlan,
+    clear: () => setPendingTodoRunPlan(undefined),
+    run: (plan) => {
+      void runTodosCommand(plan.parsed.raw, {
         cmd: "todos-run",
-        args: { ...pending.parsed, dryRun: false, confirm: true },
+        args: { ...plan.parsed, dryRun: false, confirm: true },
       });
-      return;
-    }
-    if (key.escape || input.toLowerCase() === "d") {
-      setPendingTodoRunPlan(undefined);
-      dispatch({ type: "ADD_NOTICE", title: "Todo runner", text: "Run cancelled." });
-    }
-  }, { isActive: active && Boolean(pendingTodoRunPlan) });
+    },
+    active,
+  });
 
   // ── keyboard handler ─────────────────────────────────────────────────────
 
@@ -1560,6 +1524,8 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     termHeight,
     cwd,
     active,
+    screenEpoch,
+    sessionLabel,
     heightCache: heightCacheRef.current,
     resizeRefreshRef,
   });
@@ -1608,6 +1574,13 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     }
   }, [dispatch, viewportContentHeight, state.scrollOffset]);
 
+  // Dashboard snapshot fan-out. The dashboard only renders the fields below,
+  // so compare them and skip the update when nothing visible changed —
+  // smooth-scroll's ~16ms SCROLL_TO cadence used to funnel every tick through
+  // `state` here and setState the root container, re-rendering all sessions.
+  const lastSnapshotRef = useRef<DashboardAgentSnapshot | undefined>(undefined);
+  const onSnapshotRef = useRef(onSnapshot);
+  onSnapshotRef.current = onSnapshot;
   useEffect(() => {
     const status = state.pendingPermission || state.pendingModeRequest ? "Needs input"
       : state.busy ? "Working"
@@ -1616,19 +1589,32 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
             : state.taskStatus === "paused" ? "Paused"
               : state.taskStatus === "completed" ? (state.goal ? "Completed" : "Idle")
                 : "Idle";
-    onSnapshot({
+    const activity = state.activeToolId
+      ? state.toolById[state.activeToolId]?.name ?? state.status
+      : state.status;
+    const next: DashboardAgentSnapshot = {
       id: agentId,
       task: state.taskTitle || state.goal || "No request submitted",
       status,
-      activity: state.activeToolId
-        ? state.toolById[state.activeToolId]?.name ?? state.status
-        : state.status,
+      activity,
       active: state.busy || Boolean(state.pendingPermission) || Boolean(state.pendingModeRequest),
       failed: state.taskStatus === "failed",
       startedAt: state.taskStartedAt,
       workspace: cwd,
-    });
-  }, [agentId, cwd, onSnapshot, state]);
+    };
+    const previous = lastSnapshotRef.current;
+    const changed = !previous
+      || previous.status !== next.status
+      || previous.activity !== next.activity
+      || previous.task !== next.task
+      || previous.active !== next.active
+      || previous.failed !== next.failed
+      || previous.startedAt !== next.startedAt
+      || previous.workspace !== next.workspace;
+    if (!changed) return;
+    lastSnapshotRef.current = next;
+    onSnapshotRef.current(next);
+  }, [agentId, cwd, state]);
 
   if (!active || dashboardOpen) return null;
 
@@ -1689,7 +1675,7 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
         ) : null}
         <Overlays
           acMode={acMode}
-          input={input}
+          inputStore={inputStore}
           acIndex={acIndex}
           cmdCandidates={cmdCandidates}
           fileCandidates={acMode === "workspace-diff-files" ? diffFileCandidates : fileCandidates}
@@ -1773,9 +1759,9 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
         >
           <Text color={state.busy ? C.running : C.user} bold>{state.busy ? "⟳" : "❯"}</Text>
           <Box flexGrow={1} minWidth={0}>
-            <PromptInput
-              key={inputEpoch}
-              value={input}
+            <PromptArea
+              inputStore={inputStore}
+              inputEpoch={inputEpoch}
               inputHistory={inputHistoryRef.current}
               disableArrowNavigation={Boolean(acMode)}
               enhancedEditingEnabled={useClaudeStyleInputBorder}
@@ -1785,7 +1771,9 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
               onScrollContext={handleScrollContext}
               onControlKey={(_keyInput, key) => {
                 if (state.busy && key.ctrl && key.return) {
-                  sendNowWhileBusy(input);
+                  // Live store read: send the current draft even though the
+                  // top view has not re-rendered since the last keystroke.
+                  sendNowWhileBusy(inputStore.get());
                   return true;
                 }
                 return false;
@@ -1909,3 +1897,13 @@ export function AgentSessionApp({ cwd, projectCwd, systemPromptContext = {}, sta
     </Box>
   );
 }
+
+/**
+ * Memo boundary over the per-session subtree (see the TUI perf analysis):
+ * without it, any state change in one mounted session (e.g. smooth-scroll's
+ * SCROLL_TO dispatches) re-renders every other session's 1900-line component
+ * through the root list. Function-value props from the root are stable
+ * callbacks; `active`/`dashboardOpen`/`screenEpoch` are primitives so a
+ * shallow compare is sufficient.
+ */
+export const AgentSessionApp = React.memo(AgentSessionAppInner);
