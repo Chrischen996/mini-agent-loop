@@ -1,12 +1,6 @@
 /** Recognize explicit provider policy codes, not arbitrary references to safety. */
 const POLICY_CODE = /\b(sensitive_words_detected|content_filter|content_policy_violation)\b/i;
 
-export function isContentPolicyError(error: unknown): boolean {
-  return error instanceof LlmContentPolicyError || POLICY_CODE.test(
-    error instanceof Error ? error.message : String(error),
-  );
-}
-
 export class LlmContentPolicyError extends Error {
   constructor(
     readonly status: number,
