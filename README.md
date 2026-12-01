@@ -864,6 +864,32 @@ their owning session is opened again.
 Running `mini-agent-loop-run --continue` or `--resume <session-id>` delivers an
 unconsumed completion as an untrusted system reminder in the next turn.
 
+### Archiving finished task records
+
+`.subagent-tasks/` keeps one JSON file per task and never removes any, so the
+directory grows with use. Archive finished records out of the live set with:
+
+```bash
+npm run archive-tasks                          # dry run (default), 30-day threshold
+npm run archive-tasks -- --apply               # move the planned records
+npm run archive-tasks -- --days=14 --apply     # custom threshold
+npm run archive-tasks -- --list                # list archived records
+npm run archive-tasks -- --restore=sub_...     # move one record back
+npm run archive-tasks -- --workspace=/path     # target another workspace
+```
+
+Records move to `.subagent-tasks/archive/<YYYY-MM>/` with an atomic `rename`,
+so history is preserved and the live scan directory stays small. Only
+`completed`, `failed`, and `cancelled` records are eligible; `interrupted` is
+excluded because it is still restartable, and records with an undelivered
+background wake or a live writer lock are skipped. Archived records are
+invisible to the running registry, which only reads `sub_<id>.json` directly in
+the storage root.
+
+Close the TUI before running `--apply`: a running registry still tracks its
+in-memory records and can write one back into the storage root. Set
+`MINI_AGENT_ARCHIVE_DAYS` to change the default threshold.
+
 An unconsumed background sub-agent completion wakes its owning TUI or HTTP
 session once. The server queues a new session job after the current session
 operation releases its execution lease. The wake is suppressed when the result
