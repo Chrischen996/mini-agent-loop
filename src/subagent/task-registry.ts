@@ -91,6 +91,8 @@ export class SubagentTaskRegistry {
   private storageRoot?: string;
   private refreshing?: Promise<void>;
   private refreshQueued?: Promise<void>;
+  /** mtime+size snapshot per storage file; unchanged files skip read+parse. */
+  private readonly statCache = new Map<string, { mtimeMs: number; size: number }>();
 
   constructor(workspaceRoot?: string) {
     if (workspaceRoot) this.workspaceRoot = resolve(workspaceRoot);
@@ -150,15 +152,24 @@ export class SubagentTaskRegistry {
 
   private async scanDisk(): Promise<void> {
     if (!this.storageRoot) return;
-    const files = await readdir(this.storageRoot).catch((error: NodeJS.ErrnoException) => {
+    const storageRoot = this.storageRoot;
+    const files = await readdir(storageRoot).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [];
       throw error;
     });
     let scanChanged = false;
+    // Unchanged files (same mtime+size as the last successful scan) skip the
+    // read+parse entirely. Stat updates commit only after the whole scan
+    // succeeds, so a failed scan never poisons the cache and hides a change.
+    const statUpdates = new Map<string, { mtimeMs: number; size: number }>();
+    const present = new Set<string>();
     for (const file of files.filter((name) => /^sub_[a-f0-9-]{36}\.json$/i.test(name))) {
-      const path = join(this.storageRoot, file);
+      present.add(file);
+      const path = join(storageRoot, file);
       const fileStat = await lstat(path);
       if (!fileStat.isFile() || fileStat.isSymbolicLink()) continue;
+      const cached = this.statCache.get(file);
+      if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) continue;
       const parsed = JSON.parse(await readFile(path, "utf8")) as SubagentTaskRecord;
       if (!parsed || !validTaskId(parsed.taskId) || parsed.taskId !== file.slice(0, -5)) continue;
       const active = this.active.get(parsed.taskId);
@@ -190,10 +201,16 @@ export class SubagentTaskRegistry {
         await this.write(parsed);
       }
       const previous = this.records.get(parsed.taskId);
-      if (previous && JSON.stringify(previous) === JSON.stringify(parsed)) continue;
+      if (previous && JSON.stringify(previous) === JSON.stringify(parsed)) {
+        statUpdates.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+        continue;
+      }
       this.records.set(parsed.taskId, parsed);
+      statUpdates.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
       scanChanged = true;
     }
+    for (const [name, stat] of statUpdates) this.statCache.set(name, stat);
+    for (const name of this.statCache.keys()) if (!present.has(name)) this.statCache.delete(name);
     if (scanChanged) this.notify();
   }
 

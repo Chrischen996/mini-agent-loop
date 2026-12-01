@@ -91,6 +91,35 @@ describe("sub-agent registry disk refresh", () => {
     assert.ok(seen.some((record) => record.taskId === late.taskId));
   });
 
+  it("skips re-parsing unchanged files but still reads rewritten ones", async () => {
+    const record = makeCompletedRecord("session-a", { result: "v1" });
+    await writeRecord(storageRoot, record);
+    const registry = new SubagentTaskRegistry(workspace);
+    await registry.initialize();
+    const scans = countScans(registry);
+    await registry.list("session-a");
+    await registry.list("session-a");
+    await registry.list("session-a");
+    assert.ok(scans() >= 3);
+    // Content rewrite (different size) must be picked up.
+    await writeRecord(storageRoot, { ...record, result: "v2-longer-result" });
+    const seen = await registry.list("session-a");
+    assert.equal(seen.find((r) => r.taskId === record.taskId)?.result, "v2-longer-result");
+  });
+
+  it("picks up records added after initialization without losing cached ones", async () => {
+    const first = makeCompletedRecord("session-a");
+    await writeRecord(storageRoot, first);
+    const registry = new SubagentTaskRegistry(workspace);
+    await registry.initialize();
+    const second = makeCompletedRecord("session-a");
+    await writeRecord(storageRoot, second);
+    const seen = await registry.list("session-a");
+    const ids = seen.map((r) => r.taskId);
+    assert.ok(ids.includes(first.taskId), "cached record stays visible");
+    assert.ok(ids.includes(second.taskId), "new record becomes visible");
+  });
+
   it("still notifies when a later scan finds a changed record", async () => {
     const record = makeCompletedRecord("session-a", { runInBackground: false });
     await writeRecord(storageRoot, record);
