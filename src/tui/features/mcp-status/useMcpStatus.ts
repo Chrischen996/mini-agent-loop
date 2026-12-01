@@ -35,9 +35,7 @@ export function useMcpStatus(mcpStatuses?: () => readonly McpServerStatus[]): st
     // the first frame, and a 5s wait feels broken for that transition.
     const timer = setInterval(() => {
       refresh();
-      const stillConnecting = mcpStatuses().some(
-        (entry) => entry.state === "connecting" || entry.state === "reconnecting",
-      );
+      const stillConnecting = mcpStatuses().some((entry) => entry.state === "connecting");
       if (!stillConnecting) clearInterval(timer);
     }, CONNECTING_POLL_MS);
     const settleTimer = setTimeout(() => clearInterval(timer), SETTLE_DEADLINE_MS);
