@@ -89,6 +89,8 @@ export class SubagentTaskRegistry {
   private initialization?: Promise<void>;
   private readonly workspaceRoot?: string;
   private storageRoot?: string;
+  private refreshing?: Promise<void>;
+  private refreshQueued?: Promise<void>;
 
   constructor(workspaceRoot?: string) {
     if (workspaceRoot) this.workspaceRoot = resolve(workspaceRoot);
@@ -124,12 +126,35 @@ export class SubagentTaskRegistry {
     await this.refreshFromDisk();
   }
 
-  private async refreshFromDisk(): Promise<void> {
+  /**
+   * Re-read the storage directory. Concurrent callers share one scan. A caller
+   * that arrives while a scan is running waits for a single follow-up scan that
+   * starts after it arrived, so it never sees a snapshot older than its request,
+   * and a burst of N callers costs at most two scans instead of N.
+   */
+  private refreshFromDisk(): Promise<void> {
+    if (!this.refreshing) {
+      this.refreshing = this.scanDisk().finally(() => {
+        this.refreshing = undefined;
+      });
+      return this.refreshing;
+    }
+    this.refreshQueued ??= this.refreshing
+      .catch(() => undefined)
+      .then(() => {
+        this.refreshQueued = undefined;
+        return this.refreshFromDisk();
+      });
+    return this.refreshQueued;
+  }
+
+  private async scanDisk(): Promise<void> {
     if (!this.storageRoot) return;
     const files = await readdir(this.storageRoot).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [];
       throw error;
     });
+    let scanChanged = false;
     for (const file of files.filter((name) => /^sub_[a-f0-9-]{36}\.json$/i.test(name))) {
       const path = join(this.storageRoot, file);
       const fileStat = await lstat(path);
@@ -152,7 +177,7 @@ export class SubagentTaskRegistry {
             changed = true;
           }
         }
-        if (changed) this.notify();
+        if (changed) scanChanged = true;
         continue;
       }
       const ownerPid = parsed.workerPid ?? parsed.processPid;
@@ -167,8 +192,9 @@ export class SubagentTaskRegistry {
       const previous = this.records.get(parsed.taskId);
       if (previous && JSON.stringify(previous) === JSON.stringify(parsed)) continue;
       this.records.set(parsed.taskId, parsed);
-      this.notify();
+      scanChanged = true;
     }
+    if (scanChanged) this.notify();
   }
 
   async start(record: SubagentTaskRecord, controller?: AbortController): Promise<void> {
