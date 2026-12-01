@@ -18,10 +18,6 @@
 import type {
   TuiState,
   TuiAction,
-  ChatMessage,
-  ThinkingDisplayMode,
-  PermissionMode,
-  SessionPhase,
   ImageAttachment,
   PendingPermissionState,
   WorkflowStep,
@@ -255,12 +251,6 @@ export function transcriptSliceReducer(
   return projectToSlices(full).transcript;
 }
 
-export type {
-  ChatMessage,
-  ThinkingDisplayMode,
-  PermissionMode,
-  SessionPhase,
-} from "../state.ts";
 export type { ExecutionPlan } from "../../plan-act/types.ts";
 export type { PlanDocument } from "../../plan/document.ts";
 export type { TodoItem, TodoViewMode } from "../../todo.ts";
