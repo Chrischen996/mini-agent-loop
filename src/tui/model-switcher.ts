@@ -1,4 +1,4 @@
-import type { LlmConfig, ModelSwitchOverrides } from "../llm/index.ts";
+import type { ModelSwitchOverrides } from "../llm/index.ts";
 import type { ModelRef } from "../models.ts";
 import { findExactModelReferenceMatch, getAllModels, resolveModel } from "../models.ts";
 import { loadProfileStoreSync } from "../profile-store.ts";

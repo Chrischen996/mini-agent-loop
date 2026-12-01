@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, unlinkSync } from "node:fs";
 import { chmod, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { BgBackendKind } from "./backend.js";

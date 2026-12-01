@@ -47,7 +47,6 @@ export {
   createSubagentBatchTool,
   defaultProfiles,
 } from "../../subagent/index.ts";
-import { defaultProfiles } from "../../subagent/index.ts";
 export type { ToolProvider } from "../../tools/types.ts";
 export { createTools, createAllTools } from "../../tools/index.ts";
 

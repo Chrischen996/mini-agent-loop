@@ -6,7 +6,7 @@ import { kittyScrollAction } from "../kitty-scroll.ts";
 import { applyPermissionModePrompt } from "../../loop.ts";
 import type { Dispatch } from "react";
 import type { TuiAction } from "../state.ts";
-import type { PermissionDecision, PermissionManager, PermissionTurnContext } from "../../permissions.ts";
+import type { PermissionDecision, PermissionManager } from "../../permissions.ts";
 
 export type UseKeyboardHandlerDeps = {
   exit: () => void;
@@ -27,7 +27,7 @@ export type UseKeyboardHandlerDeps = {
   acMode: string | null;
   state: { busy: boolean; pendingPermission?: unknown; pendingModeRequest?: unknown; phase: string; currentPlan?: { id: string } };
   feedHeight: number;
-  handleAutocompleteKey: (key: Key) => boolean;
+  handleAutocompleteKey: (key: import("ink").Key & { ch?: string }) => boolean;
   suppressInputEchoRef: React.MutableRefObject<boolean>;
   pendingPermissionRef: React.MutableRefObject<boolean>;
   /** Background live-panel open/close; Esc closes the panel before other work. */
@@ -286,6 +286,6 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
       }
     }
 
-    if (handleAutocompleteKey(key)) return;
+    if (handleAutocompleteKey({ ...key, ch: _ch })) return;
   }, { isActive });
 }

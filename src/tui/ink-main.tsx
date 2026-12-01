@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Must stay the FIRST import: evaluating it issues the DSR cursor query before
-// the rest of the module graph (ink, React, App, MCP, tools) is parsed, so the
-// terminal round trip overlaps that load instead of delaying the first frame.
+// Must stay the FIRST import: evaluating it grabs stdin raw and issues the DSR
+// cursor query before the rest of the module graph (ink, React, App, MCP,
+// tools) is parsed, so the shell-echo window closes and the terminal round
+// trip overlaps that load instead of delaying the first frame.
+import { takeEarlyInputCapture } from "./early-stdin.ts";
 import { takeEarlyCursorProbe } from "./early-cursor-probe.ts";
-import React from "react";
+import { stashEarlyInput } from "./early-input.ts";
 import { render } from "ink";
 import path from "node:path";
 import { App } from "./App.tsx";
@@ -24,7 +26,6 @@ import {
   resolveSlowFrameThresholdFromEnv,
   setSlowFrameThreshold,
 } from "./perf-monitor.ts";
-import { openInspectorFromArgs } from "./inspect.ts";
 import { getStartupSessionRequest } from "./session-serialization.ts";
 import { loadTuiSystemPromptContext } from "./system-prompt.ts";
 import { RELAUNCH_EXIT_CODE } from "./relaunch-constants.ts";
@@ -80,18 +81,22 @@ async function runMain(): Promise<void> {
   }
 
   bootTrace("stdin-guard-done");
-  // The probe normally started at import time (see early-cursor-probe.ts) and
-  // has been waiting through the module load, so the await below is already
-  // resolved. Start one here only when that module declined (no TTY, alternate
-  // layout, disabled probe); this still keeps the query before render(), as
-  // required — a DSR callback racing the first paint delays the frame by
-  // seconds (see docs/tui-development-guide.md).
-  const cursorProbePromise = takeEarlyCursorProbe() ?? queryCursorRow({
-    stdin: process.stdin,
-    stdout: process.stdout,
-    layoutMode,
-    timeoutMs: resolveCursorProbeTimeoutFromEnv(),
-  });
+  // The early capture (imported first) owns raw stdin and the DSR query from
+  // module evaluation when it is active; settling it yields the buffered early
+  // keystrokes plus the cursor row. When it declined (no TTY, test runner,
+  // alternate layout, or opt-out) fall back to the standalone early probe, and
+  // start one here only when that also declined — keeping the query before
+  // render(), as required (a DSR callback racing the first paint delays the
+  // frame by seconds; see docs/tui-development-guide.md).
+  const earlyCapture = takeEarlyInputCapture();
+  const cursorProbePromise: Promise<import("./cursor-probe.ts").CursorProbeResult> = earlyCapture
+    ? earlyCapture.settle().then((settled) => ({ row: settled.row, leftover: settled.text }))
+    : (takeEarlyCursorProbe() ?? queryCursorRow({
+        stdin: process.stdin,
+        stdout: process.stdout,
+        layoutMode,
+        timeoutMs: resolveCursorProbeTimeoutFromEnv(),
+      }));
   const codebaseRuntime = createCodebaseRuntimeFromEnv();
   // Kick off every independent startup task at once so the slowest one
   // (usually the sandbox spawn) overlaps with the others instead of
@@ -204,17 +209,38 @@ async function runMain(): Promise<void> {
     const { facade: incrementalStdout, renderer: incrementalRenderer } =
       createIncrementalStdoutHandle(process.stdout, { mode: layoutMode });
     // Flow layouts: anchor the first frame at the prompt's actual row so the
-    // screen between prompt and bottom is not left as dead space. The probe
-    // owns stdin until it restores its flowing/raw state; replay any keys it
-    // saw into Ink's adapter so early typing is not swallowed by startup.
+    // screen between prompt and bottom is not left as dead space. The capture
+    // (or the probe, when the capture declined) owns stdin until it restores
+    // its flowing/raw state; its leftover holds any keys seen while booting.
     const cursorProbe = await cursorProbePromise;
+    // Take the capture's FINAL buffer (a fresh read after the listeners are
+    // detached), not the settle() snapshot: keys typed between the settle
+    // resolution and this point — the rest of startup (sandbox, MCP, system
+    // prompt) — are still in textParts and would otherwise be dropped.
+    const earlySettle = earlyCapture?.handoff();
+    if (cursorProbe.row === undefined && earlySettle?.row !== undefined) {
+      cursorProbe.row = earlySettle.row;
+    }
     if (cursorProbe.row !== undefined) incrementalRenderer.setInitialAnchor(cursorProbe.row);
     bootTrace("after-cursor-probe");
     // Frame stdin before Ink: concatenated/split mouse reports must reach
     // useInput as atomic reads instead of leaking into the prompt as text.
     // Creating the adapter after the probe keeps DSR bytes out of useInput.
     const terminalStdin = createTerminalStdin(process.stdin);
-    if (cursorProbe.leftover) terminalStdin.write(cursorProbe.leftover);
+    // Seed clean early-typed text into the prompt box instead of replaying it
+    // through the key parser in one burst (the "characters appear all at once"
+    // stall). Leftovers that carry ESC sequences — arrow keys, Ctrl chords,
+    // mouse reports — are not plain typed text and still go through the live
+    // parser so they keep their meaning; plain text is never double-typed.
+    if (earlySettle?.text) cursorProbe.leftover = earlySettle.text;
+    // Seed clean early-typed text into the prompt box instead of replaying it
+    // through the key parser in one burst (the "characters appear all at once"
+    // stall). Leftovers that carry ESC sequences — arrow keys, Ctrl chords,
+    // mouse reports — are not plain typed text and still go through the live
+    // parser so they keep their meaning; plain text is never double-typed.
+    if (cursorProbe.leftover && !stashEarlyInput(cursorProbe.leftover)) {
+      terminalStdin.write(cursorProbe.leftover);
+    }
     bootTrace("before-render");
     const app = render(
       <App
@@ -229,7 +255,10 @@ async function runMain(): Promise<void> {
         mcpFailure={mcpFailureNotice}
         layoutMode={layoutMode}
         writeStaticBurst={layoutMode === "inline" || layoutMode === "document" ? (text: string) => incrementalRenderer.emitStaticBurst(text) : undefined}
-        requestClearScreen={() => incrementalRenderer.clearScreen()}
+        // Pass the options through ({ repaint: false } from the dashboard
+        // path): without it the renderer restores the outgoing session frame
+        // onto the dashboard's screen, leaving the old conversation visible.
+        requestClearScreen={(options) => incrementalRenderer.clearScreen(options)}
         setPinnedRows={(rows: number) => incrementalRenderer.setPinnedRows(rows)}
       />,
       { stdout: incrementalStdout, stdin: terminalStdin },

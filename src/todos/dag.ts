@@ -1,4 +1,4 @@
-import type { RunnerTask, RunnerPlan } from "./types.ts";
+import type { RunnerTask } from "./types.ts";
 import type { ParsedTodosRunArgs } from "./types.ts";
 import type { TodoItem } from "../todo.ts";
 import { classifyTodo, isLockedClass, resolveRunnerForTask } from "./classify.ts";

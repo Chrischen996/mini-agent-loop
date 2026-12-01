@@ -281,6 +281,33 @@ export async function runSessionTurn(
     streamBuffer.handle(runId, event);
   };
 
+  // Checkpoint persistence queue (TUI perf fix): checkpoint writes used to
+  // run inline between every LLM/tool step, stalling the loop on a
+  // full-transcript serialize + appendFile up to 4 times per turn. Writes
+  // are now chained in the background and coalesced (only the latest queued
+  // batch is kept); the turn-final save flushes the queue first so the last
+  // snapshot in the append-only log is always the newest.
+  let persistChain: Promise<void> = Promise.resolve();
+  let persistQueued: AgentMessage[] | null = null;
+  const schedulePersist = (messages: AgentMessage[]): void => {
+    persistQueued = messages;
+    persistChain = persistChain.then(async () => {
+      const batch = persistQueued;
+      persistQueued = null;
+      if (batch) await persistSessionSnapshot(batch);
+    }).catch(() => {
+      // persistSessionSnapshot already surfaces failures as notices.
+    });
+  };
+  const flushPersistQueue = async (): Promise<void> => {
+    while (persistQueued) {
+      const batch = persistQueued;
+      persistQueued = null;
+      persistChain = persistChain.then(() => persistSessionSnapshot(batch)).catch(() => {});
+    }
+    await persistChain;
+  };
+
   try {
     let currentUserContent = planTurnOverride
       ? prompt
@@ -348,7 +375,7 @@ export async function runSessionTurn(
           onEvent: onLoopEvent,
           onCheckpoint: async (checkpoint) => {
             historyRef.current = checkpoint.messages;
-            await persistSessionSnapshot(checkpoint.messages);
+            schedulePersist(checkpoint.messages);
           },
         });
         streamBuffer.finish(runId);
@@ -449,6 +476,9 @@ export async function runSessionTurn(
       errorMessage: turnErrorMessage,
       dispatch,
     });
+    // Flush any checkpoint persist that was still queued when the loop
+    // returned, so the persisted snapshot always includes the final state.
+    await flushPersistQueue();
     await persistSessionSnapshot(historyRef.current);
     // Write back the trimmed in-memory history so the next turn starts from a
     // bounded array instead of the pre-trim reference, capping peak allocation

@@ -7,7 +7,6 @@ import { supportsImageInput } from "../models.ts";
 import { getPiModels } from "../models.ts";
 import {
   postProcessAssistantResponse,
-  shouldEmbedToolsInPrompt,
 } from "../hermes/format-adapter.ts";
 import type { Tool } from "../tools/types.ts";
 import type { AgentMessage, AssistantMessage } from "../types.ts";
@@ -35,10 +34,8 @@ import { clampThinkingLevelForModel } from "../think-intensity.ts";
 import {
   isAbortError,
   throwIfAborted,
-  type StreamChatEvent,
   type StreamChatUsage,
   type LlmStreamEvent,
-  type ToolCallDelta,
   IncompleteLlmResponseError,
   LlmTimeoutError,
   ProtocolError,

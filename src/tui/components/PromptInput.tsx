@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useInput, useStdin } from "ink";
 import { isKittyProtocolKey, isMouseEvent, parseMouseWheel } from "../mouse-events.ts";
-import { TUI_COLORS as C } from "../theme.ts";
 import { terminalStringWidth } from "../terminal-width.ts";
 import {
   clampCursor,

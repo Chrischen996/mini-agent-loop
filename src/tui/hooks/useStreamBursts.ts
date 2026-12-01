@@ -91,6 +91,15 @@ export type UseStreamBurstsOptions = {
   cwd: string;
   /** Inactive sessions must never print into the shared terminal. */
   active: boolean;
+  /**
+   * Bumped by the root container every time it clears the shared screen (the
+   * dashboard window opening or closing, an agent switch). The active session
+   * then reprints its OWN identity line and newest transcript window against
+   * the cleared screen, so one session's rows can never be read as another's.
+   */
+  screenEpoch: number;
+  /** Which session owns the rows currently on screen (e.g. "Agent 2"). */
+  sessionLabel?: string;
   heightCache: MessageHeightCache;
   /** Bumped when the theme changes so the visible window is reprinted once. */
   resizeRefreshRef: MutableRefObject<number>;
@@ -122,6 +131,8 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
     termHeight,
     cwd,
     active,
+    screenEpoch,
+    sessionLabel,
     heightCache,
     resizeRefreshRef,
   } = options;
@@ -187,6 +198,19 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
   // were already appended to the stream. Sealing the finalized message must
   // only emit the uncommitted remainder (longest-common-prefix dedup).
   const streamLedgerRef = useRef<StreamLedger>({ offset: 0, rowCount: 0, width: 0, lastText: "", texts: [] });
+  /**
+   * Screen epoch this session last printed rows for. The screen (re)print
+   * effect at the bottom of the hook compares it with `screenEpoch` to know
+   * whether the visible rows are already this session's own.
+   */
+  const screenPrintedRef = useRef(-1);
+  /**
+   * Set when a screen change needs a full reprint. The seal and streaming
+   * effects then only advance their ledgers instead of emitting, so the
+   * screen effect can print sealed history and the live prefix in the right
+   * order — without it the live prefix would land above the sealed rows.
+   */
+  const rescreenPendingRef = useRef(false);
 
   // Render-side floor for the live text block: identical pure computation the
   // commit effect performs, so the frame tail and the stream never overlap.
@@ -232,24 +256,59 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
   // Document layout: the identity header is part of the stream, not the
   // frame — printed once per transcript generation (and on model/cwd change)
   // above the first rows, then it scrolls away with the conversation.
-  const headerBurstRef = useRef({ generation: -1, signature: "" });
+  // It always names the owning session, so the rows on screen can never be
+  // mistaken for another agent's transcript.
+  const headerBurstRef = useRef({ generation: -1, signature: "", epoch: -1 });
   useLayoutEffect(() => {
-    if (!isDocumentLayout || !writeStaticBurst) return;
+    // Inactive sessions must never print into the shared terminal.
+    if (!active || !isDocumentLayout || !writeStaticBurst) return;
     const generation = sealedGenerationRef.current.generation;
-    const signature = `${state.modelName ?? ""}|${cwd}`;
-    if (headerBurstRef.current.generation === generation && headerBurstRef.current.signature === signature) return;
-    headerBurstRef.current = { generation, signature };
-    writeStaticBurst(`${headerStaticText({ width: termWidth, modelName: state.modelName, cwd })}\n`);
-  }, [isDocumentLayout, writeStaticBurst, state.modelName, cwd, termWidth, state.messages]);
+    const signature = `${state.modelName ?? ""}|${cwd}|${sessionLabel ?? ""}`;
+    const current = headerBurstRef.current;
+    if (current.generation === generation && current.signature === signature && current.epoch === screenEpoch) return;
+    headerBurstRef.current = { generation, signature, epoch: screenEpoch };
+    writeStaticBurst(`${headerStaticText({ width: termWidth, modelName: state.modelName, cwd, ...(sessionLabel ? { sessionLabel } : {}) })}\n`);
+  }, [active, isDocumentLayout, writeStaticBurst, state.modelName, cwd, termWidth, state.messages, screenEpoch, sessionLabel]);
 
   // Emit newly sealed transcript rows into the native scrollback. Layout
   // effects run synchronously after the commit but before Ink's throttled
   // frame render, so the burst lands above the frame that follows it.
-  const emittedStaticRef = useRef({ generation: -1, count: 0 });
+  //
+  // Isolation: only the ACTIVE session may write. Background agents keep
+  // running and sealing in their own state, but their rows belong to their own
+  // screen — letting them through is what interleaves two conversations.
+  const emittedStaticRef = useRef<{ epoch: number | undefined; generation: number; count: number }>({
+    epoch: undefined,
+    generation: -1,
+    count: 0,
+  });
   useLayoutEffect(() => {
-    if (!usesStreamChannel || !writeStaticBurst) return;
+    if (!active || !usesStreamChannel || !writeStaticBurst) return;
     const tracked = emittedStaticRef.current;
     const generation = sealedGenerationRef.current.generation;
+    if (tracked.epoch === undefined) {
+      // First screen for this session: print the whole sealed backlog once.
+      tracked.epoch = screenEpoch;
+      screenPrintedRef.current = screenEpoch;
+    } else if (tracked.epoch !== screenEpoch) {
+      // The screen this session last wrote to was cleared (dashboard window
+      // opened/closed, another agent attached). Those rows are physically
+      // gone; the whole backlog must not be dumped onto the new screen — the
+      // screen effect prints the newest window instead.
+      tracked.epoch = screenEpoch;
+      tracked.generation = generation;
+      tracked.count = sealedStatic.items.length;
+      // The live ledger described rows on the cleared screen; drop it so the
+      // screen effect owns what lands next.
+      const ledger = streamLedgerRef.current;
+      ledger.offset = 0;
+      ledger.rowCount = 0;
+      ledger.width = termWidth;
+      ledger.lastText = "";
+      ledger.texts = [];
+      rescreenPendingRef.current = true;
+      return;
+    }
     if (tracked.generation !== generation) {
       tracked.generation = generation;
       tracked.count = 0;
@@ -300,7 +359,7 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
     if (isDocumentLayout && hadRetryBaseline) {
       dispatchRef.current({ type: "CLEAR_STREAM_RETRY_BASELINE" });
     }
-  }, [usesStreamChannel, isDocumentLayout, writeStaticBurst, sealedStatic, termWidth, state.thinkingMode, state.streamRetryCommittedText, heightCache, dispatchRef]);
+  }, [active, usesStreamChannel, isDocumentLayout, writeStaticBurst, sealedStatic, termWidth, state.thinkingMode, state.streamRetryCommittedText, heightCache, dispatchRef]);
 
   // Document layout: append closed streaming paragraphs into the terminal
   // stream as they complete (fences/tables held back by computeCommitBoundary
@@ -311,7 +370,10 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
   // duplicated reply.
   const retryNoteEmittedRef = useRef(false);
   useLayoutEffect(() => {
-    if (!isDocumentLayout || !writeStaticBurst) return;
+    if (!active || !isDocumentLayout || !writeStaticBurst) return;
+    // A cleared screen is reprinted by the screen effect below, sealed rows
+    // first; emitting the live prefix here would land it ABOVE them.
+    if (rescreenPendingRef.current) return;
     const ledger = streamLedgerRef.current;
     if (state.streamRetryCommittedText) {
       if (!retryNoteEmittedRef.current) {
@@ -361,21 +423,37 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
     ledger.rowCount = rows.length;
     ledger.texts = rowTexts(rows);
     if (fresh.length > 0) writeStaticBurst(formatSealedRowsText(fresh));
-  }, [isDocumentLayout, writeStaticBurst, state.streamingText, termWidth, state.thinkingMode, state.messages.length, sealedStatic.sealedCount, heightCache]);
+  }, [active, isDocumentLayout, writeStaticBurst, state.streamingText, termWidth, state.thinkingMode, state.messages.length, sealedStatic.sealedCount, heightCache]);
 
-  // Resize refresh (gemini-cli style): when the terminal WIDTH changes, the
-  // rows already frozen into the scrollback carry a stale wrap. Re-print the
-  // newest window (at least one screen, budget-capped) at the new width;
-  // older copies remain in the scrollback, the visible region becomes
-  // correct again. Document mode additionally refreshes the committed
-  // streaming prefix so the in-flight message stays readable.
+  /**
+   * Screen (re)print: owns both the width-change refresh and the screen-epoch
+   * hand-off, because both want exactly the same thing — reprint this
+   * session's newest rows onto the visible screen.
+   *
+   * Width change (gemini-cli style): rows already frozen into the scrollback
+   * carry a stale wrap, so the newest window is re-printed at the new width;
+   * older copies stay in the scrollback and the visible region is correct
+   * again. Document mode also refreshes the committed streaming prefix.
+   *
+   * Screen epoch (dashboard window opened/closed, another agent attached):
+   * the root cleared the shared screen, so rows belonging to the previous
+   * session/screen are physically gone. Whichever session owns the new screen
+   * must print ITS OWN rows — otherwise the conversation left on screen could
+   * be read as the current agent's. `screenPrintedRef` is set by the header /
+   * seal effects when they already wrote on this epoch, so a first mount or a
+   * fresh activation never duplicates its own history.
+   *
+   * Inactive sessions never print: when one later activates with a stale
+   * epoch or width, the refs intentionally stay behind and this effect fires.
+   */
   useLayoutEffect(() => {
-    // Inactive sessions must not print into the shared terminal; when the
-    // session later activates with a changed width, this effect fires the
-    // refresh once (the ref intentionally stays stale while inactive).
     if (!active || !usesStreamChannel || !writeStaticBurst) return;
-    if (resizeRefreshRef.current === termWidth) return;
+    const screenChanged = screenPrintedRef.current !== screenEpoch;
+    const widthChanged = resizeRefreshRef.current !== termWidth;
+    if (!screenChanged && !widthChanged) return;
+    screenPrintedRef.current = screenEpoch;
     resizeRefreshRef.current = termWidth;
+    rescreenPendingRef.current = false;
     if (sealedStatic.items.length > 0) {
       const window = collectResizeRefreshRows(sealedStatic.items, { minRows: termHeight });
       if (window.length > 0) writeStaticBurst(formatSealedRowsText(window));
@@ -390,9 +468,30 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
         });
         const tail = rows.slice(Math.max(0, rows.length - termHeight));
         if (tail.length > 0) writeStaticBurst(formatSealedRowsText(tail));
+        // The live ledger now mirrors what was just printed, so the streaming
+        // effect continues from here instead of re-emitting the prefix.
+        const ledger = streamLedgerRef.current;
+        ledger.width = termWidth;
+        ledger.lastText = state.streamingText;
+        ledger.offset = boundary;
+        ledger.rowCount = rows.length;
+        ledger.texts = rowTexts(rows);
       }
     }
-  }, [active, usesStreamChannel, isDocumentLayout, writeStaticBurst, termWidth, termHeight, sealedStatic, state.streamingText, state.thinkingMode, resizeRefreshRef, heightCache, flowCommitActive]);
+  }, [
+    active,
+    screenEpoch,
+    usesStreamChannel,
+    writeStaticBurst,
+    termWidth,
+    termHeight,
+    sealedStatic,
+    state.streamingText,
+    state.thinkingMode,
+    heightCache,
+    resizeRefreshRef,
+    flowCommitActive,
+  ]);
 
   return {
     sealedStatic,

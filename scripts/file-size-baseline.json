@@ -11,11 +11,11 @@
     },
     {
       "path": "src/subagent/tool.ts",
-      "lines": 1727
+      "lines": 1714
     },
     {
       "path": "src/loop.ts",
-      "lines": 1599
+      "lines": 1589
     },
     {
       "path": "src/pi-ai/api/openai-codex-responses.ts",
@@ -27,7 +27,7 @@
     },
     {
       "path": "src/cli.ts",
-      "lines": 1340
+      "lines": 1336
     },
     {
       "path": "src/pi-ai/api/anthropic-messages.ts",

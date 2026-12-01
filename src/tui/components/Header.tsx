@@ -64,14 +64,19 @@ export const Header = React.memo(function Header({ modelName, billingLabel, vers
  * the identity bar is printed into the terminal stream at session start and
  * scrolls away with the conversation instead of being pinned to the frame.
  * Styling mirrors the compact <Header> (bold brand, dim model, dim path).
+ *
+ * `sessionLabel` names the session that owns the rows below this line. Several
+ * sessions share one terminal, so without it a transcript reprinted after a
+ * dashboard round-trip could read as another agent's work.
  */
-export function headerStaticText(options: { width: number; modelName?: string; cwd?: string }): string {
-  const { width, modelName, cwd } = options;
+export function headerStaticText(options: { width: number; modelName?: string; cwd?: string; sessionLabel?: string }): string {
+  const { width, modelName, cwd, sessionLabel } = options;
   const dashboardWidth = terminalStringWidth("Dashboard Ctrl+\\");
   const pathBudget = Math.max(4, width - terminalStringWidth(modelName ?? "") - terminalStringWidth(TUI_BRAND_NAME) - dashboardWidth - 10);
   const visibleCwd = cwd ? truncateTerminalPath(cwd, pathBudget) : undefined;
   const segment = (codes: string, text: string) => `\x1b[${codes}m${text}\x1b[0m`;
   const parts = [segment(`1;${hexToAnsi(C.assistant)}`, ` ${TUI_BRAND_NAME}`)];
+  if (sessionLabel) parts.push(segment(`1;${hexToAnsi(C.primary)}`, ` ${sessionLabel}`));
   if (modelName) parts.push(segment(`2;${hexToAnsi(C.info)}`, ` ${modelName}`));
   if (visibleCwd) parts.push(segment(`2;${hexToAnsi(C.muted)}`, ` · ${visibleCwd}`));
   return parts.join("");

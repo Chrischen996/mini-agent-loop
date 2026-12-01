@@ -18,14 +18,7 @@
 import type {
   TuiState,
   TuiAction,
-  ImageAttachment,
-  PendingPermissionState,
-  WorkflowStep,
-  TaskSummaryStatus,
 } from "../state.ts";
-import type { ExecutionPlan } from "../../plan-act/types.ts";
-import type { PlanDocument } from "../../plan/document.ts";
-import type { TodoItem, TodoViewMode } from "../../todo.ts";
 import { tuiReducer, createInitialState } from "../state.ts";
 
 // ── Slice 1: transcript ───────────────────────────────────────────────

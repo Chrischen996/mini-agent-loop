@@ -54,6 +54,11 @@ export function App(props: AppProps): React.ReactElement {
   }]);
   const [activeAgentId, setActiveAgentId] = useState(initialAgentId);
   const [dashboardOpen, setDashboardOpen] = useState(false);
+  // Screen generation: bumped whenever the root clears the shared terminal so
+  // the newly visible session knows the rows on screen are not its own and
+  // reprints its newest window. Without it, switching sessions in the flow
+  // layouts leaves the previous conversation visible above the new one.
+  const [screenEpoch, setScreenEpoch] = useState(0);
   const [worktreeIsolation, setWorktreeIsolation] = useState(props.worktreeIsolation ?? true);
   const nextAgentNumberRef = useRef(2);
 
@@ -92,15 +97,27 @@ export function App(props: AppProps): React.ReactElement {
   // path: keeps native scrollback, re-anchors the frame) around the
   // dashboard so it takes the screen cleanly. Alternate layout runs the
   // whole UI in the alternate screen buffer and needs no clear.
+  //
+  // `repaint: false` matters: the outgoing session's frame must NOT be
+  // restored onto the screen the dashboard is about to own, or the previous
+  // conversation stays visible around/behind the dashboard (the "no separate
+  // window" report). Each epoch bump also tells the session that owns the next
+  // screen to reprint its own rows, so switching sessions never shows the
+  // previous one's transcript.
   const flowLayout = (props.layoutMode ?? DEFAULT_TUI_LAYOUT_MODE) !== "alternate";
+  const clearForScreenChange = useCallback(() => {
+    if (!flowLayout) return;
+    props.requestClearScreen?.({ repaint: false });
+    setScreenEpoch((epoch) => epoch + 1);
+  }, [flowLayout, props.requestClearScreen]);
   const openDashboard = useCallback(() => {
-    if (flowLayout) props.requestClearScreen?.();
+    clearForScreenChange();
     setDashboardOpen(true);
-  }, [flowLayout, props.requestClearScreen]);
+  }, [clearForScreenChange]);
   const closeDashboard = useCallback(() => {
-    if (flowLayout) props.requestClearScreen?.();
+    clearForScreenChange();
     setDashboardOpen(false);
-  }, [flowLayout, props.requestClearScreen]);
+  }, [clearForScreenChange]);
 
   /** Attach a dispatched agent and leave the dashboard, if requested. */
   const attachAgent = useCallback((id: string, attach: boolean) => {
@@ -167,6 +184,10 @@ export function App(props: AppProps): React.ReactElement {
   const openAgent = useCallback((id: string) => {
     const agent = agents.find((candidate) => candidate.id === id);
     if (!agent?.cwd) return;
+    // Switching sessions in a flow layout reuses the same screen. Attaching
+    // first and closing the dashboard second is what makes the NEW session the
+    // one that owns the cleared screen (closeDashboard bumps the epoch), so it
+    // prints its own rows instead of leaving the previous conversation visible.
     setActiveAgentId(id);
     closeDashboard();
   }, [agents, closeDashboard]);
@@ -188,6 +209,8 @@ export function App(props: AppProps): React.ReactElement {
           initialPrompt={agent.initialPrompt}
           active={activeAgentId === agent.id && !dashboardOpen}
           dashboardOpen={dashboardOpen}
+          screenEpoch={screenEpoch}
+          sessionLabel={agent.name}
           onOpenDashboard={openDashboard}
           onCloseDashboard={closeDashboard}
           onSnapshot={updateAgentSnapshot}

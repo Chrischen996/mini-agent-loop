@@ -1,5 +1,5 @@
 import type { Skill, SkillRegistry } from "./types.ts";
-import { InMemorySkillRegistry, defaultSkillRegistry } from "./registry.ts";
+import { defaultSkillRegistry } from "./registry.ts";
 import { homedir } from "node:os";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";

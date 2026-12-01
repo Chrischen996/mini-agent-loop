@@ -45,7 +45,7 @@ import {
   createVisionPreprocessor,
   loadVisionConfigFromEnv,
 } from "./preprocessors/index.ts";
-import { createTools, createToolsWithSandbox, createBgTaskSuite, type ToolName } from "./tools/index.ts";
+import { createToolsWithSandbox, createBgTaskSuite, type ToolName } from "./tools/index.ts";
 import { type SandboxConfig } from "./sandbox/index.ts";
 import { createMcpApprovalGate, mcpAllowlistFromEnv, mcpAutoApproveFromEnv } from "./mcp/approval.ts";
 import { createMcpRuntimeFromEnv } from "./mcp/runtime.ts";
@@ -72,7 +72,6 @@ import {
   createGoalLog,
   createGoalSession,
   goalNotice,
-  goalSnapshot,
   GOAL_WORKER_BRANCH_ENV,
   GOAL_WORKER_OWNER_ENV,
   GOAL_WORKER_WORKTREE_ENV,
@@ -111,9 +110,6 @@ const SUBAGENT_WORKER_TASK_ENV = "MINI_AGENT_SUBAGENT_WORKER_TASK_ID";
 const SUBAGENT_WORKER_OWNER_ENV = "MINI_AGENT_SUBAGENT_WORKER_OWNER_SESSION_ID";
 const SUBAGENT_WORKER_OPTIONS_ENV = "MINI_AGENT_SUBAGENT_WORKER_OPTIONS";
 const SUBAGENT_BATCH_WORKER_JOB_ENV = "MINI_AGENT_SUBAGENT_BATCH_WORKER_JOB_ID";
-/** Carries the task's persisted worktree into its detached worker (goal-worker env pattern). */
-const SUBAGENT_WORKER_WORKTREE_ENV = "MINI_AGENT_SUBAGENT_WORKER_WORKTREE";
-const SUBAGENT_WORKER_WORKTREE_BRANCH_ENV = "MINI_AGENT_SUBAGENT_WORKER_WORKTREE_BRANCH";
 const GLOBAL_BUDGET_ID_ENV = "MINI_AGENT_GLOBAL_BUDGET_ID";
 
 export type CliSubagentWorkerOptions = {

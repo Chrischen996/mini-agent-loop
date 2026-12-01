@@ -16,9 +16,6 @@ import type {
 } from "./tui-core/commands.ts";
 import type { TodosRunExecutors } from "./tui-core/command-runners.ts";
 import type { PendingTodoRunPlan } from "./state.ts";
-import type { ToolProvider } from "../tools/types.ts";
-import type { PermissionManager } from "../permissions.ts";
-import type { TodoItem } from "../todo.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 
 /**

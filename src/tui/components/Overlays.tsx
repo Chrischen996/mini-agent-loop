@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { Box, Text } from "ink";
 import { CommandPalette, FileAutocomplete, ModelPicker, SessionPalette } from "./FileAutocomplete.tsx";
 import { TUI_COLORS as C } from "../theme.ts";
@@ -13,7 +13,7 @@ import {
   profileRowText,
 } from "../picker-window.ts";
 import type { ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
-import { configuredModelRowText, type ModelPickerSection } from "../model-picker.ts";
+import type { ModelPickerSection } from "../model-picker.ts";
 import type { CommandDef } from "./FileAutocomplete.tsx";
 import type { AcMode } from "../input-utils.ts";
 import { TodoEditor } from "./TodoEditor.tsx";
@@ -25,7 +25,8 @@ import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
 
 export type OverlaysProps = {
   acMode: AcMode;
-  input: string;
+  /** External prompt store; the live text is read here so a keystroke does not re-render the parent. */
+  inputStore: import("../input-store.ts").InputStore;
   acIndex: number;
   cmdCandidates: CommandDef[];
   fileCandidates: string[];
@@ -61,7 +62,7 @@ export type OverlaysProps = {
 
 export function Overlays({
   acMode,
-  input,
+  inputStore,
   acIndex,
   cmdCandidates,
   fileCandidates,
@@ -93,6 +94,9 @@ export function Overlays({
   onEffortConfirm,
   onEffortCancel,
 }: OverlaysProps): React.ReactElement | null {
+  // Subscribe locally so the parent session view does not re-render on every
+  // keystroke; only the picker overlay (and the prompt box) track live text.
+  const input = useSyncExternalStore(inputStore.subscribe, inputStore.get, inputStore.get);
   if (acMode === "effort-picker" && effortLevels && effortLabels && onEffortConfirm && onEffortCancel) {
     return (
       <EffortPicker

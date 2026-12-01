@@ -16,12 +16,10 @@ import {
   type PermissionTurnContext,
 } from "./permissions.ts";
 import {
-  completeChat,
   LlmRetryCoordinator,
   waitForRetry,
   isAbortError,
   isContextOverflowError,
-  streamChat,
   streamLlmEvents,
   type ChatFn,
   IncompleteLlmResponseError,
@@ -44,7 +42,6 @@ import {
   decideInitialThinkingLevel,
   decideNextThinkingLevel,
   type ThinkingMode,
-  type ThinkingPolicyDecision,
 } from "./thinking-policy.ts";
 import type { MessagePreprocessor } from "./preprocessors/index.ts";
 import {
@@ -54,7 +51,7 @@ import {
 } from "./subagent/auto.ts";
 import { CoordinatorController } from "./loop/coordinator.ts";
 import { resolveToolProvider, type Tool, type ToolProvider, type ToolResult } from "./tools/types.ts";
-import { nextTodoRevision, type TodoItem } from "./todo.ts";
+import type { TodoItem } from "./todo.ts";
 import type { SubagentEvent } from "./subagent/types.ts";
 import type {
   AgentMessage,
@@ -68,13 +65,11 @@ import type { Skill, SkillRegistry } from "./skills/types.ts";
 import { defaultSkillRegistry } from "./skills/registry.ts";
 import { resolveActiveSkills, applySkillPromptFragments, runSkillHooks } from "./loop/skill-resolution.ts";
 import { executeTurnTools } from "./loop/tool-execution.ts";
-import { loadAgentsMd } from "./agents-md.ts";
 import { formatValidationReport, runValidation } from "./validation.ts";
 import { GitWorkflow } from "./git/workflow.ts";
-import type { SessionPhase, ExecutionPlan, PlanActEvent } from "./plan-act/types.ts";
+import type { PlanActEvent } from "./plan-act/types.ts";
 import { planManager } from "./plan-act/plan-manager.ts";
 import { planGenerator } from "./plan-act/plan-generator.ts";
-import { validatePhaseTransition, isTerminalPhase } from "./plan-act/state-machine.ts";
 import {
   ToolExecutionBroker,
   executeToolWithBroker,
@@ -552,7 +547,6 @@ function compactForModel(
   return compacted;
 }
 
-
 /** Maximum characters for a single tool result before truncation. */
 const MAX_TOOL_RESULT_CHARS = 32_000;
 
@@ -929,10 +923,6 @@ async function runAgentTurnInternal(
   };
   syncRuntimeRef();
 
-  const emitAbortedWithCheckpoint = async (): Promise<void> => {
-    emitAborted(onEvent, messages, permissionTurn);
-    await triggerCheckpoint("interrupted");
-  };
   const emitAssistantEvent = async (message: AssistantMessage, usage?: StreamChatUsage): Promise<void> => {
     // Add message to history only once, here in emit
     messages.push(message);

@@ -1,6 +1,5 @@
 import type { PermissionMode } from "../permissions.ts";
 import type { ToolResult } from "../tools/types.ts";
-import type { ToolSource } from "../tools/types.ts";
 
 /**
  * Session phase in the Plan-Act workflow.

@@ -199,15 +199,12 @@ export function parseArgs(parsed: SlashCommand, text: string): ParsedCommandArgs
 // ─── /todos run --parallel helpers ──────────────────────────────────────────
 
 import {
-  parseTodosRunArgs,
   buildRunnerDag,
   formatDryRun,
   runTodoPlan,
   mergeOutcomesIntoTodos,
-  formatOutcome,
   summarizeOutcomes,
   type ParsedTodosRunArgs,
-  type RunnerPlan,
 } from "../../todos/index.ts";
 import type { BgTaskManager } from "../../bg-tasks/manager.js";
 import type { SubagentToolsFactoryDeps } from "../subagent-tools-factory.ts";
@@ -238,7 +235,7 @@ export function todosRunExecutors(options: {
   };
   const pollBgTask = async (taskId: string, signal?: AbortSignal) => {
     if (!manager) return { ok: false, done: true, error: "Background tasks are not available" };
-    const result = await manager.wait([taskId], "all", signal ? 30 : 300, signal, options.getSessionId?.());
+    await manager.wait([taskId], "all", signal ? 30 : 300, signal, options.getSessionId?.());
     const summary = await manager.get(taskId);
     if (!summary) return { ok: false, done: true, error: "Background task not found" };
     const ok = summary.status === "completed" && (summary.exitCode ?? 0) === 0;

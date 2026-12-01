@@ -14,7 +14,6 @@ import type {
   AssistantMessage,
   ContentPart,
   MessageContent,
-  ToolResultMessage,
 } from "./types.ts";
 
 export type AdaptHistoryOptions = {

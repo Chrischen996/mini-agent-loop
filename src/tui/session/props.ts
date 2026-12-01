@@ -50,8 +50,12 @@ export type AppProps = {
   writeStaticBurst?: (text: string) => void;
   /**
    * Ctrl+L: clear the visible screen while keeping the native scrollback.
+   *
+   * `repaint: false` skips restoring the outgoing frame — the caller is about
+   * to show a different view (the agent dashboard), and restoring the old
+   * frame would leave that session's rows visible next to it.
    */
-  requestClearScreen?: () => void;
+  requestClearScreen?: (options?: { repaint?: boolean }) => void;
   /**
    * Flow layouts only: report how many bottom rows of the dynamic frame are
    * pinned chrome (approval cards, todo panel, input box, status bar). The
@@ -71,6 +75,15 @@ export type AgentSessionAppProps = AppProps & {
   projectCwd: string;
   active: boolean;
   dashboardOpen: boolean;
+  /**
+   * Screen generation owned by the root container. It bumps whenever the root
+   * clears the shared screen (dashboard window opening/closing, agent switch),
+   * which tells the active session to reprint its own newest rows on the new
+   * screen instead of leaving another session's rows visible.
+   */
+  screenEpoch: number;
+  /** Which session owns the screen, shown in the streamed identity line. */
+  sessionLabel: string;
   onOpenDashboard: () => void;
   onCloseDashboard: () => void;
   onSnapshot: (snapshot: DashboardAgentSnapshot) => void;

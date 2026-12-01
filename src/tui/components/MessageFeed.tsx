@@ -2,7 +2,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import { resolveSubagentMessage, type ChatMessage, type PendingPermissionState, type ThinkingDisplayMode } from "../state.ts";
 import { TUI_COLORS as C } from "../theme.ts";
-import { selectMessageViewport, type MessageHeightCache, type ViewportItem } from "../message-viewport.ts";
+import { selectMessageViewport, type MessageHeightCache } from "../message-viewport.ts";
 import type { PhysicalRow } from "../message-rows.ts";
 import { activityPresentation, activityRowColor, formatActivity, loadingGlyph, LOADING_FRAME_MS } from "../activity.ts";
 import { statusLabel } from "../claude-style.ts";

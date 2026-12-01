@@ -2,7 +2,6 @@ import type { RunnerPlan, RunnerTask } from "./types.ts";
 import type { BgExecutor, BgCommandDetector, BgPoller, SubagentExecutor } from "./execute.ts";
 import { planRunnerTask } from "./execute.ts";
 import { lockFor } from "./classify.ts";
-import { isolateForTask } from "./isolate.ts";
 import type { GitWorkflow } from "../git/workflow.ts";
 
 export interface RunnerOutcome {
@@ -64,7 +63,7 @@ export type RunnerJob = {
 };
 
 export async function runTodoPlan(plan: RunnerPlan, options: RunTodoPlanOptions): Promise<RunnerOutcome[]> {
-  const { subagent, startBgTask, pollBgTask, bgCommandDetector, signal, onEvent } = options;
+  const { signal, onEvent } = options;
   const outcomes = new Map<string, RunnerOutcome>();
   const tasks = new Map<string, RunnerTask>(plan.tasks.map((task) => [task.todoId, task]));
   const locks = new Map<string, AsyncLock>();

@@ -1,5 +1,5 @@
 import type { GitWorkflow } from "../git/workflow.ts";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 /** One-time worktree per-label isolation for subagent tasks. */

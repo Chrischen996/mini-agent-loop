@@ -189,7 +189,6 @@ export async function executeTurnTools(
     const orderedResults: ToolResult[] = [];
     for (let i = 0; i < calls.length; i++) {
       const outcome = settled[i]!;
-      const call = calls[i]!;
       let result: ToolResult;
 
       if (outcome.status === "fulfilled") {

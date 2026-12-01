@@ -51,6 +51,11 @@ export type TerminalAutocompleteOptions = {
   commands?: readonly CommandDef[];
   listSessionIds?: () => Promise<string[]>;
   listSessions?: () => Promise<PersistedSessionMeta[]>;
+  /**
+   * Delete a highlighted saved profile from the model picker's Configured
+   * models section (Ctrl+D). Resolve `true` to refresh the list in place.
+   */
+  onModelPickerDeleteConfigured?: (name: string) => Promise<boolean>;
 };
 
 const EMPTY_STATE: TerminalAutocompleteState = {
@@ -254,6 +259,22 @@ export class TerminalAutocompleteController {
     });
   }
 
+  /** Reload the Configured models list in place after a profile deletion. */
+  refreshConfiguredModels(): void {
+    if (this.state.mode !== "model-picker") return;
+    const requestId = ++this.modelPickerLoadId;
+    void loadConfiguredModelProfiles().then((profiles) => {
+      if (requestId !== this.modelPickerLoadId || this.state.mode !== "model-picker") return;
+      this.configuredModels = profiles;
+      const configuredModels = filterConfiguredModelProfiles(profiles, this.state.modelQuery);
+      this.setState({
+        ...this.state,
+        configuredModels,
+        index: Math.min(this.state.index, Math.max(0, configuredModels.length - 1)),
+      });
+    });
+  }
+
   openModelSetup(setup: ModelSetupState): void {
     // Preserve the subagent-role wizard state if we entered model-setup from
     // it (the "new model" path); roleSetup.pendingNewModelRoleIndex tells
@@ -388,6 +409,14 @@ export class TerminalAutocompleteController {
         const session = state.sessions[state.index];
         if (session) this.options.setInput(`/resume ${session.id}`);
         this.clear();
+        return true;
+      }
+      case "delete-configured-model": {
+        const profile = state.configuredModels[state.index];
+        if (!profile) return true;
+        void this.options.onModelPickerDeleteConfigured?.(profile.name).then((succeeded) => {
+          if (succeeded) this.refreshConfiguredModels();
+        });
         return true;
       }
       case "cancel":

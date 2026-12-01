@@ -61,6 +61,31 @@ export function sessionListCommand(input: string): "resume" | "sessions" | null 
   return match[1]!.replace(/^\//, "").toLowerCase() as "resume" | "sessions";
 }
 
+/**
+ * Stable snapshot for the autocomplete overlay, safe to use as a
+ * `useSyncExternalStore` selector input at the top of the session view.
+ *
+ * Plain-typed text (no command/file/model/session trigger active) yields a
+ * constant marker so a keystroke never re-renders the parent. Once a trigger
+ * is present (a `/` command, an `@` file, a `/model` query, or a bare
+ * session command) the full input is returned so the candidate lists track
+ * the user's typing.
+ *
+ * `acMode`-aware: the `model-picker` sticky mode owns the field and filters a
+ * BARE query (set via `openModelPicker`, no `/model` prefix), so the full text
+ * must be returned there too or live search would freeze.
+ */
+export function autocompleteTriggerKey(input: string, acMode: AcMode = null): string {
+  // An open overlay/picker owns the field: its text filters or navigates it
+  // (e.g. typing to abandon the `resume-messages` picker), so track it live.
+  if (acMode !== null) return input;
+  if (sessionListCommand(input)) return input;
+  if (isCommandPaletteInput(input)) return input;
+  if (extractInlineModelQuery(input) !== null) return input;
+  if (extractFileAcTrigger(input)) return input;
+  return "";
+}
+
 export function matchSlashCommands(
   input: string,
   commands: readonly CommandDef[] = SLASH_COMMANDS,
@@ -145,6 +170,9 @@ export type AutocompleteNavKey = {
   rightArrow?: boolean;
   leftArrow?: boolean;
   escape?: boolean;
+  ctrl?: boolean;
+  /** The raw character delivered with the keypress (for ctrl+letter chords). */
+  ch?: string;
 };
 
 export type AutocompleteNavAction =
@@ -156,7 +184,8 @@ export type AutocompleteNavAction =
   | { type: "accept-model" }
   | { type: "toggle-model-section"; section: ModelPickerSection }
   | { type: "accept-session" }
-  | { type: "cancel"; clearInput?: boolean };
+  | { type: "cancel"; clearInput?: boolean }
+  | { type: "delete-configured-model" };
 
 /**
  * Pure keyboard mapping for autocomplete overlays.
@@ -211,6 +240,18 @@ export function resolveAutocompleteNav(
         type: "toggle-model-section",
         section: key.rightArrow ? "catalog" : "configured",
       };
+    }
+    // Ctrl+D removes the highlighted saved model from the configured section.
+    // In terminals Ctrl+D is delivered as the EOT control character ("\u0004")
+    // with key.ctrl set; kitty-protocol terminals may surface the literal "d".
+    // It is a no-op on the catalog side (there is nothing saved to delete).
+    if (
+      key.ctrl &&
+      (key.ch === "\u0004" || key.ch === "d" || key.ch === "D") &&
+      acMode === "model-picker" &&
+      lengths.modelPickerSection === "configured"
+    ) {
+      return { type: "delete-configured-model" };
     }
     if (key.upArrow) return { type: "move", index: nextWrappedIndex(acIndex, -1, lengths.models) };
     if (key.downArrow) return { type: "move", index: nextWrappedIndex(acIndex, 1, lengths.models) };

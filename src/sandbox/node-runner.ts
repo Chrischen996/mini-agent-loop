@@ -1,7 +1,5 @@
 import { spawn } from "node:child_process";
 import { platform } from "node:os";
-import { isPathInsideCwd } from "../workspace.ts";
-import { resolve } from "node:path";
 import type { SandboxRunner, SandboxExecOptions, SandboxResult } from "./types.ts";
 import { terminateProcessTree } from "../process-tree.ts";
 

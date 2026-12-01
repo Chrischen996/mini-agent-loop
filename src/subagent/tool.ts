@@ -29,16 +29,12 @@ import {
 } from "../loop.ts";
 import { resolveToolProvider, type Tool, type ToolExecutionOptions, type ToolProvider } from "../tools/types.ts";
 import { resolveToolCapabilities } from "../runtime/tool-types.ts";
-import type { RuntimeExecutionContext } from "../runtime/policy-types.ts";
-import type { ToolExecutionAuditEvent, ToolExecutionBroker } from "../runtime/tool-execution-broker.ts";
 import type {
   SubagentArgs,
   SubagentBatchArgs,
   SubagentBatchTask,
   SubagentCost,
-  SubagentEvent,
   SubagentErrorKind,
-  SubagentIsolationMode,
   SubagentProfile,
   SubagentRuntimeInfo,
   SubagentTokenBreakdown,
@@ -51,7 +47,6 @@ import { checkLaunchBudgets } from "./tool-launch.ts";
 import { buildSubagentParameters, buildSubagentBatchParameters } from "./tool-schemas.ts";
 import { createSubagentTaskTools } from "./task-tools.ts";
 import { resolveSubagentWorktree, subagentWorktreeHint } from "./worktree.ts";
-import type { PermissionTurnContext } from "../permissions.ts";
 import type { ThinkingMode } from "../thinking-policy.ts";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "../types.ts";
 
@@ -297,13 +292,6 @@ function extractBestAnswer(messages: AgentMessage[]): ExtractedAnswer {
 
 function countTurns(messages: AgentMessage[]): number {
   return messages.filter((message) => message.role === "assistant").length;
-}
-
-function countToolCalls(messages: AgentMessage[]): number {
-  return messages.reduce((sum, message) => {
-    if (message.role !== "assistant") return sum;
-    return sum + (message.toolCalls?.length ?? 0);
-  }, 0);
 }
 
 function classifySubagentError(error: unknown): SubagentErrorKind {
@@ -1224,7 +1212,6 @@ ${args.sharedContext}
       // ── Extract best available result (including partial progress) ─
       const extracted = extractBestAnswer(finalMessages ?? []);
       const turns = countTurns(finalMessages ?? []);
-      const toolCallCount = countToolCalls(finalMessages ?? []);
       const partial = extracted.partial || hitMaxTurns;
       // Partial progress is still useful to the parent; only hard-fail when
       // we truly recovered nothing.

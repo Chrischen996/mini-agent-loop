@@ -136,7 +136,6 @@ export function runAutocompact(
   const beforeTokens = estimateContextTokens(messages, tools);
   const threshold = getAutoCompactThreshold(options);
   const toolTokens = estimateContextTokens([], tools);
-  const conversationTokens = Math.max(0, beforeTokens - toolTokens);
 
   let current = messages;
   let clearedToolCallIds: string[] = [];

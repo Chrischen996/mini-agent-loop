@@ -1,5 +1,5 @@
 import { switchLlmModel, type LlmConfig } from "../llm/index.ts";
-import { findExactModelReferenceMatch, resolveModel } from "../models.ts";
+import { findExactModelReferenceMatch } from "../models.ts";
 import type { PersistedSession, TuiModelConfigSnapshot } from "../session-store.ts";
 
 export function serializeTuiModelConfig(config: LlmConfig): TuiModelConfigSnapshot {

@@ -39,7 +39,6 @@ const ENABLE_AUTOWRAP = "\x1b[?7h";
 /** Startup diagnostics: MINI_AGENT_BOOT_TRACE=1 logs anchor/geometry events. */
 const BOOT_TRACE = process.env.MINI_AGENT_BOOT_TRACE === "1";
 
-
 export class IncrementalTerminalRenderer {
   private previousLines: string[] | undefined;
   private forceRedrawOnNextFrame = false;
@@ -264,9 +263,8 @@ export class IncrementalTerminalRenderer {
     }
 
     let paintedRows = 0;
-    let output = "";
     if (this.inline) {
-      output = this.renderRowsInline(nextLines, previous, { rows, columns, forceRedraw }, () => {
+      this.renderRowsInline(nextLines, previous, { rows, columns, forceRedraw }, () => {
         paintedRows += 1;
       });
     } else {
@@ -425,15 +423,21 @@ export class IncrementalTerminalRenderer {
 
   /**
    * Clear the visible screen while keeping the terminal's scrollback intact,
-   * then repaint the current dynamic frame. Mirrors the `Ctrl+L` behavior of
-   * terminal-first agents: the sealed transcript above stays reachable in the
-   * native scrollback, and the frame re-anchors fresh.
+   * then optionally repaint the current dynamic frame. Mirrors the `Ctrl+L`
+   * behavior of terminal-first agents: the sealed transcript above stays
+   * reachable in the native scrollback, and the frame re-anchors fresh.
+   *
+   * `repaint: false` is for screen-owning overlays (the agent dashboard): the
+   * caller is about to render a different view, so restoring the previous
+   * frame here would leave the old session's rows on screen next to the new
+   * view — the "the dashboard is not a separate window" report. The baseline
+   * is dropped instead, so the next frame paints every row from scratch.
    *
    * The repaint is driven from the saved frame content because Ink skips
    * writes for unchanged output — after a screen clear there is nothing on
    * screen to diff against, so the renderer must restore its own baseline.
    */
-  clearScreen(): void {
+  clearScreen(options: { repaint?: boolean } = {}): void {
     const previous = this.previousLines ? [...this.previousLines] : [];
     this.target.write(`${ANSI_CLEAR_TERMINAL}\x1b[H`);
     this.previousLines = undefined;
@@ -443,6 +447,11 @@ export class IncrementalTerminalRenderer {
     this.burstRepaintPending = false;
     this.lastTerminalRows = 0;
     this.forceRedrawOnNextFrame = false;
+    if (options.repaint === false) {
+      // The incoming view owns the screen: repaint nothing of the old frame.
+      this.forceRedrawOnNextFrame = true;
+      return;
+    }
     if (previous.length > 0) this.renderRows(previous, true);
   }
 

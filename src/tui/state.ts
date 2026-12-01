@@ -682,6 +682,15 @@ export function updateToolMessage(
 }
 
 export function tuiReducer(state: TuiState, action: TuiAction): TuiState {
+  const before = state.scrollOffset;
+  const next = tuiReducerCore(state, action);
+  if (next.scrollOffset !== before && process.env.SCROLL_DEBUG === "1") {
+    console.error(`[scrolldebug] ${before} -> ${next.scrollOffset} via ${action.type} (msgs=${next.messages.length})`);
+  }
+  return next;
+}
+
+function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
   switch (action.type) {
     case "USER_MESSAGE":
       return reduceUserMessage(state, action);

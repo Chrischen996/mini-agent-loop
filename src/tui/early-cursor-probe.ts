@@ -13,6 +13,7 @@
  * and the caller falls back to its own query (which no-ops in those cases).
  */
 import {
+  earlyInputOwner,
   queryCursorRow,
   resolveCursorProbeTimeoutFromEnv,
   type CursorProbeResult,
@@ -23,6 +24,10 @@ function startProbe(): Promise<CursorProbeResult> | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
   // The test runner must never see raw-mode stdin or ESC[6n in its output.
   if (process.env.NODE_TEST_CONTEXT) return undefined;
+  // The early capture (imported before this module from ink-main) already owns
+  // the stream and the DSR query; starting a second probe would write the
+  // report twice and fight it for raw mode.
+  if (earlyInputOwner.active) return undefined;
   const layoutMode = resolveTuiLayoutMode();
   if (layoutMode === "alternate") return undefined;
   const timeoutMs = resolveCursorProbeTimeoutFromEnv();

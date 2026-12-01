@@ -20,7 +20,6 @@ type RawModeStdin = NodeJS.ReadStream & {
  * monkeypatched, and raw-mode/ref lifecycle delegates to the source stream.
  */
 export class TerminalStdinAdapter extends PassThrough {
-  private readonly pendingQueue: string[] = [];
   private readonly classifier = new TerminalInputFilter();
   private readonly source: RawModeStdin;
   private disposed = false;

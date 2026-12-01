@@ -5,17 +5,21 @@
 // hook computes them from one set of inputs so a new panel only has to be
 // added in one place.
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { TuiState } from "../state.ts";
 import type { AcMode } from "../input-utils.ts";
 import type { ModelSetupState, ProfileListState } from "../types.ts";
 import type { ModelPickerSection } from "../model-picker.ts";
+import type { InputStore } from "../input-store.ts";
 import { getMessageFeedHeight, getPickerLayout } from "../layout.ts";
 import { getWelcomeHeaderHeight } from "../welcome-panel.ts";
 import { getTodoPanelRows } from "../todo-format.ts";
 import { terminalStringWidth } from "../terminal-width.ts";
 import { estimatePromptInputRows } from "../components/PromptInput.tsx";
 import { MODE_REQUEST_CARD_ROWS, PERMISSION_CARD_ROWS, planApprovalCardRows } from "../terminal-overlay-lines.ts";
+
+/** No-op subscriber so a missing `inputStore` never re-subscribes. */
+const STABLE_NO_SUBSCRIBE: (listener: () => void) => () => void = () => () => {};
 
 export type SessionLayoutInput = {
   state: TuiState;
@@ -27,7 +31,17 @@ export type SessionLayoutInput = {
   modelCandidateCount: number;
   configuredModelCandidateCount: number;
   profileListState: ProfileListState | null;
-  input: string;
+  /**
+   * External prompt store. When supplied, the hook re-renders the owning view
+   * only when the prompt's physical row count changes (newline / wrap / resize),
+   * never on a plain character — so the top level stays stable during typing.
+   */
+  inputStore?: InputStore;
+  /**
+   * Prompt text; used only when `inputStore` is not supplied (tests / headless
+   * callers pass a stable snapshot).
+   */
+  input?: string;
   /** Pending `/tasks run` confirmation panel, when the user must decide. */
   pendingTodoRunPlan: boolean;
   queuedCount: number;
@@ -91,7 +105,8 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
   const {
     state,
     acMode,
-    input: promptInput,
+    input: promptInputProp,
+    inputStore,
     pendingTodoRunPlan,
     queuedCount,
     foregroundCommandWaiting,
@@ -109,19 +124,37 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
     hasInputBorder,
   } = input;
 
+  const promptPlaceholder = resolvePromptPlaceholder({
+    state, acMode, modelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting,
+  });
+  const promptWidth = Math.max(
+    1,
+    termWidth - 4 - (hasInputBorder ? 2 : 0)
+      - (state.busy && queuedCount > 0 ? terminalStringWidth(`Queue ${queuedCount}`) : 0),
+  );
+
+  // Re-budget the feed only when the prompt's physical row count changes
+  // (newline / wrap / resize / queue-badge). The snapshot is an INT, so a plain
+  // character that keeps the row count identical never re-renders the owning
+  // view; the live text is read from the external store on each notification.
+  const promptRows = useSyncExternalStore(
+    inputStore ? inputStore.subscribe : STABLE_NO_SUBSCRIBE,
+    () => estimatePromptInputRows(
+      inputStore ? inputStore.get() : (promptInputProp ?? ""),
+      promptWidth,
+      promptPlaceholder,
+    ),
+    () => estimatePromptInputRows(
+      promptInputProp ?? "",
+      promptWidth,
+      promptPlaceholder,
+    ),
+  );
+
   return useMemo(() => {
     // While a picker overlay is open the welcome panel yields its rows so the
     // picker, prompt, and status chrome all stay visible.
     const showWelcome = state.messages.length === 0 && !state.busy && !state.pendingPermission && !state.pendingModeRequest && !acMode;
-    const promptPlaceholder = resolvePromptPlaceholder({
-      state, acMode, modelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting,
-    });
-    const promptWidth = Math.max(
-      1,
-      termWidth - 4 - (hasInputBorder ? 2 : 0)
-        - (state.busy && queuedCount > 0 ? terminalStringWidth(`Queue ${queuedCount}`) : 0),
-    );
-    const promptRows = estimatePromptInputRows(promptInput, promptWidth, promptPlaceholder);
     const todoRows = getTodoPanelRows(
       { plan: state.todoPlan, todos: state.todoItems },
       state.todoViewMode,
@@ -178,8 +211,10 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
       pickerLayout,
       feedHeight,
     };
-    // Primitive deps only: `input` is rebuilt on every parent render, so
-    // depending on the object would defeat the memo.
+    // Primitive deps only: `promptRows` is the subscribed int snapshot (it
+    // changes only when the prompt's physical row count changes), so a plain
+    // keystroke does not re-budget the feed. `state` already covers the busy
+    // flag and the queue-badge width used above.
   }, [
     state,
     acMode,
@@ -190,7 +225,9 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
     modelCandidateCount,
     configuredModelCandidateCount,
     profileListState,
-    promptInput,
+    promptRows,
+    promptPlaceholder,
+    promptWidth,
     pendingTodoRunPlan,
     queuedCount,
     foregroundCommandWaiting,

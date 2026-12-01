@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ExecutionPlan, PlanStatus, SessionPhase } from "./types.ts";
-import { validatePhaseTransition, logPhaseTransition } from "./state-machine.ts";
+import type { ExecutionPlan, PlanStatus } from "./types.ts";
 
 /**
  * Manages execution plans for sessions.

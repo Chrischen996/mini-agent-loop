@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import { type CommandDef } from "../components/FileAutocomplete.tsx";
 import { ARGUMENT_COMMANDS, PATH_COMMANDS } from "../slash-commands.ts";
 import { listCandidates } from "../file-completion.ts";
@@ -14,6 +14,7 @@ import {
   type ModelPickerSection,
 } from "../model-picker.ts";
 import {
+  autocompleteTriggerKey,
   currentAutocompleteNavIndex,
   isOverlayAcMode,
   resolveAutocompleteInput,
@@ -22,22 +23,43 @@ import {
   type AutocompleteNavKey,
 } from "../autocomplete.ts";
 
+/** Module-level no-op subscriber so a missing store never re-subscribes. */
+const STABLE_NO_SUBSCRIBE: (listener: () => void) => () => void = () => () => {};
+
 export type UseAutocompleteOptions = {
-  input: string;
+  /**
+   * External prompt-input store. When provided, the hook subscribes to a
+   * stable trigger snapshot (see `autocompleteTriggerKey`) instead of the raw
+   * input string, so a plain keystroke that does not change an active
+   * autocomplete trigger does not re-render the owning component. When
+   * omitted (tests / headless), the `input` prop below is used directly.
+   */
+  inputStore?: { subscribe(listener: () => void): () => void; get(): string };
+  /** Raw input text; used when `inputStore` is not supplied. */
+  input?: string;
   cwd: string;
   setInput: (value: string) => void;
   resetInputCursorToEnd: () => void;
   listSessions?: () => Promise<PersistedSessionMeta[]>;
   onResumeSession?: (sessionId: string) => void;
+  /**
+   * Delete a saved profile from the model picker's Configured models section
+   * (Ctrl+D on a highlighted row). Returns `true` so the picker refreshes the
+   * list in place, or `false` when deletion failed (the picker stays open so
+   * the user sees the list unchanged).
+   */
+  onModelPickerDeleteConfigured?: (name: string) => Promise<boolean>;
 };
 
 export function useAutocomplete({
+  inputStore,
   input,
   cwd,
   setInput,
   resetInputCursorToEnd,
   listSessions,
   onResumeSession,
+  onModelPickerDeleteConfigured,
 }: UseAutocompleteOptions) {
   const [acMode, setAcMode] = useState<AcMode>(null);
   const [acIndex, setAcIndex] = useState(0);
@@ -64,6 +86,22 @@ export function useAutocomplete({
   const modelPickerLoadRef = useRef(0);
   const modelQueryRef = useRef("");
   const modelPickerSectionPinnedRef = useRef(false);
+
+  // ── stable trigger snapshot (decouples the hook from per-keystroke re-render) ──
+  // When `inputStore` is supplied, the owning (1900-line) session view renders
+  // once and this hook re-runs ONLY when the autocomplete trigger key changes:
+  // plain-text typing keeps the key constant, so a keystroke no longer re-renders
+  // the parent. The key is recomputed when the store text OR `acMode` changes
+  // (a programmatic picker open/close must re-run resolution even when the raw
+  // input was untouched). `useSyncExternalStore` is safe here because the
+  // snapshot is a primitive string (value-equal), never a fresh object. Without
+  // a store (tests / headless) the raw `input` prop is used, preserving the
+  // legacy per-keystroke behavior.
+  const effectiveInput = useSyncExternalStore(
+    inputStore ? inputStore.subscribe : STABLE_NO_SUBSCRIBE,
+    () => (inputStore ? autocompleteTriggerKey(inputStore.get(), acMode) : (input ?? "")),
+    () => (input ?? ""),
+  );
 
   const clearAc = useCallback(() => {
     acRequestRef.current += 1;
@@ -94,7 +132,7 @@ export function useAutocomplete({
 
   useEffect(() => {
     if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
-    const requestedSessionCommand = sessionListCommand(input);
+    const requestedSessionCommand = sessionListCommand(effectiveInput);
     if (requestedSessionCommand && listSessions) {
       // Changing acMode to session-list causes this effect to run again. The
       // input has not changed, so reuse the in-flight request instead of
@@ -142,7 +180,7 @@ export function useAutocomplete({
     const requestId = ++acRequestRef.current;
     sessionListRequestRef.current = null;
 
-    const resolution = resolveAutocompleteInput(input, acMode);
+    const resolution = resolveAutocompleteInput(effectiveInput, acMode);
 
     if (resolution.kind === "model-picker") {
       const choices = modelChoices(resolution.query);
@@ -174,7 +212,7 @@ export function useAutocomplete({
     // while the input is empty (the "choose history point" rows are driven by
     // arrow keys, not typing).
     if (acMode === "resume-messages") {
-      if (input.trim()) clearAc();
+      if (effectiveInput.trim()) clearAc();
       return;
     }
 
@@ -239,7 +277,7 @@ export function useAutocomplete({
       acRequestRef.current += 1;
       if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
     };
-  }, [input, cwd, clearAc, acMode, listSessions, modelPickerSection]);
+  }, [effectiveInput, cwd, clearAc, acMode, listSessions, modelPickerSection]);
 
   const acceptCommand = useCallback(
     (idx: number) => {
@@ -341,6 +379,28 @@ export function useAutocomplete({
     [setInput],
   );
 
+  /**
+   * Reload the Configured models list in place (same picker section, same
+   * index clamped to the new size) after a profile mutation.
+   */
+  const refreshConfiguredModels = useCallback(async (): Promise<void> => {
+    const requestId = ++modelPickerLoadRef.current;
+    const profiles = await loadConfiguredModelProfiles();
+    if (requestId !== modelPickerLoadRef.current) return;
+    configuredModelsRef.current = profiles;
+    const filtered = filterConfiguredModelProfiles(profiles, modelQueryRef.current);
+    setConfiguredModelCandidates(filtered);
+    setAcIndex((index) => Math.min(index, Math.max(0, filtered.length - 1)));
+  }, []);
+
+  /** Delete the highlighted configured profile (Ctrl+D) and refresh in place. */
+  const deleteConfiguredModel = useCallback(async (): Promise<void> => {
+    const profile = configuredModelCandidates[acIndex];
+    if (!profile || !onModelPickerDeleteConfigured) return;
+    const succeeded = await onModelPickerDeleteConfigured(profile.name);
+    if (succeeded) await refreshConfiguredModels();
+  }, [configuredModelCandidates, acIndex, onModelPickerDeleteConfigured, refreshConfiguredModels]);
+
   const handleAutocompleteKey = useCallback(
     (key: AutocompleteNavKey): boolean => {
       const navIndex = currentAutocompleteNavIndex(
@@ -401,6 +461,9 @@ export function useAutocomplete({
           if (action.clearInput) setInput("");
           clearAc();
           return true;
+        case "delete-configured-model":
+          void deleteConfiguredModel();
+          return true;
       }
     },
     [
@@ -420,6 +483,7 @@ export function useAutocomplete({
       clearAc,
       setInput,
       onResumeSession,
+      deleteConfiguredModel,
     ],
   );
 

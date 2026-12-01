@@ -7,7 +7,6 @@
 
 import type { AgentMessage } from "../types.ts";
 import type { AutoContinueConfig } from "./auto-continue-config.ts";
-import { shouldAutoContinue } from "./auto-continue-config.ts";
 import { tuiContinuationPrompt, type TuiAgentTurnResult } from "./agent-turn.ts";
 import type { AgentTurnOptions } from "../loop.ts";
 

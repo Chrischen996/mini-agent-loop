@@ -32,18 +32,6 @@ function isTaskActive(task: BgTaskSummary): boolean {
   return isBgTaskActive(task.status);
 }
 
-type TaskState = Pick<BgTaskSummary, "taskId" | "status" | "exitCode" | "durationMs" | "name">;
-const taskStates = new Map<string, TaskState>();
-
-function compareTaskStates(previous: TaskState[] | undefined, current: BgTaskSummary[]): boolean {
-  if (!previous || previous.length !== current.length) return true;
-  const map = new Map(previous.map((task) => [task.taskId, task]));
-  return current.some((task) => {
-    const prev = map.get(task.taskId);
-    return !prev || prev.status !== task.status || prev.exitCode !== task.exitCode || prev.name !== task.name;
-  });
-}
-
 export function BgTaskLivePanel({ manager, width = 80, maxLogLines = 8, onClose }: BgTaskLivePanelProps): React.ReactElement {
   const [tasks, setTasks] = useState<BgTaskSummary[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);

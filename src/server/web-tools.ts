@@ -6,14 +6,12 @@
  * session-scoped document editing, and permission sandboxing.
  */
 
-import path from "node:path";
 import { DocumentStore } from "../documents.ts";
 import { createDocumentEditTool } from "../tools/document-edit.ts";
-import { createTodoTool, validateTodoSnapshot, type TodoItem } from "../tools/todo.ts";
+import { createTodoTool } from "../tools/todo.ts";
 import {
   createTools,
   createBgTaskTools,
-  type ToolName,
   type ToolSelection,
 } from "../tools/index.ts";
 import type { Tool, ToolProvider } from "../tools/types.ts";

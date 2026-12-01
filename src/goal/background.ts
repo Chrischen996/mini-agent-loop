@@ -21,7 +21,7 @@
  * completion auto-wake all work without extra plumbing.
  */
 import { randomUUID } from "node:crypto";
-import { copyFile, lstat, realpath, rm, symlink } from "node:fs/promises";
+import { copyFile, lstat, realpath, symlink } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { GitWorkflow } from "../git/workflow.ts";
@@ -107,7 +107,6 @@ export async function isBackgroundGoalActive(
   }
   return true;
 }
-
 
 /**
  * Create the isolated worktree, register the task, and fork the detached

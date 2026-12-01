@@ -1,6 +1,6 @@
 import type { ExecutionPlan, ExecutionStep } from "./types.ts";
 import type { ToolResult } from "../tools/types.ts";
-import type { PermissionManager, PermissionTurnContext } from "../permissions.ts";
+import type { PermissionManager } from "../permissions.ts";
 import type { Tool } from "../tools/types.ts";
 import { planManager } from "./plan-manager.ts";
 import { validatePhaseTransition, logPhaseTransition } from "./state-machine.ts";
