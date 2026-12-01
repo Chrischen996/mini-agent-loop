@@ -200,13 +200,18 @@ export class SubagentTaskRegistry {
         parsed.endedAt = new Date().toISOString();
         await this.write(parsed);
       }
+      // Only terminal records are cacheable. A queued/running record's meaning
+      // depends on whether its worker process is still alive, which the file
+      // content alone cannot tell us, so it is re-read on every scan to keep
+      // crashed-worker detection working.
+      const cacheable = !isActiveStatus(parsed.status);
       const previous = this.records.get(parsed.taskId);
       if (previous && JSON.stringify(previous) === JSON.stringify(parsed)) {
-        statUpdates.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+        if (cacheable) statUpdates.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
         continue;
       }
       this.records.set(parsed.taskId, parsed);
-      statUpdates.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+      if (cacheable) statUpdates.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
       scanChanged = true;
     }
     for (const [name, stat] of statUpdates) this.statCache.set(name, stat);
