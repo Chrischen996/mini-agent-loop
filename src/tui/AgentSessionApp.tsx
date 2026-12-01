@@ -52,7 +52,7 @@ import { loadThinkingModeFromEnv } from "../thinking-policy.ts";
 import { adaptHistoryForModel } from "../message-adapter.ts";
 import { shouldSubmitTypedModelCommand, modelCommandFromPickerInput } from "./model-command.ts";
 import { activateProfile, saveProfile } from "../profile-store.ts";
-import { createVisionPreprocessor, loadVisionConfigFromEnv } from "../preprocessors/index.ts";
+import { loadVisionConfigFromEnv } from "../preprocessors/index.ts";
 import { createAllTools, createTools } from "../tools/index.ts";
 import { type Tool } from "../tools/types.ts";
 import type { AgentMessage, MessageContent } from "../types.ts";

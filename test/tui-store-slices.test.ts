@@ -79,8 +79,12 @@ function deepEqualValues(label: string, a: TuiState, b: TuiState): void {
     const va = a[key as keyof TuiState];
     const vb = b[key as keyof TuiState];
     if (va === vb) continue;
-    const ja = JSON.stringify(blankTimestamps(va));
-    const jb = JSON.stringify(blankTimestamps(vb));
+    // Timestamp fields are `Date.now()` calls: the two reducer runs can land on
+    // opposite sides of a millisecond boundary. Blank by KEY, not by value —
+    // `blankTimestamps` only rewrites nested object fields, so a top-level
+    // scalar timestamp would otherwise be compared verbatim.
+    const ja = JSON.stringify(TIMESTAMP_FIELDS.has(key) ? 0 : blankTimestamps(va));
+    const jb = JSON.stringify(TIMESTAMP_FIELDS.has(key) ? 0 : blankTimestamps(vb));
     if (ja !== jb) {
       assert.fail(
         `${label}: field ${key} diverged\n  A: ${ja}\n  B: ${jb}`,
