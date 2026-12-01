@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,28 +10,22 @@ import express, {
   type Response,
 } from "express";
 import multer from "multer";
-import { documentTextPart, MAX_ATTACHMENT_BYTES } from "./attachments.ts";
-import { contentAsString, imagePart, textPart } from "./content.ts";
-import { adaptHistoryForModel, mergeConsecutiveSameRole } from "./message-adapter.ts";
+import { MAX_ATTACHMENT_BYTES } from "./attachments.ts";
+import { contentAsString, textPart } from "./content.ts";
 import { loadInstructionBundle } from "./agents-md.ts";
 import { DocumentStore } from "./documents.ts";
 import type { PersistedSession } from "./session-store.ts";
 import {
   createGoalSession,
-  goalSnapshot,
-  isGoalStatus,
   resolveGoalConfig,
   type GoalSessionContext,
 } from "./goal/index.ts";
 import { SessionManager } from "./session-manager.ts";
 import { sanitizeResumableMessages } from "./session-history.ts";
 import { isAbortError, loadLlmConfigFromEnv, switchLlmModel, type ChatFn, type LlmConfig } from "./llm/index.ts";
-import { customProviderModels, getAvailableModels, resolveModel, searchModels, setPersistedCustomProviderModels, type ModelRef } from "./models.ts";
-import { getActiveProfile, loadProfileStore, loadProfileStoreSync, type CustomProviderProfile } from "./profile-store.ts";
+import { customProviderModels, resolveModel, setPersistedCustomProviderModels, type ModelRef } from "./models.ts";
+import { loadProfileStore, loadProfileStoreSync, type CustomProviderProfile } from "./profile-store.ts";
 import {
-  createAgentHistory,
-  restoreAgentHistory,
-  buildSystemPrompt,
   MaxTurnsExceededError,
   RunStoppedError,
   type AgentLoopOptions,
@@ -50,7 +44,7 @@ import { createSandboxRunner } from "./sandbox/index.ts";
 import { createRepositoryStoreFromEnv, RepositoryStore } from "./codebase/repository-store.ts";
 import { createCodebaseRuntimeFromEnv } from "./codebase/runtime.ts";
 import type { CodebaseSemanticProvider } from "./codebase/deepwiki-provider.ts";
-import { createTodoTool, validateTodoSnapshot, type TodoItem } from "./tools/todo.ts";
+import { createTodoTool, validateTodoSnapshot } from "./tools/todo.ts";
 import type { PersistedTodoItem } from "./session-store.ts";
 import {
   createWebSessionToolProvider,
@@ -58,9 +52,9 @@ import {
 } from "./server/web-tools.ts";
 import { resolveToolProvider, type Tool, type ToolProvider } from "./tools/types.ts";
 import type { SandboxRunner } from "./sandbox/types.ts";
-import type { AgentMessage, ContentPart, ImageMimeType, MessageContent } from "./types.ts";
+import type { AgentMessage, ContentPart, MessageContent } from "./types.ts";
 import { createMcpApprovalGate, mcpAllowlistFromEnv, mcpAutoApproveFromEnv } from "./mcp/approval.ts";
-import { createMcpRuntimeFromEnv, mergeToolSets } from "./mcp/runtime.ts";
+import { createMcpRuntimeFromEnv } from "./mcp/runtime.ts";
 import { BgTaskManager, stableBgTaskInstanceId } from "./bg-tasks/manager.js";
 import type { McpServerStatus } from "./mcp/types.ts";
 import {
@@ -85,27 +79,16 @@ import {
   type SkillRegistry,
 } from "./skills/index.ts";
 import {
-  listWorkspaceDirectory,
-  validateReferencedPaths,
-} from "./workspace.ts";
-import {
-  getSelectableThinkingLevels,
   restoreThinkingLevel,
-  intensityToModelThinkingLevel,
-  parseThinkingCommandMode,
-  parseThinkingIntensityPrompt,
   withThinkingLevel,
 } from "./think-intensity.ts";
 import { loadThinkingModeFromEnv, type ThinkingMode } from "./thinking-policy.ts";
 import type { ModelThinkingLevel } from "./pi-ai/types.ts";
-import { PermissionManager, isPermissionMode, removedApprovalModeMessage, type PermissionDecision, type PermissionMode, type PermissionTurnContext } from "./permissions.ts";
+import { PermissionManager, isPermissionMode, removedApprovalModeMessage, type PermissionMode, type PermissionTurnContext } from "./permissions.ts";
 import { planManager } from "./plan-act/plan-manager.ts";
-import { validatePhaseTransition } from "./plan-act/state-machine.ts";
-import { planGenerator } from "./plan-act/plan-generator.ts";
-import type { SessionPhase, ExecutionPlan } from "./plan-act/types.ts";
-import { PlanDocument, loadPlanDocument, createAndSavePlan, approveCurrentPlan, rejectCurrentPlan, editCurrentPlan, archiveCurrentPlan, listPlanHistory, preparePlanForExecution, markPlanExecutionResult, PLAN_ONLY_SUFFIX, captureBaseline, collectChangedFiles } from "./plan/index.ts";
+import { PlanDocument, createAndSavePlan, preparePlanForExecution, markPlanExecutionResult, PLAN_ONLY_SUFFIX, captureBaseline, collectChangedFiles } from "./plan/index.ts";
 import { GitWorkflow } from "./git/workflow.ts";
-import { formatValidationReport, runValidation, type ValidationStepName } from "./validation.ts";
+import { formatValidationReport, runValidation } from "./validation.ts";
 import type { RuntimeExecutionContext } from "./runtime/policy-types.ts";
 import type { ToolExecutionAuditEvent, ToolExecutionBroker } from "./runtime/tool-execution-broker.ts";
 import { loadGlobalConcurrencyLimitFromEnv, loadGlobalTokenBudgetFromEnv, loadSessionSubagentConcurrencyLimitFromEnv } from "./runtime/limits.ts";
@@ -130,12 +113,11 @@ import { registerSubagentProfileRoutes } from "./server/routes/subagent-profiles
 import { registerPlanActRoutes } from "./server/routes/plan-act.ts";
 import { registerPermissionRoutes } from "./server/routes/permissions.ts";
 import { registerSkillRoutes } from "./server/routes/skills.ts";
-import { ForeignSessionError, formatForeignSessionList, importForeignSession, listForeignSessions, type ForeignSessionSource } from "./foreign-session.ts";
 import { registerFileRoutes } from "./server/routes/files.ts";
 import { registerPlanDocumentRoutes, planHttpError } from "./server/routes/plan-document.ts";
 import { registerSessionRoutes } from "./server/routes/sessions.ts";
 import { registerBackgroundTaskRoutes } from "./server/routes/background-tasks.ts";
-import { safeEvent, safeMessage, isRetryableError } from "./server/serialization.ts";
+import { safeEvent, isRetryableError } from "./server/serialization.ts";
 import { WorkspaceRegistry } from "./workspaces.ts";
 import {
   DEFAULT_MAX_AUTO_CONTINUES,
@@ -147,15 +129,7 @@ import { resolveContinueRun, resolveWebRunPolicy, type ContinueBudgetMode } from
 export { loadDefaultWebRunPolicyFromEnv } from "./server/run-policy.ts";
 
 import {
-  DEFAULT_IMAGE_PROMPT,
-  DEFAULT_REFERENCE_PROMPT,
-  sniffImageMime,
-  parseReferencedPathsField,
-  formatReferencedBlock,
   truncateSessionMessages,
-  visibleMessageCount,
-  resolveMessageBoundary,
-  messageIdAtBoundary,
   buildModelPrompt,
   parseMessageRequest,
 } from "./server/prompt.ts";
@@ -169,7 +143,6 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_IMAGES = 5;
 const MAX_ATTACHMENTS = 5;
 const SUBAGENT_WAKE_OUTPUT_LIMIT = 4_000;
-const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function escapeSubagentWakeMarkup(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

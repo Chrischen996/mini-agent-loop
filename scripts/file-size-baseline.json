@@ -3,7 +3,7 @@
   "entries": [
     {
       "path": "src/server.ts",
-      "lines": 2020
+      "lines": 1993
     },
     {
       "path": "src/tui/AgentSessionApp.tsx",
