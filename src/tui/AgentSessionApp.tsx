@@ -14,8 +14,7 @@ import React, { useReducer, useState, useCallback, useRef, useEffect, useMemo, u
 import {
   Box,
   Text,
-  useApp,
-  useInput
+  useApp
 } from "ink";
 import { useTerminalSize } from "./hooks/useTerminalSize.ts";
 import { useLazyRef } from "./hooks/useLazyRef.ts";
@@ -52,7 +51,7 @@ import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import { loadThinkingModeFromEnv } from "../thinking-policy.ts";
 import { adaptHistoryForModel } from "../message-adapter.ts";
 import { shouldSubmitTypedModelCommand, modelCommandFromPickerInput } from "./model-command.ts";
-import { activateProfile, saveProfile, removeProfile, loadProfileStoreSync } from "../profile-store.ts";
+import { activateProfile, saveProfile } from "../profile-store.ts";
 import { createVisionPreprocessor, loadVisionConfigFromEnv } from "../preprocessors/index.ts";
 import { createAllTools, createTools } from "../tools/index.ts";
 import { type Tool } from "../tools/types.ts";
@@ -1031,7 +1030,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     focusedIndex: state.focusedMessageIndex,
     streamingText: state.streamingText,
     streamingReasoning: state.streamingReasoning,
-    getInput: () => inputStore.get(),
+    getInput: inputStore.get,
   });
 
   // ── Todo run plan confirmation ────────────────────────────────────────────
