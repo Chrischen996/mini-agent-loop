@@ -161,6 +161,18 @@ describe("sub-agent record archiving", () => {
     assert.match(outcome.error, /already exists/);
   });
 
+  it("keeps records whose worktree work is still pending", async () => {
+    const pendingGc = record({ worktreePath: "/tmp/wt-a", worktreeBranch: "branch-a", worktreeMerged: true, worktreeReclaimed: false });
+    const unmerged = record({ worktreePath: "/tmp/wt-b", worktreeBranch: "branch-b", worktreeMerged: false, worktreeReclaimed: true });
+    const done = record({ worktreePath: "/tmp/wt-c", worktreeBranch: "branch-c", worktreeMerged: true, worktreeReclaimed: true });
+    for (const target of [pendingGc, unmerged, done]) await write(target);
+
+    const result = await archiveTerminalRecords(storageRoot, { olderThanDays: 30, dryRun: false });
+
+    assert.deepEqual(result.archived.map((c) => c.taskId), [done.taskId]);
+    assert.match(result.skipped.map((s) => s.reason).join(" | "), /worktree/);
+  });
+
   it("buckets archived files by the endedAt month", async () => {
     const march = record({ endedAt: "2026-03-14T10:00:00.000Z" });
     const april = record({ endedAt: "2026-04-02T10:00:00.000Z" });

@@ -125,6 +125,11 @@ async function planRecord(
   if (!Number.isFinite(endedMs)) return skip("unparseable endedAt");
   if (endedMs > cutoffMs) return skip("younger than the threshold");
   if (hasUndeliveredWake(parsed)) return skip("background wake not delivered yet");
+  // Worktree bookkeeping reads these records by task id (GC reclaims the
+  // directory, subagent_merge merges the branch). Archiving one that still has
+  // such work pending would make that work unreachable.
+  if (parsed.worktreePath && !parsed.worktreeReclaimed) return skip("worktree not reclaimed yet");
+  if (parsed.worktreeBranch && !parsed.worktreeMerged) return skip("worktree branch not merged yet");
   const month = archiveMonth(parsed.endedAt);
   if (!month) return skip("unparseable endedAt");
 
