@@ -80,3 +80,21 @@ export type {
   AutoSubagentDecision,
   AutoSubagentOptions,
 } from "./auto.ts";
+
+export {
+  ARCHIVE_DIR,
+  DEFAULT_ARCHIVE_DAYS,
+  ARCHIVABLE_STATUSES,
+  archiveTerminalRecords,
+  archiveMonth,
+  listArchivedRecords,
+  restoreArchivedTask,
+  resolveArchiveDays,
+} from "./archive.ts";
+export type {
+  ArchiveCandidate,
+  ArchiveOptions,
+  ArchiveResult,
+  ArchiveSkip,
+  ArchivedRecord,
+} from "./archive.ts";
