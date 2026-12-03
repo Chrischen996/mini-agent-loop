@@ -191,6 +191,7 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
     skillNamesRef,
     thinkingPolicyModeRef,
     sessionProvenanceRef,
+    workspaceSnapshotRef,
     sessionManagerRef,
     mcpStatuses,
     mcpTools,
@@ -256,6 +257,7 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
       text: error instanceof Error ? error.message : String(error),
     }));
     sessionProvenanceRef.current = {};
+    workspaceSnapshotRef.current = undefined;
     activeTodosRef.current = undefined;
     setConversationId(nextSessionId);
     return { handled: true };

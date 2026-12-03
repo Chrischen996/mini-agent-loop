@@ -20,6 +20,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Express, Request, Response } from "express";
 import { buildSystemPrompt, createAgentHistory, restoreAgentHistory } from "../../loop.ts";
+import { generateWorkspaceSnapshot } from "../../tools/workspace-snapshot.ts";
+import { snapshotSection } from "../../tools/workspace-snapshot.ts";
 import { planManager } from "../../plan-act/plan-manager.ts";
 import type { PlanDocument } from "../../plan/document.ts";
 import { loadPlanDocument } from "../../plan/index.ts";
@@ -350,7 +352,8 @@ export function registerSessionRoutes(app: Express, context: SessionRoutesContex
         cwd: selected.path,
         messages: restoreAgentHistory(
           imported.session.messages,
-          buildSystemPrompt(defaultPermissionMode, instructions || undefined, context.memorySectionContent() || undefined),
+          buildSystemPrompt(defaultPermissionMode, instructions || undefined, context.memorySectionContent() || undefined)
+            + (imported.session.workspaceSnapshot ? `\n\n${snapshotSection(imported.session.workspaceSnapshot)}` : ""),
         ),
         createdAt: imported.session.createdAt,
         lastActiveAt: imported.session.lastActiveAt,
@@ -360,6 +363,7 @@ export function registerSessionRoutes(app: Express, context: SessionRoutesContex
         todos: [],
         todoVersion: 0,
         origin: imported.session.origin,
+        workspaceSnapshot: imported.session.workspaceSnapshot,
       };
       sessions.set(session.id, session);
       response.status(imported.created ? 201 : 200).json({
@@ -397,6 +401,11 @@ export function registerSessionRoutes(app: Express, context: SessionRoutesContex
     const instructions = selectedWorkspace.path === context.workspace
       ? context.instructionContent()
       : (await loadInstructionBundle(selectedWorkspace.path)).content;
+    // Generate the workspace snapshot once per session start so every turn
+    // (and every restart) sees the same session-start baseline.
+    const workspaceSnapshot = await generateWorkspaceSnapshot(selectedWorkspace.path)
+      .then((content) => ({ generatedAt: Date.now(), content }))
+      .catch(() => undefined);
     const session: Session = {
       id,
       workspaceId: selectedWorkspace.id,
@@ -471,6 +480,7 @@ export function registerSessionRoutes(app: Express, context: SessionRoutesContex
         forkedFromMessage: safeMessageIndex,
         forkedFromMessageId,
         skillNames: [...(parent.skillNames ?? [])],
+        workspaceSnapshot: parent.workspaceSnapshot,
       };
       try {
         await context.sessionManagerForSession(child).save(context.persistedSession(child));

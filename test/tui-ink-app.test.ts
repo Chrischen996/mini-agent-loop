@@ -91,7 +91,18 @@ describe("the single Ink terminal", () => {
     // The suite asserts the pinned-frame (alternate) layout: the document
     // layout streams sealed rows out of the frame, so lastFrame() would only
     // ever contain the prompt and status chrome.
-    return render!(React.createElement(App, { cwd, agentTools: [], allTools: [], startupSessionRequest, worktreeIsolation: false, layoutMode: "alternate", ...appOverrides }), dimensions);
+    const result = render!(React.createElement(App, { cwd, agentTools: [], allTools: [], startupSessionRequest, worktreeIsolation: false, layoutMode: "alternate", ...appOverrides }), dimensions);
+    // ink-testing-library's cleanup() only drops the Ink instance from its
+    // registry; it does not unmount the tree. Unmount first so every
+    // component effect teardown (spinner/goal/settle timers, in-flight
+    // request aborts) runs, otherwise the test process never exits.
+    return {
+      ...result,
+      cleanup: () => {
+        result.unmount();
+        result.cleanup();
+      },
+    };
   }
 
   async function submit(view: ReturnType<typeof open>, command: string) {
@@ -819,22 +830,26 @@ describe("the single Ink terminal", () => {
   });
 
   it("clears the main screen around the dashboard in flow layouts", async () => {
-    // Document layout: the dashboard panel is a full-viewport overlay that
-    // cannot reach the session content above the bottom-anchored frame, so
-    // opening/closing it must clear the visible screen (the Ctrl+L path).
-    let clearCalls = 0;
+    // Document layout: the dashboard window cannot reach the session content
+    // above the bottom-anchored frame, so opening/closing it must clear the
+    // visible screen (the Ctrl+L path).
+    const clearCalls: Array<{ repaint?: boolean } | undefined> = [];
     const view = open(undefined, undefined, {
       layoutMode: "document",
-      requestClearScreen: () => { clearCalls += 1; },
+      requestClearScreen: (options) => { clearCalls.push(options); },
     });
     try {
       await submit(view, "/dashboard");
-      assert.equal(clearCalls, 1, "opening the dashboard clears the screen");
+      assert.equal(clearCalls.length, 1, "opening the dashboard clears the screen");
+      // The outgoing session frame must not be restored: the dashboard owns
+      // the screen, so repainting the conversation would leave it visible.
+      assert.deepEqual(clearCalls[0], { repaint: false });
       assert.match(view.lastFrame() ?? "", /Agent dashboard/);
 
       view.stdin.write("\x1b");
       await waitForRender();
-      assert.equal(clearCalls, 2, "closing the dashboard clears the screen");
+      assert.equal(clearCalls.length, 2, "closing the dashboard clears the screen");
+      assert.deepEqual(clearCalls[1], { repaint: false });
     } finally {
       view.cleanup();
     }
@@ -851,6 +866,27 @@ describe("the single Ink terminal", () => {
       view.stdin.write("\x1b");
       await waitForRender();
       assert.equal(clearCalls, 0, "alternate layout owns its own screen buffer");
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("shows the dashboard as an inset window, not a full-screen takeover", async () => {
+    const view = open(undefined, undefined, { layoutMode: "alternate" });
+    try {
+      await submit(view, "/dashboard");
+      const lines = (view.lastFrame() ?? "").split("\n");
+      const top = lines.findIndex((line: string) => line.includes("▣ Agent dashboard"));
+      const bottom = lines.reduce(
+        (found: number, line: string, index: number) => (line.includes("╰") ? index : found),
+        -1,
+      );
+      assert.ok(top > 0, "the window has a blank margin row above its border");
+      assert.ok(bottom > top, "the window has a bordered bottom");
+      // Inset from the edges: a leading indent column and trailing space.
+      const borderLine = lines.find((line) => line.includes("╭")) ?? "";
+      assert.ok(borderLine.startsWith(" "), "window border is inset from the left edge");
+      assert.ok(borderLine.trimEnd().endsWith("╮"), "window border closes before the right edge");
     } finally {
       view.cleanup();
     }
@@ -1560,7 +1596,16 @@ describe("the single Ink terminal", () => {
     }
   });
 
-  it("starts a turn immediately when /goal sets an objective", async () => {
+  it("starts a turn immediately when /goal sets an objective", async (t) => {
+    // The kickoff turn reaches the provider. Mock it offline so the request
+    // fails locally instead of hitting the network (a real request keeps the
+    // process alive until its 300s timeout).
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ error: { message: "offline test" } }),
+      { status: 401, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
     const view = open();
     try {
       await submit(view, "/goal rename the fixture module");

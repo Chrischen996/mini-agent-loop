@@ -53,6 +53,8 @@ export type SessionRestoreDeps = {
   getSessionManager: () => SessionManager;
   getPermissionManager: () => PermissionManager;
   setConversationId: (id: string) => void;
+  /** Seed the persisted workspace snapshot from a resumed/imported session. */
+  setWorkspaceSnapshot: (snapshot: PersistedSession["workspaceSnapshot"]) => void;
   setLlm: (config: LlmConfig) => void;
   setSkillNames: (names: string[]) => void;
   onWorkspaceChange: (agentId: string, cwd: string, branch?: string) => void;
@@ -87,6 +89,7 @@ export async function resumeSessionInTui(
     getSessionManager,
     getPermissionManager,
     setConversationId,
+    setWorkspaceSnapshot,
     setLlm,
     setSkillNames,
     onWorkspaceChange,
@@ -125,7 +128,8 @@ export async function resumeSessionInTui(
     }
 
     const permissionMode = session.permissionMode ?? "plan";
-    const restored = restoreTuiSession(session, buildTuiSystemPrompt(permissionMode, systemPromptContext));
+    const restoredContext = { ...systemPromptContext, workspaceSnapshot: session.workspaceSnapshot };
+    const restored = restoreTuiSession(session, buildTuiSystemPrompt(permissionMode, restoredContext));
     const restoredModel = restoreTuiLlmConfig(llmRef.current, session);
     const restoredLlm = restoredModel.config;
     const restoredSkillNames = session.skillNames ? [...session.skillNames] : loadSkillNamesFromEnv();
@@ -137,6 +141,7 @@ export async function resumeSessionInTui(
     );
     manager.setSessionId(session.id);
     setConversationId(session.id);
+    setWorkspaceSnapshot(session.workspaceSnapshot);
     historyRef.current = restored.history;
     activeTodosRef.current = restored.todos;
     thinkingPolicyModeRef.current = session.thinkingMode ?? loadThinkingModeFromEnv();
@@ -197,6 +202,7 @@ export async function importForeignSessionInTui(
     getSessionManager,
     getPermissionManager,
     setConversationId,
+    setWorkspaceSnapshot,
   } = deps;
 
   const manager = getSessionManager();
@@ -212,10 +218,12 @@ export async function importForeignSessionInTui(
   try {
     const imported = await importForeignSession(manager, source, cwd, reference, cwd);
     const permissionMode = imported.session.permissionMode ?? "plan";
-    const restored = restoreTuiSession(imported.session, buildTuiSystemPrompt(permissionMode, systemPromptContext));
+    const restoredContext = { ...systemPromptContext, workspaceSnapshot: imported.session.workspaceSnapshot };
+    const restored = restoreTuiSession(imported.session, buildTuiSystemPrompt(permissionMode, restoredContext));
     localRoleLlmConfigsRef.current = {};
     manager.setSessionId(imported.session.id);
     setConversationId(imported.session.id);
+    setWorkspaceSnapshot(imported.session.workspaceSnapshot);
     sessionProvenanceRef.current = { origin: imported.session.origin };
     historyRef.current = restored.history;
     activeTodosRef.current = restored.todos;

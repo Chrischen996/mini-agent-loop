@@ -428,6 +428,10 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   const activeTodosRef = useRef(state.todoItems);
   const thinkingPolicyModeRef = useRef(loadThinkingModeFromEnv());
   const sessionProvenanceRef = useRef<Pick<PersistedSession, "parentSessionId" | "forkedFromMessage" | "forkedFromMessageId" | "origin">>({});
+  // Workspace snapshot for persistence and resume: undefined means "generate
+  // once at first save". The ref is filled from a resumed session so the
+  // original snapshot (not a regenerated one) keeps flowing through saves.
+  const workspaceSnapshotRef = useRef<PersistedSession["workspaceSnapshot"]>(undefined);
   const getPermissionManager = useCallback(() => {
     return permissionManagerRef.current ?? (permissionManagerRef.current = new PermissionManager("plan"));
   }, []);
@@ -579,6 +583,15 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     return session;
   }, [goalConfig]);
 
+  // Seed the persisted workspace snapshot from a resumed session. A no-op for
+  // fresh sessions: the ref stays undefined until the first save generates it.
+  const setWorkspaceSnapshot = useCallback(
+    (snapshot: PersistedSession["workspaceSnapshot"]) => {
+      workspaceSnapshotRef.current = snapshot;
+    },
+    [],
+  );
+
   // Session restore deps are stable refs, so the resume/import helpers can be
   // shared with the headless paths instead of living in this component.
   const sessionRestoreDeps = useMemo<SessionRestoreDeps>(() => ({
@@ -595,9 +608,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     skillNamesRef,
     thinkingPolicyModeRef,
     sessionProvenanceRef,
+    workspaceSnapshotRef,
     getSessionManager,
     getPermissionManager,
     setConversationId,
+    setWorkspaceSnapshot,
     setLlm,
     setSkillNames,
     onWorkspaceChange,
@@ -663,6 +678,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       todoVersion: current.todoRevision,
       cwd,
       ...sessionProvenanceRef.current,
+      workspaceSnapshot: workspaceSnapshotRef.current,
     };
   }, [cwd, getPermissionManager]);
 
@@ -678,6 +694,12 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   const persistSessionSnapshot = useCallback(async (messages: AgentMessage[], modelConfig?: LlmConfig) => {
     try {
+      // Seed synchronously from the boot-time context snapshot (generated once
+      // during TUI startup in loadTuiSystemPromptContext — never inside a
+      // save, or the first checkpoint would stall on a git subprocess).
+      // Resumed sessions re-seed via setWorkspaceSnapshot with the persisted
+      // session-start snapshot, keeping that baseline stable.
+      workspaceSnapshotRef.current ??= systemPromptContext.workspaceSnapshot;
       // Trim in-memory history to bound peak allocation between compaction cycles.
       const inMemory = messages.length > MAX_IN_MEMORY_MESSAGES
         ? messages.slice(-MAX_IN_MEMORY_MESSAGES)
@@ -1140,6 +1162,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     skillNamesRef,
     thinkingPolicyModeRef,
     sessionProvenanceRef,
+    workspaceSnapshotRef,
     planCaptureRef,
     execCaptureRef,
     diffFilesRef,

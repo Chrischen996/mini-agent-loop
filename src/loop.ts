@@ -122,6 +122,9 @@ import {
   capHistory,
 } from "./loop/prompt.ts";
 
+import { snapshotSection } from "./tools/workspace-snapshot.ts";
+import { writeSpill } from "./tools/read-spill.ts";
+
 export {
   PERMISSION_MODE_MARKER,
   MODE_SUFFIX,
@@ -305,6 +308,8 @@ export type AgentLoopOptions = {
   initialMessages?: AgentMessage[];
   /** Persistent memory section to inject into the system prompt. */
   memorySection?: string;
+  /** Workspace snapshot generated once at session start and persisted with the session. */
+  workspaceSnapshot?: { generatedAt: number; content: string };
   /** Optional agents.md content to inject into system prompt. */
   agentsMd?: string;
   /** Current Plan-Act workflow phase. */
@@ -547,27 +552,49 @@ function compactForModel(
   return compacted;
 }
 
-/** Maximum characters for a single tool result before truncation. */
+/**
+ * Maximum characters for a single tool result before truncation.
+ *
+ * The head/tail preview stays inline; the omitted middle is spilled to a
+ * controlled data-root file that the model can page through with `read_spill`.
+ */
 const MAX_TOOL_RESULT_CHARS = 32_000;
+const SPILL_MIN_OMITTED_CHARS = 8_000;
 
 /**
  * Truncate tool result content that exceeds MAX_TOOL_RESULT_CHARS.
  * Keeps the first 60% and last 40% of the content with a truncation notice
  * in between, so the LLM still sees the beginning and end of the output.
  */
-function truncateToolResult(content: string): string;
-function truncateToolResult(content: MessageContent): MessageContent;
-function truncateToolResult(content: MessageContent): MessageContent {
+async function truncateToolResult(content: string): Promise<string>;
+async function truncateToolResult(content: MessageContent): Promise<MessageContent>;
+async function truncateToolResult(content: MessageContent): Promise<MessageContent> {
   if (typeof content !== "string") return content;
   if (content.length <= MAX_TOOL_RESULT_CHARS) return content;
+  return truncateToolResultText(content);
+}
 
+/**
+ * Truncate a plain-string tool result, spilling the omitted middle to a
+ * read_spill file when the gap is large enough to be worth recovering.
+ */
+export async function truncateToolResultText(content: string): Promise<string> {
   const headSize = Math.floor(MAX_TOOL_RESULT_CHARS * 0.6);
   const tailSize = MAX_TOOL_RESULT_CHARS - headSize;
   const head = content.slice(0, headSize);
   const tail = content.slice(-tailSize);
   const omitted = content.length - headSize - tailSize;
-
-  return `${head}\n\n[... ${omitted.toLocaleString()} characters omitted ...]\n\n${tail}`;
+  if (omitted < SPILL_MIN_OMITTED_CHARS) {
+    return `${head}\n\n[... ${omitted.toLocaleString()} characters omitted ...]\n\n${tail}`;
+  }
+  // Spill the omitted middle so the model can recover it on demand without
+  // paying for it inline. Spill writing is best-effort: a failure degrades to
+  // the plain truncation notice instead of failing the tool result.
+  const spillId = await writeSpill(content.slice(headSize, content.length - tailSize)).catch(() => undefined);
+  const spillNotice = spillId
+    ? `[... ${omitted.toLocaleString()} characters omitted — full text spilled to read_spill id: ${spillId} ...]`
+    : `[... ${omitted.toLocaleString()} characters omitted ...]`;
+  return `${head}\n\n${spillNotice}\n\n${tail}`;
 }
 
 /**
@@ -586,6 +613,15 @@ export function toolProviderAdvertisesModeRequest(provider: ToolProvider): boole
   }
 }
 
+export function toolProviderHasTools(provider: ToolProvider, names: readonly string[]): boolean {
+  try {
+    const available = new Set(resolveToolProvider(provider).map((tool) => tool.name));
+    return names.every((name) => available.has(name));
+  } catch {
+    return false;
+  }
+}
+
 export async function runAgentLoop(
   userText: string,
   options: AgentLoopOptions,
@@ -600,17 +636,28 @@ export async function runAgentLoop(
       memorySection,
       // Auto-detect instead of asking every caller to declare it: the tool set
       // is the ground truth for whether the confirmation card can exist.
-      { modeRequest: toolProviderAdvertisesModeRequest(turnOptions.tools) },
+      {
+        modeRequest: toolProviderAdvertisesModeRequest(turnOptions.tools),
+        batchSearch: toolProviderHasTools(turnOptions.tools, ["batch_search"]),
+        applyEdits: toolProviderHasTools(turnOptions.tools, ["apply_edits"]),
+        quickOutline: toolProviderHasTools(turnOptions.tools, ["quick_outline"]),
+      },
     );
+  const promptWithSnapshot = turnOptions.workspaceSnapshot
+    // The snapshot must sit BEFORE the [MODE] marker: applyPermissionModePrompt
+    // and applyPhasePrompt rewrite only the segment after the marker, so a
+    // snapshot appended after it would be dropped on the first mode sync.
+    ? `${prompt}\n\n${snapshotSection(turnOptions.workspaceSnapshot)}`
+    : prompt;
   let history: AgentMessage[];
   if (turnOptions._parentHistory) {
-    history = inheritHistoryWithPrompt(turnOptions._parentHistory, prompt);
+    history = inheritHistoryWithPrompt(turnOptions._parentHistory, promptWithSnapshot);
   } else if (initialMessages && initialMessages.length > 0) {
     // Resumed session: rebuild the base prompt while retaining transcript
     // system messages such as compacted conversation summaries.
-    history = restoreAgentHistory(initialMessages, prompt);
+    history = restoreAgentHistory(initialMessages, promptWithSnapshot);
   } else {
-    history = createAgentHistory(prompt, activePermissionMode);
+    history = createAgentHistory(promptWithSnapshot, activePermissionMode);
   }
   return runAgentTurn(
     history,
@@ -769,7 +816,7 @@ async function runAgentTurnInternal(
   let checkpointPromise: Promise<unknown> | undefined;
   const executionBroker = toolExecutionBroker ?? activeRuntimeRef?.toolExecutionBroker ?? new ToolExecutionBroker();
   const checkpointBeforeWrite = async (tool: Tool): Promise<void> => {
-    if (!autoCheckpoint || checkpointPromise || !["write", "edit", "delete", "mkdir", "copy", "move", "patch", "document_edit"].includes(tool.name)) return;
+    if (!autoCheckpoint || checkpointPromise || !["write", "edit", "apply_edits", "delete", "mkdir", "copy", "move", "patch", "document_edit"].includes(tool.name)) return;
     checkpointPromise = new GitWorkflow(validationWorkspace).createCheckpoint(`before-turn-${Date.now()}`);
     await checkpointPromise;
   };
@@ -1144,10 +1191,10 @@ async function runAgentTurnInternal(
       return "aborted";
     }
     let nextTurnToolResults = processedToolMessages;
-    messages.push(...processedToolMessages.map((message) => ({
+    messages.push(...await Promise.all(processedToolMessages.map(async (message) => ({
       ...message,
-      content: truncateToolResult(message.content),
-    })));
+      content: await truncateToolResult(message.content),
+    }))));
 
     const stallResult = stallDetector.recordActions(calls, processedToolMessages);
     if (stallResult.stalled && stallResult.details) {
@@ -1157,7 +1204,7 @@ async function runAgentTurnInternal(
     // Checkpoint 3: tool results entered history
     await triggerCheckpoint("tool_result", { turn });
     if (autoValidate && processedToolMessages.some((message) =>
-      !message.isError && ["write", "edit", "delete", "mkdir", "copy", "move", "patch", "document_edit"].includes(message.name))) {
+      !message.isError && ["write", "edit", "apply_edits", "delete", "mkdir", "copy", "move", "patch", "document_edit"].includes(message.name))) {
       const validationCall: ToolCall = { id: `auto_validation_${turn}`, name: "validate_workspace", arguments: {} };
       const validationAssistant: AssistantMessage = { role: "assistant", content: "", toolCalls: [validationCall] };
       await emitAssistantEvent(validationAssistant);
@@ -1317,10 +1364,10 @@ async function runAgentTurnInternal(
             finalPreprocessors,
             preprocessContext,
           )) as ToolResultMessage[];
-          messages.push(...processedToolMessages.map((message) => ({
+          messages.push(...await Promise.all(processedToolMessages.map(async (message) => ({
       ...message,
-      content: truncateToolResult(message.content),
-    })));
+      content: await truncateToolResult(message.content),
+    }))));
           onEvent?.({ type: "tool_end", call, result });
           coordinator.markPreflightExecuted();
           // Refresh coordinator prompt now that preflight has actually run.

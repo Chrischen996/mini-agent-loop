@@ -91,7 +91,7 @@ export async function runServerAgentTurn(
     writeCallsUsed: cumulativeBase.writeCallsUsed + current.writeCallsUsed,
     elapsedMs: cumulativeBase.elapsedMs + current.elapsedMs,
   });
-  const writeToolNames = new Set(["write", "edit", "delete", "mkdir", "copy", "move", "patch", "document_edit"]);
+  const writeToolNames = new Set(["write", "edit", "apply_edits", "delete", "mkdir", "copy", "move", "patch", "document_edit"]);
   const runtimeRef: AgentRuntimeRef = loop.runtimeRef ?? {};
   let stepsAccumulated = 0;
   let checkpointRevision = previousRunState?.checkpointRevision ?? 0;

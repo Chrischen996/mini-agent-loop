@@ -85,6 +85,7 @@ type SessionCreatedEvent = {
   origin?: ForeignSessionOrigin;
   modelConfig?: TuiModelConfigSnapshot;
   subagentModelConfigs?: Record<string, TuiModelConfigSnapshot>;
+  workspaceSnapshot?: { generatedAt: number; content: string };
 };
 
 type SessionSnapshotEvent = {
@@ -114,6 +115,7 @@ type SessionSnapshotEvent = {
   origin?: ForeignSessionOrigin;
   modelConfig?: TuiModelConfigSnapshot;
   subagentModelConfigs?: Record<string, TuiModelConfigSnapshot>;
+  workspaceSnapshot?: { generatedAt: number; content: string };
 };
 
 type SessionEvent = SessionCreatedEvent | SessionSnapshotEvent;
@@ -168,6 +170,11 @@ export type PersistedSession = {
   /** TUI-only model connection and role overrides. */
   modelConfig?: TuiModelConfigSnapshot;
   subagentModelConfigs?: Record<string, TuiModelConfigSnapshot>;
+  /** Deterministic workspace summary generated once at session start. */
+  workspaceSnapshot?: {
+    generatedAt: number;
+    content: string;
+  };
 };
 
 /** Lightweight metadata for resume pickers (CLI `--resume`, TUI `/sessions`). */
@@ -526,6 +533,7 @@ export class SessionStore {
       origin: session.origin,
       modelConfig: session.modelConfig,
       subagentModelConfigs: session.subagentModelConfigs,
+      workspaceSnapshot: session.workspaceSnapshot,
     });
     await this.saveLocked(session, updateActivity);
   }
@@ -569,6 +577,7 @@ export class SessionStore {
       workspaceId: session.workspaceId ?? this.workspaceId,
       cwd: session.cwd,
       origin: session.origin,
+      workspaceSnapshot: session.workspaceSnapshot,
     });
     await this.writeMeta(this.sessionMeta({ ...session, lastActiveAt }));
     // Keep the append-only log bounded (Claude Code-style transcript compaction).
@@ -636,6 +645,7 @@ export class SessionStore {
       origin: session.origin,
       modelConfig: session.modelConfig,
       subagentModelConfigs: session.subagentModelConfigs,
+      workspaceSnapshot: session.workspaceSnapshot,
       // null is intentional: it clears a previously persisted plan.
       currentPlan: session.currentPlan ?? null,
     };
@@ -683,6 +693,7 @@ export class SessionStore {
             origin: parsed.origin,
             modelConfig: parsed.modelConfig,
             subagentModelConfigs: parsed.subagentModelConfigs,
+            workspaceSnapshot: parsed.workspaceSnapshot,
           };
         } else if (Array.isArray(parsed.messages)) {
           snapshotCount += 1;
@@ -715,6 +726,7 @@ export class SessionStore {
             origin: parsed.origin ?? current?.origin,
             modelConfig: parsed.modelConfig ?? current?.modelConfig,
             subagentModelConfigs: parsed.subagentModelConfigs ?? current?.subagentModelConfigs,
+            workspaceSnapshot: parsed.workspaceSnapshot ?? current?.workspaceSnapshot,
           };
         }
       } catch {

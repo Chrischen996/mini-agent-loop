@@ -45,7 +45,7 @@ import {
   createVisionPreprocessor,
   loadVisionConfigFromEnv,
 } from "./preprocessors/index.ts";
-import { createToolsWithSandbox, createBgTaskSuite, type ToolName } from "./tools/index.ts";
+import { createToolsWithSandbox, createBgTaskSuite, generateWorkspaceSnapshot, type ToolName } from "./tools/index.ts";
 import { type SandboxConfig } from "./sandbox/index.ts";
 import { createMcpApprovalGate, mcpAllowlistFromEnv, mcpAutoApproveFromEnv } from "./mcp/approval.ts";
 import { createMcpRuntimeFromEnv } from "./mcp/runtime.ts";
@@ -999,6 +999,16 @@ async function main(): Promise<void> {
     phase: restoredSession?.phase,
     currentPlan: restoredSession?.currentPlan,
   });
+  // Generate workspace snapshot for new sessions; reuse existing snapshot for resumed sessions.
+  let initialWorkspaceSnapshot = restoredSession?.workspaceSnapshot;
+  if (!initialWorkspaceSnapshot) {
+    try {
+      const content = await generateWorkspaceSnapshot(cwd);
+      initialWorkspaceSnapshot = { generatedAt: Date.now(), content };
+    } catch (error) {
+      console.error(`[session] snapshot generation failed: ${error instanceof Error ? error.message : error}`);
+    }
+  }
   const sessionSnapshotFields = () => ({
     id: persistenceSessionId,
     modelId: requestLlm.model,
@@ -1013,6 +1023,7 @@ async function main(): Promise<void> {
     forkedFromMessage: restoredSession?.forkedFromMessage,
     forkedFromMessageId: restoredSession?.forkedFromMessageId,
     origin: restoredSession?.origin,
+    workspaceSnapshot: initialWorkspaceSnapshot,
   });
   const persistSessionSnapshot = async (
     messages: AgentMessage[],
@@ -1157,6 +1168,7 @@ async function main(): Promise<void> {
       skillNames: activeSkillNames,
       skillRegistry: defaultSkillRegistry,
       initialMessages: resumedMessages,
+      workspaceSnapshot: initialWorkspaceSnapshot,
       sessionPhase: sessionMetadata.snapshot().phase,
       onPlanEvent: sessionMetadata.onPlanEvent,
     });

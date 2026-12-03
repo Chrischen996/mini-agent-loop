@@ -13,6 +13,7 @@ import multer from "multer";
 import { MAX_ATTACHMENT_BYTES } from "./attachments.ts";
 import { contentAsString, textPart } from "./content.ts";
 import { loadInstructionBundle } from "./agents-md.ts";
+import { generateWorkspaceSnapshot } from "./tools/workspace-snapshot.ts";
 import { DocumentStore } from "./documents.ts";
 import type { PersistedSession } from "./session-store.ts";
 import {
@@ -230,6 +231,8 @@ export type Session = {
   todoVersion: number;
   runState?: import("./session-store.ts").WebRunState | null;
   origin?: import("./session-store.ts").ForeignSessionOrigin;
+  /** Workspace snapshot generated once at session start and persisted with the session. */
+  workspaceSnapshot?: { generatedAt: number; content: string };
 };
 
 export type AgentServerOptions = {
@@ -695,6 +698,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
     forkedFromMessage: session.forkedFromMessage,
     forkedFromMessageId: session.forkedFromMessageId,
     origin: session.origin,
+    workspaceSnapshot: session.workspaceSnapshot,
   });
   const saveSession = async (session: Session): Promise<void> => {
     session.lastActiveAt = Date.now();
@@ -796,6 +800,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
         todos: persisted.todos ?? [],
         todoVersion: persisted.todoVersion ?? 0,
         origin: persisted.origin,
+        workspaceSnapshot: persisted.workspaceSnapshot,
         runState: persisted.runState?.status === "running"
           ? {
               ...persisted.runState,

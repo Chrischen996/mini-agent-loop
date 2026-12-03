@@ -36,11 +36,17 @@ import {
   loadVisionConfigFromEnv,
   type VisionConfig,
 } from "../../preprocessors/index.ts";
+import {
+  loadTuiSystemPromptContext,
+  type TuiSystemPromptContext,
+} from "../system-prompt.ts";
 
 export { createVisionPreprocessor, loadVisionConfigFromEnv };
 export type { VisionConfig };
 export { loadAutoSubagentOptionsFromEnv };
 export type { AutoSubagentOptions };
+export { loadTuiSystemPromptContext };
+export type { TuiSystemPromptContext };
 export { defaultSkillRegistry, discoverWorkspaceSkills } from "../../skills/index.ts";
 export {
   createSubagentTool,
@@ -76,6 +82,12 @@ export type TuiBootstrap = {
   skillRegistry: SkillRegistry;
   vision: VisionConfig | undefined;
   thinkingMode: "fixed" | "adaptive";
+  /**
+   * Boot-time system prompt context (agentsMd + memory + workspace snapshot).
+   * Generated once at bootstrap so headless consumers can feed it to
+   * `TurnRunner` and get the same session-start baseline as the Ink client.
+   */
+  systemPromptContext: TuiSystemPromptContext;
   /**
    * Subagent tool provider pre-composed for the current LLM and subagent
    * settings. `SubagentToolsFactory` caches its result, so re-invoking
@@ -194,6 +206,10 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
   // Opt-in: exposes `search_orchestrate`, which fans a web-researched question
   // out to subagents. Off by default so the tool set is unchanged unless asked.
   const searchOrchestrationEnabled = process.env.MINI_AGENT_SEARCH_ORCHESTRATION === "1";
+  // Generate the boot-time prompt context (agentsMd, memory, workspace
+  // snapshot) once. A failure here degrades to an empty context rather than
+  // blocking headless startup.
+  const systemPromptContext = await loadTuiSystemPromptContext(cwd).catch(() => ({}) as TuiSystemPromptContext);
 
   return {
     cwd,
@@ -211,6 +227,7 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
     skillRegistry: defaultSkillRegistry,
     vision,
     thinkingMode: activeThinkingMode,
+    systemPromptContext,
   subagentTools(wiring: SubagentToolsWiring) {
     return subagentFactory.getTools({
       parentLlm: wiring.parentLlm,

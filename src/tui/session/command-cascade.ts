@@ -57,6 +57,8 @@ export type CommandCascadeContext = {
   skillNamesRef: MutableRefObject<string[]>;
   thinkingPolicyModeRef: MutableRefObject<ThinkingMode>;
   sessionProvenanceRef: MutableRefObject<Record<string, unknown>>;
+  /** Persisted workspace snapshot ref (resets on /clear, seeds on resume). */
+  workspaceSnapshotRef: MutableRefObject<unknown>;
   planCaptureRef: MutableRefObject<{ prompt: string } | null>;
   execCaptureRef: MutableRefObject<{ mode: "run" | "retry" } | null>;
   diffFilesRef: MutableRefObject<string[]>;

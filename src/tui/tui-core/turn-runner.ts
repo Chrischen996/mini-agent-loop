@@ -15,6 +15,7 @@ import {
 } from "../../loop.ts";
 import { applyPermissionModePrompt } from "../../loop/prompt.ts";
 import { runTuiAgentTurn, tuiContinuationPrompt, type TuiTurnStop } from "../agent-turn.ts";
+import { buildTuiSystemPrompt, type TuiSystemPromptContext } from "../system-prompt.ts";
 import { LlmTimeoutError } from "../../llm/retry.ts";
 import {
   PermissionModeChangedError,
@@ -72,6 +73,12 @@ export type TurnRunnerOptions = {
   skillRegistry?: SkillRegistry;
   sessionId?: string;
   chat?: ChatFn;
+  /**
+   * Boot-time prompt context (agentsMd, memory, workspace snapshot). When
+   * supplied, fresh histories are built from the full TUI system prompt
+   * (same baseline as the Ink client) instead of the bare default.
+   */
+  systemPromptContext?: TuiSystemPromptContext;
   runPolicy?: import("../../loop.ts").AgentRunPolicy;
   /** Explicit legacy hard stop; reaching it pauses until the user continues. */
   maxTurns?: number;
@@ -113,12 +120,25 @@ export class TurnRunner {
     this.activeLlm = options.llm;
     this.activeThinkingMode = options.thinkingMode ?? "fixed";
     this.activeSessionId = options.sessionId;
-    this.history = options.history ?? createAgentHistory(
-      undefined,
-      options.permissionManager.getMode(),
-      { modeRequest: toolProviderAdvertisesModeRequest(options.tools) },
-    );
+    this.history = options.history ?? this.createFreshHistory();
     this.streamBuffer = new TurnEventBuffer((event) => this.dispatch({ type: "LOOP_EVENT", event }));
+  }
+
+  /**
+   * Fresh history from the full TUI prompt when a boot context is supplied
+   * (workspace snapshot + agentsMd + memory), falling back to the bare
+   * default prompt for consumers that do not provide one.
+   */
+  private createFreshHistory(mode = this.options.permissionManager.getMode()): AgentMessage[] {
+    const context = this.options.systemPromptContext;
+    if (!context || (context.agentsMd === undefined && context.memorySection === undefined && context.workspaceSnapshot === undefined)) {
+      return createAgentHistory(
+        undefined,
+        mode,
+        { modeRequest: toolProviderAdvertisesModeRequest(this.options.tools) },
+      );
+    }
+    return createAgentHistory(buildTuiSystemPrompt(mode, context), mode);
   }
 
   getHistory(): AgentMessage[] {
@@ -152,7 +172,7 @@ export class TurnRunner {
   }
 
   resetHistory(mode = this.options.permissionManager.getMode()): void {
-    this.history = createAgentHistory(undefined, mode, this.systemPromptCapabilities());
+    this.history = this.createFreshHistory(mode);
   }
 
   replaceHistory(history: AgentMessage[]): void {

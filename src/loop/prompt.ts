@@ -15,6 +15,12 @@ export const PERMISSION_MODE_MARKER = "\n[MODE]\n";
 export type SystemPromptCapabilities = {
   /** The client advertises `request_permission_mode` and can confirm it. */
   modeRequest?: boolean;
+  /** Batch read/search tools are registered in this session. */
+  batchSearch?: boolean;
+  /** Batched multi-file edits are registered in this session. */
+  applyEdits?: boolean;
+  /** Quick file outline is registered in this session. */
+  quickOutline?: boolean;
 };
 
 /**
@@ -112,6 +118,9 @@ export function buildSystemPrompt(
   capabilities: SystemPromptCapabilities = {},
 ): string {
   const modeRequestEnabled = capabilities.modeRequest === true;
+  const batchSearchEnabled = capabilities.batchSearch === true;
+  const applyEditsEnabled = capabilities.applyEdits === true;
+  const quickOutlineEnabled = capabilities.quickOutline === true;
   const parts: string[] = [];
   if (agentsMd) {
     parts.push(`# Repository Agent Instructions (from AGENT.MD)\n${compactRepositoryInstructions(agentsMd)}\n`);
@@ -129,10 +138,22 @@ export function buildSystemPrompt(
     "",
     "### Delegation Rules",
     "You are an orchestrator. For non-trivial tasks, delegate to subagent/subagent_batch instead of doing multi-step work yourself.",
-    "Delegate when: reading/editing 2+ files, implementing features, code review, web research, or multi-step analysis.",
-    "Handle directly only: single-file reads, one-line questions, simple commands, or follow-ups using already-returned context.",
+    "Delegate when the work needs isolated context, an isolated worktree, parallel investigation, a different model/role, or a large exploration that would overwhelm this conversation.",
+    "Handle directly only when the scope is known: single reads/edits, a small batch of independent lookups, a short command, or follow-ups using already-returned context.",
     "Subagent profiles: researcher (read-only exploration), coder (write/edit code), reviewer (read-only analysis).",
     "Use `sharedContext` to pass background info. Use `model` to pick a cheaper model for simple tasks.",
+    ...(quickOutlineEnabled
+      ? ["- Use `quick_outline` first for large files, then read only the relevant line ranges."]
+      : []),
+    ...(batchSearchEnabled
+      ? [
+          "- Use `batch_search` for two or more independent lookups. Prefer outputMode files_with_matches/count first, then use content on narrowed results.",
+          "- Do not put dependent searches in one batch; each query sees the state at call start.",
+        ]
+      : []),
+    ...(applyEditsEnabled
+      ? ["- Use `apply_edits` for two or more independent text edits across files; keep `edit` for a single file."]
+      : []),
     "",
     "### Core Rules",
     "Read files before answering about their contents; never invent file text.",
