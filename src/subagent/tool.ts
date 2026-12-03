@@ -184,7 +184,7 @@ function buildChildTools(
   if (readOnly) {
     const blockedNames = new Set([
       "bash", "write", "edit", "patch", "mkdir", "copy", "move", "delete",
-      "document_edit", "git_checkpoint", "git_undo", "git_branch_isolate",
+      "document_edit", "apply_edits", "git_checkpoint", "git_undo", "git_branch_isolate",
     ]);
     filtered = filtered.filter((tool) => {
       if (blockedNames.has(tool.name)) return false;

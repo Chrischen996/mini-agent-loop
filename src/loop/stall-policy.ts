@@ -41,6 +41,7 @@ export const WRITE_TOOL_NAMES = new Set([
   "move",
   "patch",
   "document_edit",
+  "apply_edits",
 ]);
 
 /** Recover allocation usage from the final assistant message after a turn. */

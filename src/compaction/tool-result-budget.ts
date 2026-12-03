@@ -26,6 +26,10 @@ export const COMPACTABLE_TOOLS = new Set([
   "codebase_search",
   "codebase_explain",
   "document_edit",
+  "batch_search",
+  "apply_edits",
+  "quick_outline",
+  "read_spill",
 ]);
 
 /** Minimum conversation length before microcompact may run. */

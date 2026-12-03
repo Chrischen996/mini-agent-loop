@@ -107,6 +107,7 @@ const WRITE_TOOLS = new Set([
   "move",
   "patch",
   "document_edit",
+  "apply_edits",
   "git_checkpoint",
   "git_undo",
   "git_branch_isolate",

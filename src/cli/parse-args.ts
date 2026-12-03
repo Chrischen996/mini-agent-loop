@@ -89,6 +89,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     "web_search", "fetch_content", "get_search_content", "source_check",
     "subagent", "git_status", "git_diff", "git_checkpoint", "git_undo", "git_branch_isolate",
     "validate_workspace",
+    "batch_search", "apply_edits", "read_spill", "quick_outline", "workspace_snapshot",
   ]);
   // NOTE: `request_permission_mode` is intentionally absent. The CLI has no
   // confirmation card, so it must not be selectable with `--tools`. The tool

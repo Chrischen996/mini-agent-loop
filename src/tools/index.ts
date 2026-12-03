@@ -11,6 +11,11 @@ import { createGitTools } from "./git.ts";
 import { createValidationTool } from "./validation.ts";
 import { createTodoWriteTool } from "./todo-write.ts";
 import { createRequestPermissionModeTool } from "./mode-request.ts";
+import { createBatchSearchTool } from "./batch-search.ts";
+import { createApplyEditsTool } from "./apply-edits.ts";
+import { createReadSpillTool } from "./read-spill.ts";
+import { createQuickOutlineTool } from "./quick-outline.ts";
+import { createWorkspaceSnapshotTool } from "./workspace-snapshot.ts";
 import { createSandboxRunner, DEFAULT_SANDBOX_CONFIG, type SandboxConfig, type SandboxRunner } from "../sandbox/index.ts";
 import { createBgTaskTools } from "../bg-tasks/tools.js";
 import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
@@ -27,6 +32,11 @@ export { createBashTool } from "./bash.ts";
 export { createReadTool } from "./read.ts";
 export { createWriteTool } from "./write.ts";
 export { createDocumentEditTool } from "./document-edit.ts";
+export { createBatchSearchTool } from "./batch-search.ts";
+export { createApplyEditsTool } from "./apply-edits.ts";
+export { createReadSpillTool } from "./read-spill.ts";
+export { createQuickOutlineTool } from "./quick-outline.ts";
+export { createWorkspaceSnapshotTool, generateWorkspaceSnapshot, snapshotSection } from "./workspace-snapshot.ts";
 export { createWebAccessTools } from "../web-access/index.ts";
 export {
   createCopyTool,
@@ -49,7 +59,8 @@ export type ToolName =
   | "codebase_open" | "codebase_search" | "codebase_read" | "codebase_explain"
   | "web_search" | "fetch_content" | "get_search_content" | "source_check"
   | "subagent" | "git_status" | "git_diff" | "git_checkpoint" | "git_undo" | "git_branch_isolate"
-  | "validate_workspace" | "TodoWrite" | "request_permission_mode";
+  | "validate_workspace" | "TodoWrite" | "request_permission_mode"
+  | "batch_search" | "apply_edits" | "read_spill" | "quick_outline" | "workspace_snapshot";
 
 const WEB_ACCESS_TOOL_NAMES = new Set<ToolName>([
   "web_search",
@@ -63,7 +74,7 @@ export type ToolSelection = {
   excludeTools?: ToolName[];
 };
 
-const DEFAULT_TOOL_NAMES: ToolName[] = ["read", "bash", "edit", "write", "TodoWrite"];
+const DEFAULT_TOOL_NAMES: ToolName[] = ["read", "bash", "edit", "write", "TodoWrite", "batch_search", "apply_edits", "read_spill", "quick_outline"];
 
 function selectTools(all: Tool[], selection: ToolSelection): Tool[] {
   const selected = selection.tools ?? DEFAULT_TOOL_NAMES;
@@ -95,6 +106,10 @@ function createCoreTools(cwd: string, options: CoreToolOptions = {}): Tool[] {
     createGrepTool(cwd) as Tool,
     createFindTool(cwd) as Tool,
     createLsTool(cwd) as Tool,
+    createBatchSearchTool(cwd) as Tool,
+    createApplyEditsTool(cwd) as Tool,
+    createReadSpillTool() as Tool,
+    createQuickOutlineTool(cwd) as Tool,
   ];
 }
 
@@ -107,7 +122,7 @@ export function createAllTools(
   cwd: string,
   options: CoreToolOptions = {},
 ): Tool[] {
-  return [...createCoreTools(cwd, options), ...createGitAndValidationTools(cwd)];
+  return [...createCoreTools(cwd, options), ...createGitAndValidationTools(cwd), createWorkspaceSnapshotTool(cwd) as Tool];
 }
 
 export function createTools(

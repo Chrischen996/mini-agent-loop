@@ -2,11 +2,13 @@ import type { Tool, ToolCapabilities } from "../tools/types.ts";
 
 const READ_TOOLS = new Set([
   "read", "grep", "find", "ls", "list", "search", "git_status", "git_diff",
+  "batch_search", "read_spill", "quick_outline",
   "codebase_open", "codebase_search", "codebase_read", "codebase_explain",
   "bg_status", "bg_logs", "bg_wait", "bg_status_by_tag", "bg_search_logs",
 ]);
 const WRITE_TOOLS = new Set([
   "write", "edit", "patch", "mkdir", "copy", "move", "delete", "document_edit",
+  "apply_edits",
   "git_checkpoint", "git_undo", "git_branch_isolate",
   "bg_send", "bg_snapshot",
 ]);

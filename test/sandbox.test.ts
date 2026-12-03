@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { contentAsString } from "../src/content.ts";
 import {
+  clearSandboxProbeCache,
+  createFileProbeCache,
   createSandboxRunner,
   detectDocker,
   detectBestSandboxType,
   NodeSandboxRunner,
+  SANDBOX_PROBE_CACHE_TTL_MS,
   type SandboxConfig,
+  type SandboxProbeCache,
+  type SandboxProbeCacheEntry,
 } from "../src/sandbox/index.ts";
 
 async function withTempDir(callback: (dir: string) => Promise<void>): Promise<void> {
@@ -84,6 +89,131 @@ describe("sandbox detection", () => {
         ),
       /Docker is not available/,
     );
+  });
+});
+
+describe("sandbox probe caching + parallel detection", () => {
+  function memoryCache(initial?: SandboxProbeCacheEntry): SandboxProbeCache {
+    let stored = initial;
+    return {
+      async read() { return stored; },
+      async write(entry) { stored = entry; },
+    };
+  }
+
+  it("skips probes when a fresh cache entry is present", async () => {
+    let dockerCalls = 0;
+    let podmanCalls = 0;
+    const cached: SandboxProbeCacheEntry = { docker: true, podman: false, checkedAt: Date.now() };
+    const sandboxType = await detectBestSandboxType(
+      { enabled: true, type: "auto" },
+      {
+        platform: "linux",
+        docker: async () => { dockerCalls++; return true; },
+        podman: async () => { podmanCalls++; return true; },
+        cache: memoryCache(cached),
+      },
+    );
+    assert.equal(sandboxType, "docker");
+    assert.equal(dockerCalls, 0, "fresh cache should skip the docker probe");
+    assert.equal(podmanCalls, 0, "fresh cache should skip the podman probe");
+  });
+
+  it("re-probes when the cache entry is stale", async () => {
+    let dockerCalls = 0;
+    const stale: SandboxProbeCacheEntry = {
+      docker: false,
+      podman: false,
+      checkedAt: Date.now() - (SANDBOX_PROBE_CACHE_TTL_MS + 1000),
+    };
+    const sandboxType = await detectBestSandboxType(
+      { enabled: true, type: "auto" },
+      {
+        platform: "linux",
+        docker: async () => { dockerCalls++; return true; },
+        podman: async () => false,
+        cache: memoryCache(stale),
+        ttlMs: SANDBOX_PROBE_CACHE_TTL_MS,
+      },
+    );
+    assert.equal(sandboxType, "docker");
+    assert.equal(dockerCalls, 1, "stale cache should trigger a re-probe");
+  });
+
+  it("probes docker and podman in parallel and writes the cache", async () => {
+    let running = 0;
+    let maxConcurrent = 0;
+    const track = () => {
+      running++;
+      maxConcurrent = Math.max(maxConcurrent, running);
+      return new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          running--;
+          resolve(true);
+        }, 20);
+      });
+    };
+    let written: SandboxProbeCacheEntry | undefined;
+    const result = await detectBestSandboxType(
+      { enabled: true, type: "auto" },
+      {
+        platform: "linux",
+        docker: track,
+        podman: track,
+        cache: {
+          read: async () => undefined,
+          write: async (entry) => { written = entry; },
+        },
+      },
+    );
+    assert.equal(result, "docker");
+    assert.equal(maxConcurrent, 2, "docker + podman probes should run concurrently");
+    assert.ok(written, "probe result should be written to the cache");
+    assert.deepEqual({ docker: written!.docker, podman: written!.podman }, { docker: true, podman: true });
+  });
+
+  it("treats a failed podman probe as unavailable without rejecting", async () => {
+    const result = await detectBestSandboxType(
+      { enabled: true, type: "auto" },
+      {
+        platform: "linux",
+        docker: async () => false,
+        podman: async () => { throw new Error("boom"); },
+      },
+    );
+    assert.equal(result, "node");
+  });
+
+  it("createFileProbeCache round-trips entries on disk", async () => {
+    await withTempDir(async (dir) => {
+      const cache = createFileProbeCache(dir);
+      assert.equal(await cache.read(), undefined, "missing file reads as undefined");
+      const entry: SandboxProbeCacheEntry = { docker: true, podman: false, checkedAt: Date.now() };
+      await cache.write(entry);
+      assert.deepEqual(await cache.read(), entry);
+    });
+  });
+
+  it("createFileProbeCache tolerates a corrupt file", async () => {
+    await withTempDir(async (dir) => {
+      await writeFile(path.join(dir, "sandbox-probe-cache.json"), "not json", "utf8");
+      const cache = createFileProbeCache(dir);
+      assert.equal(await cache.read(), undefined, "corrupt file reads as undefined");
+    });
+  });
+
+  it("clearSandboxProbeCache removes the persisted entry", async () => {
+    await withTempDir(async (dir) => {
+      process.env.AGENT_DATA_DIR = dir;
+      try {
+        const cache = createFileProbeCache(dir);
+        await cache.write({ docker: true, podman: true, checkedAt: Date.now() });
+        await clearSandboxProbeCache();
+        assert.equal(await cache.read(), undefined, "cleared cache reads as undefined");
+      } finally {
+        delete process.env.AGENT_DATA_DIR;
+      }
+    });
   });
 });
 
@@ -263,6 +393,31 @@ describe("createSandboxRunner", () => {
     const runner = await createSandboxRunner({ enabled: false });
     assert.equal(runner.type, "none");
     await runner.cleanup();
+  });
+
+  it("persists an auto-mode probe cache under AGENT_DATA_DIR", async () => {
+    await withTempDir(async (dir) => {
+      const prevDataDir = process.env.AGENT_DATA_DIR;
+      const prevType = process.env.MINI_AGENT_SANDBOX_TYPE;
+      const prevCache = process.env.MINI_AGENT_SANDBOX_PROBE_CACHE;
+      process.env.AGENT_DATA_DIR = dir;
+      delete process.env.MINI_AGENT_SANDBOX_TYPE;
+      delete process.env.MINI_AGENT_SANDBOX_PROBE_CACHE;
+      try {
+        const runner = await createSandboxRunner({ enabled: true });
+        assert.ok(["docker", "node", "none"].includes(runner.type));
+        const cacheFile = path.join(dir, "sandbox-probe-cache.json");
+        const exists = await stat(cacheFile).then(() => true, () => false);
+        assert.ok(exists, "auto mode should write the probe cache file");
+      } finally {
+        if (prevDataDir === undefined) delete process.env.AGENT_DATA_DIR;
+        else process.env.AGENT_DATA_DIR = prevDataDir;
+        if (prevType === undefined) delete process.env.MINI_AGENT_SANDBOX_TYPE;
+        else process.env.MINI_AGENT_SANDBOX_TYPE = prevType;
+        if (prevCache === undefined) delete process.env.MINI_AGENT_SANDBOX_PROBE_CACHE;
+        else process.env.MINI_AGENT_SANDBOX_PROBE_CACHE = prevCache;
+      }
+    });
   });
 });
 
