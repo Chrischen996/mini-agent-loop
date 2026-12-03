@@ -53,6 +53,10 @@ function samePresentFields(label: string, a: TuiState, b: TuiState): void {
  */
 const TIMESTAMP_FIELDS = new Set([
   "startedAt", "turnStartedAt", "lastStreamAt", "durationMs", "taskStartedAt",
+  // taskDurationMs is derived from `Date.now() - taskStartedAt` at reduce
+  // time, so two independent reducer runs can disagree by 1ms (e.g. 0 vs 1
+  // when a turn completes instantly). It is timing-derived like the rest.
+  "taskDurationMs",
 ]);
 
 function blankTimestamps(value: unknown): unknown {

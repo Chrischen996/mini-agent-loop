@@ -54,6 +54,7 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
     skillNamesRef: { current: [] },
     thinkingPolicyModeRef: { current: "fixed" },
     sessionProvenanceRef: { current: {} },
+    workspaceSnapshotRef: { current: undefined },
     planCaptureRef: { current: null },
     execCaptureRef: { current: null },
     diffFilesRef: { current: [] },
