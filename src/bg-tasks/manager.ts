@@ -65,6 +65,34 @@ export interface LogSearchResult {
 
 const MAX_SEARCH_MATCHES = 200;
 
+/**
+ * Settled tasks older than this retention window are removed by the health
+ * check sweep, so `reconcile()`/`checkTaskHealth()` keep scanning only recent
+ * directories instead of every task this instance ever ran. Generous by
+ * design: `bg_status`/`bg_logs`/`bg_wait` must still work long after a task
+ * finishes. Override with MINI_AGENT_BG_RETENTION_MS (tests use small values).
+ */
+const DEFAULT_TASK_RETENTION_MS = 60 * 60 * 1000;
+
+/**
+ * How long the in-memory task-id cache is trusted before the next readdir.
+ * Tasks are created and pruned only through this manager (or a sibling
+ * session sharing the instance store), so a short TTL catches cross-session
+ * activity without paying a directory scan on every 5s health check.
+ * Override with MINI_AGENT_BG_LIST_CACHE_MS (tests use small values).
+ */
+const DEFAULT_TASK_LIST_CACHE_MS = 60_000;
+
+function taskRetentionMs(): number {
+  const raw = Number(process.env.MINI_AGENT_BG_RETENTION_MS);
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_TASK_RETENTION_MS;
+}
+
+function taskListCacheMs(): number {
+  const raw = Number(process.env.MINI_AGENT_BG_LIST_CACHE_MS);
+  return Number.isSafeInteger(raw) && raw >= 0 ? raw : DEFAULT_TASK_LIST_CACHE_MS;
+}
+
 export interface StartTaskInput {
   command?: string;
   template?: string;
@@ -167,6 +195,8 @@ export class BgTaskManager extends EventEmitter {
   private disposed = false;
   private initialized = false;
   private initialization?: Promise<void>;
+  /** Cached `listOwnTaskIds()` result, valid until the TTL below expires. */
+  private taskIdsCache?: { ids: string[]; expiresAt: number };
 
   constructor(
     readonly projectCwd: string,
@@ -221,16 +251,22 @@ export class BgTaskManager extends EventEmitter {
     await this.backend.assertAvailable();
     await this.store.initialize();
     await this.recoverOrphanedTasks();
-    for (const taskId of await this.store.listOwnTaskIds()) {
+    for (const taskId of await this.listTaskIds()) {
       this.watchTask(taskId);
       await this.restoreTimeout(taskId);
     }
     await this.reconcile();
+    await this.pruneExpiredTasks().catch((error) => {
+      console.error(`[bg-tasks] startup prune failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
     this.reconciliationTimer = setInterval(() => {
       void this.reconcile().catch((error) => {
         console.error(`[bg-tasks] reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
       });
-    }, 1000);
+    }, 15_000);
+    // watcher is the primary completion signal (watchTask); this timer only
+    // reconciles tasks whose FSWatcher failed to attach, so 1s polling is
+    // unnecessary churn and 15s keeps it a genuine fallback.
     this.reconciliationTimer.unref();
     this.healthCheckTimer = setInterval(() => {
       void this.checkTaskHealth().catch((error) => {
@@ -242,7 +278,7 @@ export class BgTaskManager extends EventEmitter {
 
   private async checkTaskHealth(): Promise<void> {
     if (this.disposed) return;
-    for (const taskId of await this.store.listOwnTaskIds()) {
+    for (const taskId of await this.listTaskIds()) {
       const paths = await this.store.findTask(taskId);
       if (!paths) continue;
       // A terminal result is authoritative: the task is settled, so a dead
@@ -252,6 +288,38 @@ export class BgTaskManager extends EventEmitter {
       if (meta?.status === "running" && meta.pid) {
         const alive = await this.isProcessAlive(meta.pid);
         if (!alive) await this.handleCrash(taskId);
+      }
+    }
+    await this.pruneExpiredTasks();
+  }
+
+  /**
+   * Remove settled task directories past the retention window so the periodic
+   * sweeps (`reconcile`, `checkTaskHealth`) never grow linearly with the
+   * number of tasks this instance has run over a long-lived session. Runs
+   * after each health check; failures are logged, never thrown — cleanup is
+   * opportunistic and must not destabilize the sweep it piggybacks on.
+   */
+  private async pruneExpiredTasks(): Promise<void> {
+    if (this.disposed) return;
+    const retentionMs = taskRetentionMs();
+    const now = Date.now();
+    for (const taskId of await this.listTaskIds()) {
+      const paths = await this.store.findTask(taskId);
+      if (!paths) continue;
+      const result = await this.store.readResult(paths);
+      if (!result || !isTerminalStatus(result.status)) continue;
+      // A pending notification is the last copy of the result for a session
+      // that has not subscribed yet; keep the directory until it is delivered.
+      if (this.pendingCompletionNotifications.has(taskId)) continue;
+      const endedAt = Date.parse(result.endedAt);
+      if (!Number.isFinite(endedAt) || now - endedAt < retentionMs) continue;
+      try {
+        await this.store.removeTask(taskId);
+        this.seenCompletions.delete(taskId);
+        this.noteTaskRemoved(taskId);
+      } catch (error) {
+        console.error(`[bg-tasks] failed to prune ${taskId}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
@@ -292,6 +360,7 @@ export class BgTaskManager extends EventEmitter {
       tags: Array.isArray(input.tags) ? input.tags : undefined,
     };
     const paths = await this.store.createTask(meta);
+    this.noteTaskCreated(taskId);
     let runnerPid: number | undefined;
     try {
       const started = await this.backend.start(sessionName, meta.cwd, paths.dir, paths.log);
@@ -327,7 +396,7 @@ export class BgTaskManager extends EventEmitter {
   }
 
   private async recoverOrphanedTasks() {
-    const ids = await this.store.listOwnTaskIds();
+    const ids = await this.listTaskIds();
     for (const taskId of ids) {
       const paths = await this.store.findTask(taskId);
       if (!paths) continue;
@@ -453,8 +522,18 @@ export class BgTaskManager extends EventEmitter {
     const sessionName = meta.sessionName ?? `pi-${taskId}`;
     const pid = meta.pid;
     let status: string = result?.status ?? meta.status;
+    // Only actively-running tasks need a backend liveness probe. Settled or
+    // crashed tasks (and reconcile sweeps over them) must not spawn tmux —
+    // the cheap `process.kill(pid, 0)` check replaces the per-call
+    // `hasSession` subprocess for tasks that still report a live pid.
     if (!result) {
-      if (!(await taskBackend.hasSession(sessionName, pid, paths.dir))) {
+      const tracked = meta.status === "running" || meta.status === "starting";
+      const alive = tracked
+        ? (pid !== undefined
+          ? await this.isProcessAlive(pid)
+          : await taskBackend.hasSession(sessionName, pid, paths.dir))
+        : true;
+      if (!alive) {
         const interrupted: TaskResult = {
           schemaVersion: 1,
           taskId,
@@ -498,7 +577,7 @@ export class BgTaskManager extends EventEmitter {
   }
 
   async list(): Promise<BgTaskSummary[]> {
-    const ids = await this.store.listOwnTaskIds();
+    const ids = await this.listTaskIds();
     const results: BgTaskSummary[] = [];
     for (const id of ids) {
       const summary = await this.get(id);
@@ -775,6 +854,7 @@ export class BgTaskManager extends EventEmitter {
       this.cleanupHandler = undefined;
     }
     if (this.reconciliationTimer) clearInterval(this.reconciliationTimer);
+    if (this.healthCheckTimer) clearInterval(this.healthCheckTimer);
     for (const watcher of this.watchers.values()) watcher.close();
     for (const timer of this.timeoutTimers.values()) clearTimeout(timer);
     this.watchers.clear();
@@ -783,6 +863,11 @@ export class BgTaskManager extends EventEmitter {
     this.completionSubscriptions.clear();
     this.waitedCompletions.clear();
     this.backgroundedForegroundTasks.clear();
+    this.seenCompletions.clear();
+    this.crashingTasks.clear();
+    this.activeWaiters.clear();
+    this.foregroundWaiters.clear();
+    this.taskIdsCache = undefined;
     this.backend.dispose();
     this.removeAllListeners();
   }
@@ -804,9 +889,38 @@ export class BgTaskManager extends EventEmitter {
     }
   }
 
+  /**
+   * `store.listOwnTaskIds()` with a short-lived memory cache. The health
+   * check (5s) and reconcile (15s) sweeps plus pruning each enumerate the
+   * instance directory; with hundreds of historical task dirs that is a
+   * readdir + stat burst every few seconds for data that rarely changes
+   * between sweeps. Writes go through `noteTaskCreated`/`noteTaskRemoved`
+   * so start/prune keep the cache exact, and the TTL bounds staleness for
+   * tasks created by another session sharing this instance store.
+   */
+  private async listTaskIds(): Promise<string[]> {
+    const ttl = taskListCacheMs();
+    const now = Date.now();
+    if (this.taskIdsCache && now < this.taskIdsCache.expiresAt) return this.taskIdsCache.ids;
+    const ids = await this.store.listOwnTaskIds();
+    this.taskIdsCache = { ids, expiresAt: now + ttl };
+    return ids;
+  }
+
+  private noteTaskCreated(taskId: string): void {
+    if (!this.taskIdsCache) return;
+    if (this.taskIdsCache.ids.includes(taskId)) return;
+    this.taskIdsCache.ids = [...this.taskIdsCache.ids, taskId].sort();
+  }
+
+  private noteTaskRemoved(taskId: string): void {
+    if (!this.taskIdsCache) return;
+    this.taskIdsCache.ids = this.taskIdsCache.ids.filter((id) => id !== taskId);
+  }
+
   private async reconcile(): Promise<void> {
     if (this.disposed) return;
-    for (const taskId of await this.store.listOwnTaskIds()) {
+    for (const taskId of await this.listTaskIds()) {
       this.watchTask(taskId);
       const paths = this.store.paths(taskId);
       if (existsSync(paths.result)) await this.processCompletion(taskId);
@@ -832,6 +946,9 @@ export class BgTaskManager extends EventEmitter {
     const timer = this.timeoutTimers.get(taskId);
     if (timer) clearTimeout(timer);
     this.timeoutTimers.delete(taskId);
+    // The task is settled: its directory watcher has nothing left to observe.
+    this.watchers.get(taskId)?.close();
+    this.watchers.delete(taskId);
     const summary = await this.get(taskId);
     if (summary) {
       if (this.disposed) return;
