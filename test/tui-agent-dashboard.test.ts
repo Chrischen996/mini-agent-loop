@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
-import { AgentDashboard } from "../src/tui/components/AgentDashboard.tsx";
+import { AgentDashboard, dashboardWindowSize } from "../src/tui/components/AgentDashboard.tsx";
 
 let render: typeof import("ink-testing-library").render | undefined;
 try {
@@ -83,4 +83,20 @@ test("agent dashboard dispatches agents and opens a selected session", async () 
   } finally {
     view.cleanup();
   }
+});
+
+test("dashboard window geometry stays inset and bounded", () => {
+  // The dashboard is a WINDOW over the session, not a full-screen takeover.
+  const wide = dashboardWindowSize(200, 60);
+  assert.ok(wide.width < 200, "never spans the full terminal width");
+  assert.ok(wide.height < 60, "never spans the full terminal height");
+  assert.ok(wide.width <= 110, "caps its width on wide terminals");
+
+  const narrow = dashboardWindowSize(60, 20);
+  assert.equal(narrow.width, 56, "inset by two columns per side");
+  assert.equal(narrow.height, 18, "inset by one row per side");
+
+  // Tiny terminals still get a usable (if cramped) window instead of a crash.
+  const tiny = dashboardWindowSize(20, 6);
+  assert.ok(tiny.width >= 40 && tiny.height >= 10);
 });

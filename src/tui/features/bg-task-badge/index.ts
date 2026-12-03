@@ -33,6 +33,26 @@ export function useBgTaskBadge(getManager: () => BgTaskManager | null): BgTaskBa
     }
   }, [getManager]);
 
+  // Event-driven immediacy: the manager emits "changed"/"settled" on every
+  // lifecycle transition, so the badge updates within one event. The poll
+  // below remains the correctness fallback (its contract: refresh at ~1s
+  // while the count is non-zero, stop at zero); with pid-based liveness in
+  // the manager, list() no longer spawns subprocesses, so the poll is cheap.
+  // Subscription is optional: plain-object managers (tests, embedders) may
+  // not be EventEmitters.
+  useEffect(() => {
+    const manager = getManager();
+    if (!manager) return;
+    if (typeof manager.on !== "function" || typeof manager.off !== "function") return;
+    const onChange = (): void => void refresh();
+    manager.on("changed", onChange);
+    manager.on("settled", onChange);
+    return () => {
+      manager.off("changed", onChange);
+      manager.off("settled", onChange);
+    };
+  }, [getManager, refresh]);
+
   useEffect(() => {
     if (!getManager() || count === 0) return;
     const timer = setInterval(() => void refresh(), BADGE_POLL_MS);
