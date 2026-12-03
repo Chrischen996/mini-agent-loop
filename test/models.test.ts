@@ -503,6 +503,22 @@ describe("model selection", () => {
     assert.equal(findExactModelReferenceMatch("DeepSeek-V4-Flash", models)?.model?.id, "deepseek-v4-flash");
   });
 
+  it("honors an explicit anthropic-messages protocol for a non-catalog model", () => {
+    // Custom relay model names are not in the catalog: resolveModel must still
+    // honor the explicit protocol and build a PiModel so chat dispatch actually
+    // routes Anthropic Messages (with any /v1 suffix stripped for the SDK).
+    const resolved = resolveModel("my-relay-claude", "https://relay.example/v1", "anthropic-messages");
+    assert.equal(resolved.api, "anthropic-messages");
+    assert.ok(resolved.piModel, "fallback must build a piModel or chat dispatch ignores the protocol");
+    assert.equal(resolved.piModel?.api, "anthropic-messages");
+    assert.equal(resolved.piModel?.baseUrl, "https://relay.example");
+    // Without an explicit protocol the unknown-id fallback stays Chat
+    // Completions on the user-supplied base URL (no /v1 rewrite there).
+    const plain = resolveModel("my-relay-gpt", "https://relay.example");
+    assert.equal(plain.api, "openai-completions");
+    assert.equal(plain.baseUrl, "https://relay.example");
+  });
+
   it("maps legacy DeepSeek aliases to the generated catalog", () => {
     assert.equal(resolveModel("deepseek/deepseek-chat").id, "deepseek-v4-flash");
     assert.equal(resolveModel("deepseek-reasoner").id, "deepseek-v4-pro");

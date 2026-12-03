@@ -645,6 +645,44 @@ export function resolveModel(modelId: string, baseUrl?: string, protocol?: LlmGa
   if (known) {
     return applyGatewayTransport(known, normalizedBaseUrl, protocol);
   }
+  // Unknown model id fallback. An explicit protocol must still be honored:
+  // custom relay model names are not in the catalog, but the gateway behind
+  // them may speak Anthropic Messages. Without this, a profile declaring
+  // `protocol: "anthropic-messages"` for a non-catalog model silently falls
+  // back to Chat Completions and hits the gateway's HTML page.
+  if (protocol === "anthropic-messages") {
+    // The Anthropic SDK appends /v1/messages itself, so a user-supplied /v1
+    // suffix must be stripped (same convention as customProviderModels).
+    const baseUrl = (normalizedBaseUrl || "https://api.anthropic.com").replace(/\/+$/, "").replace(/\/v1$/i, "");
+    return {
+      id: modelId,
+      name: modelId,
+      provider: "custom",
+      api: "anthropic-messages",
+      protocol: "pi",
+      baseUrl,
+      apiKeyEnv: [],
+      capabilities: { input: ["text"], tools: true },
+      contextWindow: 128000,
+      maxTokens: 16384,
+      reasoning: false,
+      // chat.ts dispatches on config.piModel; without a PiModel the request
+      // would silently fall through to the Chat Completions path even though
+      // the resolved api says anthropic-messages.
+      piModel: {
+        id: modelId,
+        name: modelId,
+        api: "anthropic-messages",
+        provider: "anthropic",
+        baseUrl,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 128000,
+        maxTokens: 16384,
+      },
+    };
+  }
   return {
     id: modelId,
     name: modelId,

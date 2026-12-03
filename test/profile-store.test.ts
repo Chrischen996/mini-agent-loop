@@ -477,6 +477,46 @@ describe("loadLlmConfigFromEnv — active profile takes precedence", () => {
     assert.equal(config.firstResponseTimeoutMs, 300_000);
     assert.equal(config.streamIdleTimeoutMs, 180_000);
   });
+
+  it("explicit profile protocol forces anthropic-messages even on a bare domain", async () => {
+    await saveProfile("anthropic-relay", {
+      model: "anthropic/claude-opus-5-5",
+      baseUrl: "https://www.example-relay.cc",
+      apiKey: "relay-key",
+      protocol: "anthropic-messages",
+    }, true, storePath);
+
+    const { loadLlmConfigFromEnv } = await import("../src/llm/index.ts?t=" + Date.now());
+    const config = loadLlmConfigFromEnv();
+    assert.equal(config.piModel?.api, "anthropic-messages");
+    assert.equal(config.baseUrl, "https://www.example-relay.cc");
+  });
+
+  it("profile without protocol falls back to URL-shape heuristics", async () => {
+    await saveProfile("heuristic-relay", {
+      model: "anthropic/claude-opus-5-5",
+      baseUrl: "https://www.example-relay.cc",
+      apiKey: "relay-key",
+    }, true, storePath);
+
+    const { loadLlmConfigFromEnv } = await import("../src/llm/index.ts?t=" + Date.now());
+    const config = loadLlmConfigFromEnv();
+    // Bare domain without /anthropic or /messages in the path is treated as
+    // an OpenAI-compatible gateway (piModel dropped for the chat path).
+    assert.notEqual(config.piModel?.api, "anthropic-messages");
+  });
+
+  it("rejects an unknown profile protocol", async () => {
+    await assert.rejects(
+      saveProfile("bogus-protocol", {
+        model: "anthropic/claude-opus-5-5",
+        baseUrl: "https://www.example-relay.cc",
+        apiKey: "relay-key",
+        protocol: "bogus" as ModelProfile["protocol"],
+      }, true, storePath),
+      ProfileStoreValidationError,
+    );
+  });
 });
 
 // ─── loadProfileStoreSync cache ──────────────────────────────────────────────

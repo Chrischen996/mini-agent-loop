@@ -39,6 +39,8 @@ export type ModelProfile = {
   model: string;
   baseUrl: string;
   apiKey: string;
+  /** Optional explicit gateway protocol; skips URL-based heuristic detection. */
+  protocol?: CustomProviderProtocol;
   /** Optional for backwards compatibility with existing profiles. */
   thinkingLevel?: ModelThinkingLevel;
   /** Optional per-model total request timeout (ms). */
@@ -131,6 +133,12 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
   if (typeof p.apiKey !== "string") {
     throw new ProfileStoreValidationError(`Profile "${name}".apiKey must be a string`);
   }
+  const validProtocols = new Set(["openai-completions", "openai-responses", "anthropic-messages"]);
+  if (p.protocol !== undefined && !validProtocols.has(p.protocol as string)) {
+    throw new ProfileStoreValidationError(
+      `Profile "${name}".protocol must be one of openai-completions,openai-responses,anthropic-messages`,
+    );
+  }
   const validThinkingLevels = new Set(ALL_THINKING_LEVELS);
   if (p.thinkingLevel !== undefined && !validThinkingLevels.has(p.thinkingLevel as ModelThinkingLevel)) {
     throw new ProfileStoreValidationError(
@@ -153,6 +161,9 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
     model: p.model.trim(),
     baseUrl: normalizeUrl(p.baseUrl),
     apiKey: p.apiKey,
+    ...(p.protocol !== undefined
+      ? { protocol: p.protocol as ModelProfile["protocol"] }
+      : {}),
     ...(p.thinkingLevel !== undefined
       ? { thinkingLevel: p.thinkingLevel as ModelThinkingLevel }
       : {}),
