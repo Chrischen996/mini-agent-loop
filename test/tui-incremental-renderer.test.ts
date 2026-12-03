@@ -16,14 +16,16 @@ function sink(): { writes: string[]; target: EventEmitter & { write(value: strin
 }
 
 describe("incremental terminal renderer", () => {
-  it("paints flow frames at the cursor instead of a primed absolute row", () => {
+  it("honors a pre-first-paint anchor row for flow frames", () => {
     const output = sink();
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "document" });
     renderer.setInitialAnchor(5);
     renderer.write("frame line one\nframe line two\n");
     const painted = output.writes.join("");
     assert.ok(painted.includes("frame line one"));
-    assert.doesNotMatch(painted, /\x1b\[5;1H/, "no absolute row is addressed");
+    // Pre-first-paint primes are honored: the frame paints at the primed row,
+    // not a bottom-anchored placement.
+    assert.match(painted, /\x1b\[5;1H/, "frame anchored at the primed row");
     assert.doesNotMatch(painted, /\x1b\[23;1H/, "no bottom-anchored placement");
   });
 
@@ -35,8 +37,10 @@ describe("incremental terminal renderer", () => {
     renderer.setInitialAnchor(3);
     renderer.write("one\ntwo\n");
     const painted = output.writes.slice(before).join("");
-    assert.ok(painted.includes("two"));
-    assert.doesNotMatch(painted, /\x1b\[\d+;1H/, "relative addressing only");
+    assert.ok(painted.includes("two"), "the new row is painted");
+    // The prime is rejected after the first paint, so the frame stays at its
+    // established anchor rather than jumping to row 3.
+    assert.doesNotMatch(painted, /\x1b\[3;1H/, "the prime does not move the anchor");
   });
 
 
@@ -231,33 +235,30 @@ describe("incremental renderer flow mode (inline/document)", () => {
     return { writes, target };
   }
 
-  // The invariant that fixes the "composer/status bar duplicated over the
-  // history" corruption: flow paints must never address an absolute row,
-  // because that is a VIEWPORT row and the user may have scrolled back.
-  /** Paint text with per-row erase codes removed (rows are still separated by \\n). */
-  function visibleText(writes: readonly string[]): string {
-    return writes.join("").split("\x1b[2K").join("");
+  // Flow frames paint from a down-moving `frameTopRow` anchor: rows are
+  // addressed absolutely with `ESC[N;1H` + `ESC[2K`, and content that outgrows
+  // the screen is pushed into native scrollback with a deficit scroll rather
+  // than erased in place. (The earlier bottom-anchored "relative moves only"
+  // design was replaced; the anchor is what keeps the sealed transcript
+  // reachable in scrollback while the frame streams.)
+  /** Frame row content with every CSI sequence stripped (pure text only). */
+  function plainText(writes: readonly string[]): string {
+    return writes.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
   }
 
-  function assertNoAbsoluteRows(writes: readonly string[]) {
-    for (const value of writes) {
-      assert.doesNotMatch(value, /\x1b\[\d+;1H/, `absolute row write: ${JSON.stringify(value)}`);
-    }
-  }
-
-  it("paints the first flow frame with relative cursor moves only", () => {
+  it("paints the first flow frame bottom-anchored at absolute rows", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
 
     renderer.write("a\nb\nc");
 
     const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(visibleText(output.writes).includes("a\nb\nc"), "frame rows are written in order");
+    assert.equal(plainText(output.writes), "abc", "the 3 frame rows paint in order");
+    assert.ok(painted.includes("\x1b[8;1H"), "a 3-line frame bottom-anchors at row 8 on a 10-row screen");
     assert.ok(painted.endsWith("\x1b[?7h"), "autowrap is restored after the paint");
   });
 
-  it("never addresses absolute rows when the frame is repainted", () => {
+  it("repaints a changed frame row at its absolute anchor row", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "document" });
     renderer.write("a\nb\nc");
@@ -265,11 +266,13 @@ describe("incremental renderer flow mode (inline/document)", () => {
 
     renderer.write("a\nchanged\nc");
 
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(output.writes.join("").includes("changed"));
+    const painted = output.writes.join("");
+    assert.match(painted, /\x1b\[9;1H\x1b\[2Kchanged/, "only the changed row repaints, at its anchor row");
+    assert.ok(painted.includes("changed"));
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear on a diff repaint");
   });
 
-  it("erases the previously painted block before rewriting it", () => {
+  it("repaints only the changed frame row in place", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
     renderer.write("a\nb\nc");
@@ -278,10 +281,8 @@ describe("incremental renderer flow mode (inline/document)", () => {
     renderer.write("a\nb\nx");
 
     const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    // Three painted lines + the cursor line below them.
-    assert.ok(painted.includes("\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[G"),
-      `expected erase of the painted block, got ${JSON.stringify(painted)}`);
+    assert.match(painted, /\x1b\[10;1H\x1b\[2Kx/, "only the changed row is repainted, at its row");
+    assert.doesNotMatch(painted, /\x1b\[8;1H|\x1b\[9;1H/, "unchanged rows a/b are not re-emitted");
   });
 
   it("repaints nothing when the frame is unchanged", () => {
@@ -295,7 +296,7 @@ describe("incremental renderer flow mode (inline/document)", () => {
     assert.deepEqual(output.writes, []);
   });
 
-  it("clears a taller previous frame when the frame shrinks", () => {
+  it("clears the stale rows when the frame shrinks", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
     renderer.write("a\nb\nc");
@@ -304,26 +305,26 @@ describe("incremental renderer flow mode (inline/document)", () => {
     renderer.write("a\n");
 
     const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    // The whole 3-line block is erased, then only "a" is written back.
-    assert.ok(painted.includes("\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[G"));
-    assert.ok(painted.includes("\x1b[2Ka"));
-    assert.ok(!visibleText(output.writes).includes("b"), "the stale second row is not rewritten");
+    // The whole 3-line block's tail is erased at its absolute rows, then only
+    // "a" is written back; the two stale rows below it are cleared.
+    assert.ok(painted.includes("\x1b[9;1H\x1b[2K") && painted.includes("\x1b[10;1H\x1b[2K"),
+      "the stale rows below the new frame are erased");
+    assert.equal(plainText(output.writes), "", "no stale content is rewritten");
   });
 
-  it("clips a frame taller than the screen to one screen minus the cursor row", () => {
+  it("clips a frame taller than the screen to the visible window", () => {
     const output = sizedSink(4);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
 
     renderer.write("1\n2\n3\n4\n5\n6");
 
-    const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(!painted.includes("1"), "rows above the budget are not painted");
-    assert.ok(painted.includes("4") && painted.includes("6"));
+    const text = plainText(output.writes);
+    assert.ok(!text.includes("1") && !text.includes("2"), "rows above the window are not painted");
+    assert.ok(text.includes("3") && text.includes("6"), "the visible window holds the bottom rows");
+    assert.match(output.writes.join(""), /\x1b\[1;1H/, "the window starts at screen row 1");
   });
 
-  it("emits a static burst above the frame without absolute addressing", () => {
+  it("emits a safe static burst at the frame anchor without blanking the frame", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
     renderer.write("a\nb\nc");
@@ -332,24 +333,22 @@ describe("incremental renderer flow mode (inline/document)", () => {
     renderer.emitStaticBurst("hello\n");
 
     const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(painted.includes("hello\n"), "burst is written verbatim");
-    assert.ok(!painted.includes("a\nb\nc"), "the old frame is not frozen into the burst");
+    assert.match(painted, /\x1b\[8;1Hhello\n/, "the burst lands at the frame anchor");
+    assert.doesNotMatch(painted, /\x1b\[2K/, "a safe burst erases no frame row (no blank gap)");
+    assert.ok(!painted.includes("a") && !painted.includes("c"), "the old frame is not frozen into the burst");
   });
 
-  it("prints a burst emitted before the first frame, then lets the frame follow", () => {
+  it("prints a burst before the first frame, then lets the frame follow", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
 
     renderer.emitStaticBurst("blob\n");
     const burstWrites = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(burstWrites.includes("blob\n"));
+    assert.ok(burstWrites.includes("blob\n"), "the early burst is written verbatim");
 
     output.writes.length = 0;
     renderer.write("a\nb\n");
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(visibleText(output.writes).includes("a\nb\n"));
+    assert.ok(plainText(output.writes).includes("ab"), "the frame follows the burst");
   });
 
   it("truncates an over-wide burst row instead of wrapping the terminal", () => {
@@ -360,12 +359,12 @@ describe("incremental renderer flow mode (inline/document)", () => {
 
     renderer.emitStaticBurst(`${"x".repeat(120)}\n`);
 
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(output.writes.some((value) => value.includes("\x1b[?7l")), "burst write disables autowrap");
-    assert.ok(output.writes.some((value) => value.includes("…")), "over-wide burst row is truncated");
+    const painted = output.writes.join("");
+    assert.ok(painted.includes("\x1b[?7l"), "burst write disables autowrap");
+    assert.ok(painted.includes("…"), "over-wide burst row is truncated so it cannot wrap");
   });
 
-  it("keeps the burst tail when the next frame repaints below it", () => {
+  it("pushes the burst into scrollback and repaints the frame at the new anchor", () => {
     const output = sizedSink(10, 40);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
     renderer.write("a\nb\nc");
@@ -377,10 +376,12 @@ describe("incremental renderer flow mode (inline/document)", () => {
     renderer.write("a\nb\nc");
 
     const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
-    // The burst is already in the buffer; the frame must not walk up over it.
-    assert.ok(!visibleText(output.writes).includes("s2"), "burst tail is not erased by the next frame");
-    assert.ok(visibleText(output.writes).includes("a\nb\nc"), "frame repaints below the burst");
+    const text = plainText(output.writes);
+    assert.ok(text.includes("a") && text.includes("b") && text.includes("c"), "the frame repaints all its rows");
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
+    // The burst advanced the frame, so the repaint carries a deficit scroll to
+    // keep the burst (and prior transcript) reachable in native scrollback.
+    assert.match(painted, /\x1b\[10;1H\n/, "a deficit scroll moves the burst into scrollback");
   });
 
   it("normalizes a burst that lacks a trailing newline", () => {
@@ -392,11 +393,11 @@ describe("incremental renderer flow mode (inline/document)", () => {
     renderer.emitStaticBurst("hello");
 
     const painted = output.writes.join("");
-    assertNoAbsoluteRows(output.writes);
     assert.ok(painted.includes("hello\n"), "burst normalized with a trailing newline");
+    assert.doesNotMatch(painted, /\x1b\[2K/, "a safe burst erases no frame row");
   });
 
-  it("re-anchors after a resize without absolute addressing", () => {
+  it("re-anchors after a resize and re-scrolls the burst into scrollback", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
     renderer.write("a\nb\nc\nd");
@@ -408,11 +409,15 @@ describe("incremental renderer flow mode (inline/document)", () => {
     output.target.rows = 8;
     renderer.write("a\nb\nc\nd");
 
-    assertNoAbsoluteRows(output.writes);
-    assert.ok(visibleText(output.writes).includes("a\nb\nc\nd"), "frame repaints after the resize");
+    const painted = output.writes.join("");
+    const text = plainText(output.writes);
+    assert.ok(text.includes("a") && text.includes("b") && text.includes("c") && text.includes("d"),
+      "the frame repaints after the resize");
+    assert.match(painted, /\x1b\[8;1H\n/, "the burst is re-scrolled into scrollback on the smaller screen");
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
   });
 
-  it("clearScreen wipes the screen and repaints the frame relatively", () => {
+  it("clearScreen wipes the screen and repaints the frame at a fresh anchor", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
     renderer.write("a\nb\nc");
@@ -423,8 +428,8 @@ describe("incremental renderer flow mode (inline/document)", () => {
 
     const cleared = output.writes.join("");
     assert.ok(cleared.includes("\x1b[2J\x1b[H"), "clear screen then home");
-    assert.ok(visibleText(output.writes).includes("a\nb\nx"), "frame is repainted");
-    assertNoAbsoluteRows(output.writes);
+    assert.ok(plainText(output.writes).includes("abx"), "the frame is repainted");
+    assert.match(cleared, /\x1b\[8;1H/, "the repainted frame bottom-anchors on the fresh screen");
 
     output.writes.length = 0;
     renderer.write("a\nb\nx\n");

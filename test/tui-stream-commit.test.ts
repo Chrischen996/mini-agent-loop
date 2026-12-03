@@ -300,7 +300,7 @@ describe("document layout viewport (committed streaming rows)", () => {
 });
 
 describe("document layout renderer (flow pipeline)", () => {
-  it("emits the burst above the frame without absolute addressing", () => {
+  it("emits a safe burst at the frame anchor without blanking the frame", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "document" });
     renderer.write("a\nb\nc");
@@ -308,12 +308,13 @@ describe("document layout renderer (flow pipeline)", () => {
 
     renderer.emitStaticBurst("hello\n");
     const painted = output.writes.join("");
-    assert.ok(painted.includes("hello\n"), "burst written verbatim");
-    // Absolute rows are viewport rows: addressing them would paint over the
-    // transcript the user scrolled back to.
-    assert.doesNotMatch(painted, /\x1b\[\d+;1H/, "no absolute row addressing");
-    assert.ok(!painted.includes("a"), "old frame is not repainted");
-    assert.ok(!painted.includes("c"), "old frame is not repainted");
+    // A safe burst lands at the frame's current anchor (row 8 for a 3-line
+    // frame on a 10-row screen) and overwrites only the committed content rows
+    // — it erases no row, so the pinned chrome is never blanked.
+    assert.match(painted, /\x1b\[8;1Hhello\n/, "the burst lands at the frame anchor");
+    assert.doesNotMatch(painted, /\x1b\[2K/, "a safe burst erases no frame row (no blank gap)");
+    assert.ok(!painted.includes("a"), "old frame content is not frozen into the burst");
+    assert.ok(!painted.includes("c"), "old frame content is not frozen into the burst");
   });
 });
 
