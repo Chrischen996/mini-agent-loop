@@ -4,8 +4,10 @@ import { describe, it } from "node:test";
 import {
   CURSOR_PROBE_TIMEOUT_ENV,
   DEFAULT_CURSOR_PROBE_TIMEOUT_MS,
+  NO_DSR_TERM_PROGRAMS,
   queryCursorRow,
   resolveCursorProbeTimeoutFromEnv,
+  terminalSkipsCursorProbe,
   type ProbeStdin,
   type ProbeStdout,
 } from "../src/tui/cursor-probe.ts";
@@ -197,5 +199,54 @@ describe("Cursor probe timeout configuration", () => {
     assert.equal(result.row, undefined);
     assert.ok(Date.now() - startedAt >= 15, "the timeout is honored");
     assert.equal(h.stdin.isPaused(), false);
+  });
+});
+
+describe("DSR skip for known non-supporting terminals", () => {
+  it("knows that Apple_Terminal does not answer DSR queries", () => {
+    assert.ok(NO_DSR_TERM_PROGRAMS.has("Apple_Terminal"));
+    // iTerm2, VS Code, xterm, Windows Terminal support DSR and must not be skipped.
+    assert.ok(!NO_DSR_TERM_PROGRAMS.has("iTerm.app"));
+    assert.ok(!NO_DSR_TERM_PROGRAMS.has("vscode"));
+    assert.ok(!NO_DSR_TERM_PROGRAMS.has("xterm.js"));
+    assert.ok(!NO_DSR_TERM_PROGRAMS.has("WezTerm"));
+  });
+
+  it("terminalSkipsCursorProbe returns true only for known non-supporters", () => {
+    assert.equal(terminalSkipsCursorProbe({ TERM_PROGRAM: "Apple_Terminal" }), true);
+    assert.equal(terminalSkipsCursorProbe({ TERM_PROGRAM: "iTerm.app" }), false);
+    assert.equal(terminalSkipsCursorProbe({ TERM_PROGRAM: "vscode" }), false);
+    assert.equal(terminalSkipsCursorProbe({}), false, "no TERM_PROGRAM means unknown terminal");
+    assert.equal(terminalSkipsCursorProbe({ TERM_PROGRAM: "" }), false, "empty value is not a skip");
+    assert.equal(terminalSkipsCursorProbe({ TERM_PROGRAM: "Apple_Terminal" }), true);
+    // Whitespace-padded values still match.
+    assert.equal(terminalSkipsCursorProbe({ TERM_PROGRAM: "  Apple_Terminal " }), true);
+  });
+
+  it("auto-skips the probe (timeout 0) for Apple_Terminal with no env override", () => {
+    assert.equal(resolveCursorProbeTimeoutFromEnv({ TERM_PROGRAM: "Apple_Terminal" }), 0);
+  });
+
+  it("returns the default timeout for terminals that support DSR", () => {
+    assert.equal(resolveCursorProbeTimeoutFromEnv({}), 300);
+    assert.equal(resolveCursorProbeTimeoutFromEnv({ TERM_PROGRAM: "iTerm.app" }), 300);
+    assert.equal(resolveCursorProbeTimeoutFromEnv({ TERM_PROGRAM: "vscode" }), 300);
+  });
+
+  it("an explicit MINI_AGENT_CURSOR_PROBE_MS always wins, even over the auto-skip", () => {
+    // User can force the wait back on Apple_Terminal (e.g. via tmux or a DSR-capable wrapper).
+    assert.equal(resolveCursorProbeTimeoutFromEnv({ TERM_PROGRAM: "Apple_Terminal", [CURSOR_PROBE_TIMEOUT_ENV]: "200" }), 200);
+    // And explicitly disable it on a supported terminal.
+    assert.equal(resolveCursorProbeTimeoutFromEnv({ TERM_PROGRAM: "iTerm.app", [CURSOR_PROBE_TIMEOUT_ENV]: "0" }), 0);
+    // Junk values fall back to the default, not to 0.
+    assert.equal(resolveCursorProbeTimeoutFromEnv({ TERM_PROGRAM: "Apple_Terminal", [CURSOR_PROBE_TIMEOUT_ENV]: "abc" }), 300);
+  });
+
+  it("queryCursorRow with timeout 0 (auto-skip) does not write DSR or take over stdin", async () => {
+    const h = harness();
+    const result = await queryCursorRow(options(h, "document", 0));
+    assert.deepEqual(result, { leftover: "" });
+    assert.deepEqual(h.writes, [], "no DSR query is written for skipped probes");
+    assert.deepEqual(h.rawModes, [], "stdin is never taken over");
   });
 });
