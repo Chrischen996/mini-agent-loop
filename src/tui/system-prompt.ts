@@ -48,7 +48,7 @@ export function buildTuiSystemPrompt(
 ): string {
   // The Ink client renders the one-key confirmation card, so it is the one
   // interactive entry point that may name `request_permission_mode`.
-  return appendWorkspaceSnapshot(buildSystemPrompt(permissionMode, context.agentsMd, context.memorySection, { modeRequest: true }), context.workspaceSnapshot);
+  return appendWorkspaceSnapshot(buildSystemPrompt(permissionMode, context.agentsMd, context.memorySection, { modeRequest: true, askUser: true }), context.workspaceSnapshot);
 }
 
 export function createTuiAgentHistory(

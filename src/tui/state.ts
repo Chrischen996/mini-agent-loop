@@ -23,6 +23,7 @@ import {
   reduceUserMessage
 } from "./state/turn-actions.ts";
 import { compactText } from "./text-utils.ts";
+import { moveAskUserCursor } from "../communication/ask-user.ts";
 
 export type { PermissionMode } from "../permissions.ts";
 export type { SessionPhase } from "../plan-act/types.ts";
@@ -67,6 +68,23 @@ export type PendingPermissionState = {
 export type PendingModeRequestState = {
   mode: PermissionMode;
   reason: string;
+};
+
+/**
+ * A model question awaiting the user's answer (`ask_user`).
+ *
+ * Unlike a mode request this is not a permission gate: the turn already ended,
+ * so dismissing it only loses the answer, never grants anything.
+ */
+export type PendingQuestionState = {
+  question: string;
+  options?: string[];
+  multiSelect?: boolean;
+  reason?: string;
+  /** Highlighted option index; unused for free-form questions. */
+  cursor: number;
+  /** Selected option indices (only populated for multiSelect). */
+  selected: number[];
 };
 
 export type WorkflowStep = {
@@ -188,6 +206,8 @@ export type TuiState = {
   pendingPermission?: PendingPermissionState;
   /** Pending model-initiated mode switch awaiting A/D. */
   pendingModeRequest?: PendingModeRequestState;
+  /** Pending model question awaiting an answer. */
+  pendingQuestion?: PendingQuestionState;
   /** Pending todo run plan awaiting user confirmation before execution. */
   pendingTodoRunPlan?: PendingTodoRunPlan;
   /**
@@ -244,6 +264,9 @@ export type TuiAction =
   | { type: "CLEAR_SPINNER_MESSAGE" }
   | { type: "CLEAR_PENDING_PERMISSION" }
   | { type: "CLEAR_MODE_REQUEST" }
+  | { type: "MOVE_QUESTION_CURSOR"; delta: number }
+  | { type: "TOGGLE_QUESTION_OPTION"; index: number }
+  | { type: "CLEAR_QUESTION" }
   | { type: "SET_TODO_RUN_PLAN"; plan: PendingTodoRunPlan }
   | { type: "CLEAR_TODO_RUN_PLAN" }
   | { type: "TOGGLE_MESSAGE_THINKING"; index?: number }
@@ -819,6 +842,38 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
         // stale ("Mode switch requested: bypass" surviving a Shift+Tab that
         // already changed the mode).
         status: state.status.startsWith("Mode switch requested") ? "Ready" : state.status,
+      };
+
+    case "MOVE_QUESTION_CURSOR": {
+      const question = state.pendingQuestion;
+      if (!question?.options?.length) return state;
+      return {
+        ...state,
+        pendingQuestion: {
+          ...question,
+          cursor: moveAskUserCursor(question.cursor, action.delta, question.options.length),
+        },
+      };
+    }
+
+    case "TOGGLE_QUESTION_OPTION": {
+      const question = state.pendingQuestion;
+      if (!question?.options?.length) return state;
+      if (action.index < 0 || action.index >= question.options.length) return state;
+      const selected = question.selected.includes(action.index)
+        ? question.selected.filter((index) => index !== action.index)
+        : [...question.selected, action.index];
+      return {
+        ...state,
+        pendingQuestion: { ...question, selected, cursor: action.index },
+      };
+    }
+
+    case "CLEAR_QUESTION":
+      return {
+        ...state,
+        pendingQuestion: undefined,
+        status: state.status.startsWith("Answer the question") ? "Ready" : state.status,
       };
 
     case "SET_TODO_RUN_PLAN": {

@@ -1,12 +1,16 @@
 import { useInput, type Key } from "ink";
 import { resolvePendingPermissionDecision } from "../pending-permission.ts";
 import { resolveModeRequestDecision } from "../mode-request.ts";
+import { resolveQuestionKey } from "./question-key.ts";
+import type { QuestionDecision } from "./usePendingQuestion.ts";
 import { nextPermissionMode, switchPermissionMode } from "../permission-utils.ts";
 import { kittyScrollAction } from "../kitty-scroll.ts";
 import { applyPermissionModePrompt } from "../../loop.ts";
 import type { Dispatch } from "react";
 import type { TuiAction } from "../state.ts";
 import type { PermissionDecision, PermissionManager } from "../../permissions.ts";
+
+export type { QuestionDecision } from "./usePendingQuestion.ts";
 
 export type UseKeyboardHandlerDeps = {
   exit: () => void;
@@ -19,13 +23,15 @@ export type UseKeyboardHandlerDeps = {
   resolvePendingPermission: (decision: PermissionDecision) => boolean;
   /** Apply or dismiss the model's pending permission-mode request. */
   resolveModeRequest?: (decision: "switch" | "dismiss") => void;
+  /** Answer, move the cursor in, or dismiss the model's pending question. */
+  resolveQuestion?: (decision: QuestionDecision) => void;
   dispatch: Dispatch<TuiAction>;
   scrollBy?: (delta: number) => void;
   jumpToBottom?: () => void;
   /** Ctrl+L: clear the visible screen, keep the native scrollback, repaint the frame. */
   clearScreen?: () => void;
   acMode: string | null;
-  state: { busy: boolean; pendingPermission?: unknown; pendingModeRequest?: unknown; phase: string; currentPlan?: { id: string } };
+  state: { busy: boolean; pendingPermission?: unknown; pendingModeRequest?: unknown; pendingQuestion?: { options?: string[]; cursor: number }; phase: string; currentPlan?: { id: string } };
   feedHeight: number;
   handleAutocompleteKey: (key: import("ink").Key & { ch?: string }) => boolean;
   suppressInputEchoRef: React.MutableRefObject<boolean>;
@@ -46,7 +52,7 @@ export type UseKeyboardHandlerDeps = {
 export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
   const {
     exit, abortRef, copyResolvedText, pasteImage, getPermissionManager, historyRef,
-    adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, dispatch, scrollBy, jumpToBottom, clearScreen,
+    adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, resolveQuestion, dispatch, scrollBy, jumpToBottom, clearScreen,
     acMode, state, feedHeight, handleAutocompleteKey,
     suppressInputEchoRef, pendingPermissionRef, bgPanelOpen, onCloseBgPanel,
     backgroundForegroundTask,
@@ -153,6 +159,22 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
         return;
       }
       return;
+    }
+
+    // Model question: the pure `resolveQuestionKey` mapping decides whether the
+    // key becomes a decision, is swallowed by the option list, or passes to
+    // the prompt (free-form questions need normal typing to reach the input).
+    if (state.pendingQuestion) {
+      const outcome = resolveQuestionKey(_ch, key, state.pendingQuestion);
+      if (outcome.kind === "decision") {
+        suppressInputEchoRef.current = true;
+        resolveQuestion?.(outcome.decision);
+        return;
+      }
+      if (outcome.kind === "swallow") {
+        suppressInputEchoRef.current = true;
+        return;
+      }
     }
 
     // Plan approval shortcuts

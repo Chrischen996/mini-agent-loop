@@ -114,6 +114,8 @@ import { Overlays } from "./components/Overlays.tsx";
 import { ThemeDialog } from "./components/ThemeDialog.tsx";
 import { PermissionPanel } from "./components/PermissionPanel.tsx";
 import { ModeRequestPanel } from "./components/ModeRequestPanel.tsx";
+import { AskUserPanel } from "./components/AskUserPanel.tsx";
+import { usePendingQuestion } from "./hooks/usePendingQuestion.ts";
 import { PlanApprovalBar } from "./components/PlanApprovalBar.tsx";
 import {
   loadGlobalConcurrencyLimitFromEnv,
@@ -175,6 +177,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     // The Ink client can render the one-key confirmation card, so the model may
     // ask for a mode switch here. Headless entry points leave this off.
     modeRequest: true,
+    // The Ink client renders questions and submits answers as the next turn.
+    askUser: true,
   }));
   useEffect(() => {
     if (allToolsForCwd) allToolsRef.current = allToolsForCwd(cwd);
@@ -868,6 +872,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     applyModeRequest(pending.mode, pending.reason);
   }, [state.busy, state.pendingModeRequest, applyModeRequest]);
 
+  /**
+   * Answer, move within, or dismiss the model's pending question. The hook
+   * owns the decision routing and the answer-as-prompt submission so the
+   * component keeps only wiring.
+   */
+  const { resolveQuestion } = usePendingQuestion({ stateRef, dispatch, handleSubmitRef });
+
   useEffect(() => {
     void discoverWorkspaceSkills(cwd).catch(() => { /* non-fatal */ });
   }, [cwd]);
@@ -1072,7 +1083,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   useKeyboardHandler({
     exit, abortRef, copyResolvedText, pasteImage: handlePasteImageRef, getPermissionManager,
-    adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, dispatch, scrollBy, jumpToBottom,
+    adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, resolveQuestion, dispatch, scrollBy, jumpToBottom,
     clearScreen: requestClearScreen,
     acMode, state, feedHeight, handleAutocompleteKey, historyRef,
     suppressInputEchoRef, pendingPermissionRef,
@@ -1736,6 +1747,9 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
         )}
         {state.pendingModeRequest && (
           <ModeRequestPanel request={state.pendingModeRequest} />
+        )}
+        {state.pendingQuestion && (
+          <AskUserPanel question={state.pendingQuestion} />
         )}
         {state.phase === "review" && state.currentPlan && (
           <PlanApprovalBar plan={state.currentPlan} />

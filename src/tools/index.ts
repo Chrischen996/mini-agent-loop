@@ -19,6 +19,9 @@ import { createWorkspaceSnapshotTool } from "./workspace-snapshot.ts";
 import { createSandboxRunner, DEFAULT_SANDBOX_CONFIG, type SandboxConfig, type SandboxRunner } from "../sandbox/index.ts";
 import { createBgTaskTools } from "../bg-tasks/tools.js";
 import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
+import { createTriggerTools } from "../triggers/tools.ts";
+import type { TriggerManager } from "../triggers/manager.ts";
+import { createAskUserTool } from "../communication/ask-user-tool.ts";
 
 export type { JsonSchema, Tool, ToolCapabilities, ToolResult } from "./types.ts";
 export type { ReadArgs } from "./read.ts";
@@ -37,6 +40,8 @@ export { createApplyEditsTool } from "./apply-edits.ts";
 export { createReadSpillTool } from "./read-spill.ts";
 export { createQuickOutlineTool } from "./quick-outline.ts";
 export { createWorkspaceSnapshotTool, generateWorkspaceSnapshot, snapshotSection } from "./workspace-snapshot.ts";
+export { createTriggerTools } from "../triggers/tools.ts";
+export { createAskUserTool } from "../communication/ask-user-tool.ts";
 export { createWebAccessTools } from "../web-access/index.ts";
 export {
   createCopyTool,
@@ -60,7 +65,9 @@ export type ToolName =
   | "web_search" | "fetch_content" | "get_search_content" | "source_check"
   | "subagent" | "git_status" | "git_diff" | "git_checkpoint" | "git_undo" | "git_branch_isolate"
   | "validate_workspace" | "TodoWrite" | "request_permission_mode"
-  | "batch_search" | "apply_edits" | "read_spill" | "quick_outline" | "workspace_snapshot";
+  | "batch_search" | "apply_edits" | "read_spill" | "quick_outline" | "workspace_snapshot"
+  | "trigger_create" | "trigger_list" | "trigger_pause" | "trigger_delete" | "trigger_run"
+  | "ask_user";
 
 const WEB_ACCESS_TOOL_NAMES = new Set<ToolName>([
   "web_search",
@@ -146,6 +153,17 @@ export function createTools(
      * off because they have nowhere to ask.
      */
     modeRequest?: boolean;
+    /**
+     * Advertise `ask_user` to the model. Interactive clients that can render a
+     * question set this; headless entry points leave it off for the same reason
+     * as `modeRequest`.
+     */
+    askUser?: boolean;
+    /**
+     * Trigger manager for `trigger_*` tools. Omit to keep the model unable to
+     * schedule unattended work (the default for headless and test entry points).
+     */
+    triggerManager?: TriggerManager;
   } = {},
 ): Tool[] {
   const baseTools = createCoreTools(cwd, {
@@ -161,6 +179,19 @@ export function createTools(
     && !tools.some((tool) => tool.name === "request_permission_mode")
   ) {
     tools.push(createRequestPermissionModeTool() as Tool);
+  }
+  if (
+    options.askUser
+    && !options.excludeTools?.includes("ask_user")
+    && !tools.some((tool) => tool.name === "ask_user")
+  ) {
+    tools.push(createAskUserTool() as Tool);
+  }
+  if (options.triggerManager) {
+    const triggerTools = createTriggerTools(options.triggerManager);
+    const existing = new Set(tools.map((tool) => tool.name));
+    tools.push(...triggerTools.filter((tool) =>
+      !existing.has(tool.name) && !options.excludeTools?.includes(tool.name as ToolName)));
   }
 
   const selectedGit = options.tools

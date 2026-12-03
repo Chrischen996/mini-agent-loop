@@ -24,6 +24,18 @@ export type ToolResult = {
     /** One-line justification shown in the confirmation card. */
     reason: string;
   };
+  /**
+   * Structured question for the user (see the `ask_user` tool). Like
+   * `modeRequest`, the tool only records the intent: the client renders the
+   * question and the answer arrives as the next user turn, so nothing here can
+   * change session state on its own.
+   */
+  askUser?: {
+    question: string;
+    options?: string[];
+    multiSelect?: boolean;
+    reason?: string;
+  };
 };
 
 /** Caller-owned execution identity passed to tools at invocation time. */

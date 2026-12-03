@@ -492,6 +492,24 @@ export function reduceLoopEvent(
           status: `Mode switch requested: ${event.mode}`,
         };
 
+      case "user_question":
+        // The model asked and ended its turn. Options get a cursor so the
+        // panel can render a selection; free-form questions wait for the
+        // normal prompt input instead.
+        return {
+          ...state,
+          busy: false,
+          pendingQuestion: {
+            question: event.question,
+            ...(event.options ? { options: event.options } : {}),
+            ...(event.multiSelect ? { multiSelect: true } : {}),
+            ...(event.reason ? { reason: event.reason } : {}),
+            cursor: 0,
+            selected: [],
+          },
+          status: event.options?.length ? "Answer the question: ↑/↓ select, Enter confirm" : "Answer the question in the prompt",
+        };
+
       case "aborted":
         return {
           ...state,

@@ -65,6 +65,7 @@ import type { Skill, SkillRegistry } from "./skills/types.ts";
 import { defaultSkillRegistry } from "./skills/registry.ts";
 import { resolveActiveSkills, applySkillPromptFragments, runSkillHooks } from "./loop/skill-resolution.ts";
 import { executeTurnTools } from "./loop/tool-execution.ts";
+import { ASK_USER_TOOL_NAME } from "./communication/ask-user.ts";
 import { formatValidationReport, runValidation } from "./validation.ts";
 import { GitWorkflow } from "./git/workflow.ts";
 import type { PlanActEvent } from "./plan-act/types.ts";
@@ -447,6 +448,17 @@ export type LoopEvent =
    * permission manager performs the switch.
    */
   | { type: "permission_mode_requested"; mode: PermissionMode; reason: string }
+  /**
+   * The model asked the user a question (see the `ask_user` tool). The client
+   * renders it and the answer arrives as the next user turn.
+   */
+  | {
+      type: "user_question";
+      question: string;
+      options?: string[];
+      multiSelect?: boolean;
+      reason?: string;
+    }
   | { type: "plan_act_event"; event: PlanActEvent }
   | { type: "done"; messages: AgentMessage[] }
   | { type: "attempt_reset"; reason: "reasoning_only" | "stream_truncated"; attempt: number }
@@ -638,6 +650,7 @@ export async function runAgentLoop(
       // is the ground truth for whether the confirmation card can exist.
       {
         modeRequest: toolProviderAdvertisesModeRequest(turnOptions.tools),
+        askUser: toolProviderHasTools(turnOptions.tools, ["ask_user"]),
         batchSearch: toolProviderHasTools(turnOptions.tools, ["batch_search"]),
         applyEdits: toolProviderHasTools(turnOptions.tools, ["apply_edits"]),
         quickOutline: toolProviderHasTools(turnOptions.tools, ["quick_outline"]),
@@ -1228,6 +1241,15 @@ async function runAgentTurnInternal(
         return "aborted";
       }
       throw err;
+    }
+    // `ask_user` ends the turn by construction: the answer arrives as the next
+    // user message, so calling the model again would only burn a turn to say
+    // "waiting". The checkpoint mirrors the native done path so resume/continue
+    // still records this turn as completed.
+    if (calls.some((call) => call.name === ASK_USER_TOOL_NAME)) {
+      onEvent?.({ type: "done", messages });
+      await triggerCheckpoint("completed", { turn });
+      return "done";
     }
     return "continue";
   }

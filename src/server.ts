@@ -107,6 +107,10 @@ import { registerWorkspaceRoutes } from "./server/routes/workspace.ts";
 import { SessionPresentationStore, registerSessionPresentationRoutes } from "./server/session-presentation.ts";
 import { registerMemoryRoutes } from "./server/routes/memory.ts";
 import { registerJobRoutes } from "./server/routes/jobs.ts";
+import { registerTriggerRoutes } from "./server/routes/triggers.ts";
+import { TriggerManager } from "./triggers/manager.ts";
+import { makeTriggerPrompt } from "./triggers/prompt.ts";
+import type { TriggerEvent } from "./triggers/types.ts";
 import { registerGitRoutes } from "./server/routes/git.ts";
 import { registerModelRoutes } from "./server/routes/models.ts";
 import { registerModelProviderRoutes } from "./server/routes/model-providers.ts";
@@ -240,6 +244,12 @@ export type AgentServerOptions = {
   tools?: ToolProvider;
   /** Register persistent background task tools when using the default tools. */
   backgroundTasks?: boolean;
+  /**
+   * Enable the trigger subsystem (`trigger_*` tools plus `/api/triggers/*`).
+   * Defaults to `MINI_AGENT_TRIGGERS=1`. Off by default: scheduling unattended
+   * agent work is a capability a deployment should opt into explicitly.
+   */
+  triggers?: boolean;
   preprocessors?: MessagePreprocessor[];
   chat?: ChatFn;
   /** Explicit legacy mode: hard limit per block (with bounded automatic continuation). */
@@ -375,9 +385,19 @@ export function createAgentServer(options: AgentServerOptions): Express {
   };
   const pendingServerSubagentWakeups = new Map<string, string[]>();
   const drainingServerSubagentWakeups = new Set<string>();
+  /**
+   * Fired trigger events waiting for a free session.
+   *
+   * Kept separate from the subagent wake queue because the payload is a prompt
+   * rather than a task id, but drained through the same lease path so a fired
+   * trigger can never run concurrently with a live turn.
+   */
+  const pendingTriggerEvents = new Map<string, TriggerEvent[]>();
+  const drainingTriggerEvents = new Set<string>();
   let enqueueServerSubagentWakeup: (sessionId: string, taskId: string) => Promise<void> = async () => {};
   let recoverServerSubagentWakeups: (sessionId: string) => Promise<void> = async () => {};
   let drainServerSubagentWakeups: (sessionId: string) => Promise<void> = async () => {};
+  let drainTriggerEvents: (sessionId: string) => Promise<void> = async () => {};
   const sessionLlmConfig = (session: Session): LlmConfig => {
     const previous = session.llmOverride ?? options.llm;
     if (!session.modelId || !customProviderForModel(session.modelId)) return previous;
@@ -401,6 +421,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
     if (sessionGate.release(lease)) {
       session.busy = false;
       void drainServerSubagentWakeups(session.id).catch(() => undefined);
+      void drainTriggerEvents(session.id).catch(() => undefined);
     }
   };
   const skillRegistry = options.skillRegistry ?? defaultSkillRegistry;
@@ -615,6 +636,26 @@ export function createAgentServer(options: AgentServerOptions): Express {
     return runtime;
   };
   const sharedToolProviders = new Map<string, ToolProvider>();
+  /**
+   * Trigger managers, one per workspace root.
+   *
+   * Opt-in via `MINI_AGENT_TRIGGERS=1` or `options.triggers`. Off by default:
+   * a deployment that has not thought about "who may schedule unattended work"
+   * should not expose it, and the model-facing `trigger_*` tools follow the
+   * same flag so the model never sees a tool that cannot work.
+   */
+  const triggerManagers = new Map<string, TriggerManager>();
+  const triggersEnabled = options.triggers
+    ?? (process.env.MINI_AGENT_TRIGGERS === "1" || process.env.MINI_AGENT_TRIGGERS === "true");
+  const triggerManagerForWorkspace = (root: string): TriggerManager | undefined => {
+    if (!triggersEnabled) return undefined;
+    let manager = triggerManagers.get(root);
+    if (!manager) {
+      manager = new TriggerManager(root);
+      triggerManagers.set(root, manager);
+    }
+    return manager;
+  };
   const toolsForWorkspace = (root: string): ToolProvider => {
     if (options.tools) return options.tools;
     const existing = sharedToolProviders.get(root);
@@ -629,6 +670,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
       sandboxRunner: options.sandboxRunner,
       mcpTools: options.mcpTools,
       backgroundTaskManager: backgroundRuntime?.manager,
+      ...(triggerManagerForWorkspace(root) ? { triggerManager: triggerManagerForWorkspace(root)! } : {}),
       mcpApproval: async (tool, args, signal) => {
         await mcpApproval(tool, args, signal);
       },
@@ -1019,6 +1061,47 @@ export function createAgentServer(options: AgentServerOptions): Express {
     for (const record of records) await enqueueServerSubagentWakeup(sessionId, record.taskId);
   };
 
+  /**
+   * Start a turn for the oldest queued trigger event.
+   *
+   * Reuses the subagent wake mechanics deliberately: create a job, take the
+   * session lease, hand the lease to `startSessionJob`. That means a fired
+   * trigger obeys the same "one turn at a time per session" rule and shows up
+   * in the job list like any other unattended work.
+   */
+  drainTriggerEvents = async (sessionId) => {
+    if (drainingTriggerEvents.has(sessionId)) return;
+    drainingTriggerEvents.add(sessionId);
+    try {
+      const queued = pendingTriggerEvents.get(sessionId);
+      if (!queued) return;
+      while (queued.length > 0) {
+        const session = sessions.get(sessionId);
+        if (!session) return;
+        const lease = reserveSession(session, `trigger:${queued[0]!.triggerId}`);
+        if (!lease) return;
+        const event = queued[0]!;
+        try {
+          const job = await jobManager.create({
+            sessionId,
+            task: makeTriggerPrompt(event),
+          });
+          await startSessionJob(session, job.id, lease);
+          queued.shift();
+          return;
+        } catch (error) {
+          queued.shift();
+          releaseSession(session, lease);
+          console.error(`[triggers] failed to start a turn for ${event.triggerId}: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+      }
+      pendingTriggerEvents.delete(sessionId);
+    } finally {
+      drainingTriggerEvents.delete(sessionId);
+    }
+  };
+
   drainServerSubagentWakeups = async (sessionId) => {
     if (drainingServerSubagentWakeups.has(sessionId)) return;
     drainingServerSubagentWakeups.add(sessionId);
@@ -1101,6 +1184,27 @@ export function createAgentServer(options: AgentServerOptions): Express {
     },
   });
   registerMemoryRoutes(app, { memoryStore });
+  registerTriggerRoutes(app, {
+    getManager: (root) => triggerManagerForWorkspace(root),
+    resolveWorkspace: (raw) => {
+      if (typeof raw === "string" && raw.trim()) {
+        return { ok: true, root: path.resolve(raw) };
+      }
+      return { ok: true, root: workspace };
+    },
+    onTrigger: async (event) => {
+      // Fired triggers are queued for the owning session, then drained by the
+      // same wake path subagents use, so a fired trigger is subject to the
+      // normal session lease and cannot run concurrently with a live turn.
+      const sessionId = event.ownerSessionId;
+      if (!sessionId) return;
+      pendingTriggerEvents.set(sessionId, [
+        ...(pendingTriggerEvents.get(sessionId) ?? []),
+        event,
+      ]);
+      await drainTriggerEvents(sessionId);
+    },
+  });
   registerJobRoutes(app, {
     jobManager,
     getSession: (id) => sessions.get(id),

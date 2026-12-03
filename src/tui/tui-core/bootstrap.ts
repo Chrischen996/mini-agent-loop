@@ -189,6 +189,8 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
       // Headless consumers that do not call that method still never switch the
       // mode themselves: the card just stays pending until they answer it.
       modeRequest: true,
+      // The tui-core client owns the same question panel state, so it may ask.
+      askUser: true,
     }),
   );
   const allTools = mcp.toolProvider(createAllTools(cwd, { sandboxRunner }));

@@ -10,6 +10,7 @@ import type { LlmConfig, ChatFn } from "../../llm/index.ts";
 import {
   createAgentHistory,
   toolProviderAdvertisesModeRequest,
+  toolProviderHasTools,
   type AgentRuntimeRef,
   type LoopEvent,
 } from "../../loop.ts";
@@ -135,7 +136,10 @@ export class TurnRunner {
       return createAgentHistory(
         undefined,
         mode,
-        { modeRequest: toolProviderAdvertisesModeRequest(this.options.tools) },
+        {
+          modeRequest: toolProviderAdvertisesModeRequest(this.options.tools),
+          askUser: toolProviderHasTools(this.options.tools, ["ask_user"]),
+        },
       );
     }
     return createAgentHistory(buildTuiSystemPrompt(mode, context), mode);
@@ -318,8 +322,11 @@ export class TurnRunner {
   }
 
   /** Capabilities the headless history's system prompt must reflect. */
-  private systemPromptCapabilities(): { modeRequest: boolean } {
-    return { modeRequest: toolProviderAdvertisesModeRequest(this.options.tools) };
+  private systemPromptCapabilities(): { modeRequest: boolean; askUser: boolean } {
+    return {
+      modeRequest: toolProviderAdvertisesModeRequest(this.options.tools),
+      askUser: toolProviderHasTools(this.options.tools, ["ask_user"]),
+    };
   }
 
   private async run(prompt: string, submitOptions: TerminalSubmitOptions): Promise<TerminalTurnResult> {

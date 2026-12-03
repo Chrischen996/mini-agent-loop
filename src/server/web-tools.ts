@@ -38,6 +38,7 @@ import type { RuntimeExecutionContext } from "../runtime/policy-types.ts";
 import type { ToolExecutionBroker, ToolExecutionAuditEvent } from "../runtime/tool-execution-broker.ts";
 import type { PermissionTurnContext } from "../permissions.ts";
 import type { MessagePreprocessor } from "../preprocessors/index.ts";
+import type { TriggerManager } from "../triggers/manager.ts";
 
 export type WebWorkspaceToolsConfig = {
   workspace: string;
@@ -51,6 +52,8 @@ export type WebWorkspaceToolsConfig = {
   backgroundTaskManager?: BgTaskManager;
   backgroundTaskTools?: Tool[];
   toolSelection?: ToolSelection;
+  /** Enables `trigger_*` tools for this workspace. */
+  triggerManager?: TriggerManager;
 };
 
 export type WebSessionToolsConfig = {
@@ -101,6 +104,9 @@ export function createWebWorkspaceToolProvider(config: WebWorkspaceToolsConfig):
     backgroundTaskManager: config.backgroundTaskManager,
     tools: config.toolSelection?.tools,
     excludeTools: config.toolSelection?.excludeTools,
+    // The Web UI renders questions and can answer them, so the model may ask.
+    askUser: true,
+    ...(config.triggerManager ? { triggerManager: config.triggerManager } : {}),
   });
 
   const gateMcp = (tool: Tool): Tool => {

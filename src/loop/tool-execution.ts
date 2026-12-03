@@ -2,6 +2,7 @@ import { isAbortError } from "../llm/index.ts";
 import { validateToolArgs } from "../validate.ts";
 import { nextTodoRevision } from "../todo.ts";
 import { MODE_REQUEST_TOOL_NAME } from "../tools/mode-request.ts";
+import { readAskUserRequest } from "../communication/ask-user.ts";
 import type { Tool, ToolResult } from "../tools/types.ts";
 import type { AgentMessage, ToolCall, ToolResultMessage } from "../types.ts";
 import type { LoopEvent } from "../loop.ts";
@@ -34,6 +35,27 @@ export function emitModeRequest(
     type: "permission_mode_requested",
     mode: result.modeRequest.mode,
     reason: result.modeRequest.reason,
+  });
+}
+
+/**
+ * Surface a model-initiated question as a loop event.
+ *
+ * Same shape as `emitModeRequest`: the tool result carries the question, the
+ * event forwards it, and the client owns rendering and answering.
+ */
+export function emitUserQuestion(
+  onEvent: ((event: LoopEvent) => void) | undefined,
+  result: ToolResult,
+): void {
+  const request = readAskUserRequest(result);
+  if (!request) return;
+  onEvent?.({
+    type: "user_question",
+    question: request.question,
+    ...(request.options ? { options: request.options } : {}),
+    ...(request.multiSelect ? { multiSelect: true } : {}),
+    ...(request.reason ? { reason: request.reason } : {}),
   });
 }
 
@@ -215,6 +237,7 @@ export async function executeTurnTools(
 
       emitTodoUpdate(onEvent, result);
       emitModeRequest(onEvent, result);
+      emitUserQuestion(onEvent, result);
       toolMessages.push({
         role: "tool",
         toolCallId: call.id,
@@ -293,6 +316,7 @@ export async function executeTurnTools(
       completedToolIds.add(call.id);
       emitTodoUpdate(onEvent, result);
       emitModeRequestAt(index, result, survivingModeRequest);
+      emitUserQuestion(onEvent, result);
       onEvent?.({ type: "tool_end", call, result });
     }
   }

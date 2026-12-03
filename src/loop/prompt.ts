@@ -15,6 +15,8 @@ export const PERMISSION_MODE_MARKER = "\n[MODE]\n";
 export type SystemPromptCapabilities = {
   /** The client advertises `request_permission_mode` and can confirm it. */
   modeRequest?: boolean;
+  /** The client advertises `ask_user` and can render/answer the question. */
+  askUser?: boolean;
   /** Batch read/search tools are registered in this session. */
   batchSearch?: boolean;
   /** Batched multi-file edits are registered in this session. */
@@ -118,6 +120,7 @@ export function buildSystemPrompt(
   capabilities: SystemPromptCapabilities = {},
 ): string {
   const modeRequestEnabled = capabilities.modeRequest === true;
+  const askUserEnabled = capabilities.askUser === true;
   const batchSearchEnabled = capabilities.batchSearch === true;
   const applyEditsEnabled = capabilities.applyEdits === true;
   const quickOutlineEnabled = capabilities.quickOutline === true;
@@ -154,6 +157,9 @@ export function buildSystemPrompt(
     ...(applyEditsEnabled
       ? ["- Use `apply_edits` for two or more independent text edits across files; keep `edit` for a single file."]
       : []),
+    ...(askUserEnabled
+      ? ["- Use `ask_user` only for a genuine decision or missing fact you cannot infer from the workspace. It ends your turn by design; ask once and continue on the answer."]
+      : []),
     "",
     "### Core Rules",
     "Read files before answering about their contents; never invent file text.",
@@ -180,7 +186,9 @@ export function buildSystemPrompt(
     "### Task Execution",
     modeRequestEnabled
       ? "Complete ALL steps in a single response. Do not stop mid-task to report progress. The only exception is a pending `request_permission_mode` answer, which ends the turn by design."
-      : "Complete ALL steps in a single response. Do not stop mid-task to report progress.",
+      : askUserEnabled
+        ? "Complete ALL steps in a single response. Do not stop mid-task to report progress. The only exception is an `ask_user` question, which ends the turn by design."
+        : "Complete ALL steps in a single response. Do not stop mid-task to report progress.",
     "For multi-step tasks, use TodoWrite to keep a concise task list updated. Use one in_progress task at a time, mark completed tasks as completed, and replace the full list on each update.",
     "Only produce a final text response (without tool calls) when the entire task is truly done.",
     "Use clear markdown formatting: headers, lists, code blocks, bold for file names.",

@@ -189,6 +189,7 @@ async function runMain(): Promise<void> {
         sandboxRunner,
         backgroundTaskManager: bgManagerForCwd(workspaceCwd),
         modeRequest: true,
+        askUser: true,
       }),
       ...bgToolsForCwd(workspaceCwd),
     ]);

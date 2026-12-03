@@ -1,5 +1,5 @@
 import type { ExecutionPlan } from "../plan-act/types.ts";
-import type { PendingModeRequestState, PendingPermissionState } from "./state.ts";
+import type { PendingModeRequestState, PendingPermissionState, PendingQuestionState } from "./state.ts";
 import type { RenderLine } from "./render-lines.ts";
 import { PICKER_HEADING_PREFIX } from "./render-lines.ts";
 import type { TerminalAutocompleteState } from "./terminal-autocomplete-controller.ts";
@@ -176,7 +176,31 @@ export function modeRequestRenderLines(request?: PendingModeRequestState, width?
   return rows;
 }
 
-/** Terminal row model for the same plan approval summary rendered by Ink. */export function planApprovalRenderLines(plan?: ExecutionPlan, width?: number): RenderLine[] {
+/**
+ * Terminal row model for the `ask_user` question card.
+ *
+ * Same 6-row footprint as the mode request card so the layout budget does not
+ * change when a question replaces a mode prompt.
+ */
+export function askUserRenderLines(question?: PendingQuestionState, width?: number): RenderLine[] {
+  if (!question) return [];
+  const options = question.options ?? [];
+  const optionRow = options.length > 0
+    ? options.slice(0, 3).map((option, index) => `${index === question.cursor ? "❯" : " "} ${index + 1}. ${option}`).join("  ")
+    : "(free-form answer in the prompt)";
+  const rows: RenderLine[] = [
+    panelTopLine("ask-user-top", "? Question", width, "running"),
+    panelContentLine("ask-user-question", question.question, "assistant", { width }),
+    panelContentLine("ask-user-options", optionRow, "muted", { width }),
+    panelContentLine("ask-user-hint", options.length > 0 ? "↑/↓ Move  ·  Enter Answer  ·  Esc Skip" : "Type your answer and press Enter", "muted", { width, dim: true }),
+    panelContentLine("ask-user-reason", question.reason ?? "", "muted", { width, dim: true }),
+    panelBottomLine("ask-user-bottom", width),
+  ];
+  return rows;
+}
+
+/** Terminal row model for the same plan approval summary rendered by Ink. */
+export function planApprovalRenderLines(plan?: ExecutionPlan, width?: number): RenderLine[] {
   if (!plan) return [];
   let high = 0;
   let medium = 0;

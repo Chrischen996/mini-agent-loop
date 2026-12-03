@@ -1,0 +1,94 @@
+import { useCallback, type Dispatch, type MutableRefObject } from "react";
+import {
+  askUserAnswerPrompt,
+  formatAskUserAnswer,
+} from "../../communication/ask-user.ts";
+import type { TuiAction, TuiState, PendingQuestionState } from "../state.ts";
+
+/**
+ * What the keyboard handler reports for a pending `ask_user` question.
+ *
+ * `move` and `select` are UI-only (they change the highlighted/selected rows);
+ * `answer` submits the chosen option, and `dismiss` drops the question without
+ * an answer. Keeping them separate means the reducer stays the single writer of
+ * question state.
+ */
+export type QuestionDecision =
+  | { kind: "move"; delta: number }
+  | { kind: "select"; index: number }
+  | { kind: "answer"; index?: number }
+  | { kind: "dismiss" };
+
+export type UsePendingQuestionOptions = {
+  /** Busy/pending state read at call time, not at render time. */
+  stateRef: MutableRefObject<TuiState>;
+  dispatch: Dispatch<TuiAction>;
+  /** Submit the next prompt (identity-stable; the component stores it in a ref). */
+  handleSubmitRef: MutableRefObject<(text: string) => Promise<void>>;
+};
+
+export type PendingQuestionActions = {
+  /** Apply one keyboard decision against the pending question. */
+  resolveQuestion: (decision: QuestionDecision) => void;
+};
+
+/**
+ * Wire the model's pending question back into the conversation.
+ *
+ * The answer is submitted as an ordinary prompt: `ask_user` already ended the
+ * turn, so this is the "next user turn" the tool contract promises. Submitting
+ * through `handleSubmitRef` keeps transcript rendering, queueing, and session
+ * persistence on the path every other message uses — the same reason
+ * `useBackgroundWakeups` never calls the turn runner directly.
+ *
+ * All state mutation goes through reducer actions (`MOVE_QUESTION_CURSOR`,
+ * `TOGGLE_QUESTION_OPTION`, `CLEAR_QUESTION`), so the question card can be
+ * replayed from a persisted session and the hook stays free of local mirrors.
+ */
+export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQuestionActions {
+  const { stateRef, dispatch, handleSubmitRef } = options;
+
+  const submitAnswer = useCallback(
+    (pending: PendingQuestionState, index: number | undefined) => {
+      const questionOptions = pending.options ?? [];
+      if (questionOptions.length === 0) return;
+      const chosen = index ?? pending.cursor;
+      const answer = formatAskUserAnswer(
+        { question: pending.question, options: questionOptions, multiSelect: pending.multiSelect },
+        pending.multiSelect && pending.selected.length > 0 ? pending.selected : [chosen],
+      );
+      if (!answer) return;
+      dispatch({ type: "CLEAR_QUESTION" });
+      void handleSubmitRef.current(askUserAnswerPrompt(pending.question, answer));
+    },
+    [dispatch, handleSubmitRef],
+  );
+
+  const resolveQuestion = useCallback(
+    (decision: QuestionDecision) => {
+      const pending = stateRef.current.pendingQuestion;
+      if (!pending) return;
+      if (decision.kind === "move") {
+        dispatch({ type: "MOVE_QUESTION_CURSOR", delta: decision.delta });
+        return;
+      }
+      if (decision.kind === "select") {
+        dispatch({ type: "TOGGLE_QUESTION_OPTION", index: decision.index });
+        return;
+      }
+      if (decision.kind === "dismiss") {
+        dispatch({ type: "CLEAR_QUESTION" });
+        dispatch({
+          type: "ADD_NOTICE",
+          title: "Question skipped",
+          text: "The model will continue without an answer.",
+        });
+        return;
+      }
+      submitAnswer(pending, decision.index);
+    },
+    [dispatch, stateRef, submitAnswer],
+  );
+
+  return { resolveQuestion };
+}
