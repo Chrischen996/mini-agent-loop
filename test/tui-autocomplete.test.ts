@@ -225,6 +225,42 @@ describe("autocomplete keyboard mapping", () => {
     );
   });
 
+  it("deletes the highlighted configured model on Ctrl+D and ignores it on the catalog side", () => {
+    // Ctrl+D in a terminal arrives as the EOT control char with key.ctrl set.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ctrl: true, ch: "\u0004" }, 0, {
+        ...lengths,
+        configuredModels: 2,
+        modelPickerSection: "configured",
+      }),
+      { type: "delete-configured-model" },
+    );
+    // kitty-protocol terminals may surface the literal character.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ctrl: true, ch: "d" }, 0, {
+        ...lengths,
+        modelPickerSection: "configured",
+      }),
+      { type: "delete-configured-model" },
+    );
+    // Catalog side has nothing saved: falls through to a no-op.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ctrl: true, ch: "\u0004" }, 0, {
+        ...lengths,
+        modelPickerSection: "catalog",
+      }),
+      { type: "none" },
+    );
+    // Without ctrl it is not a delete.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ch: "d" }, 0, {
+        ...lengths,
+        modelPickerSection: "configured",
+      }),
+      { type: "none" },
+    );
+  });
+
   it("owns sticky overlay keys so App shortcuts do not fire", () => {
     assert.deepEqual(
       resolveAutocompleteNav("model-setup", { upArrow: true }, 0, lengths),

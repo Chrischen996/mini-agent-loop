@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import path from "node:path";
+import os from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
 import { describe, it } from "node:test";
+import { saveProfile, removeProfile } from "../src/profile-store.ts";
 import { TerminalAutocompleteController } from "../src/tui/terminal-autocomplete-controller.ts";
 
 describe("terminal autocomplete controller", () => {
@@ -179,5 +183,63 @@ describe("terminal autocomplete controller", () => {
     value = "/sess";
     controller.update();
     assert.deepEqual(controller.getState().commands.map((command) => command.name), ["sessions"]);
+  });
+
+  it("deletes the highlighted configured model on Ctrl+D and refreshes in place", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "mini-agent-cfg-delete-"));
+    const originalStorePath = process.env.MINI_AGENT_MODEL_CONFIG;
+    process.env.MINI_AGENT_MODEL_CONFIG = path.join(dir, "models.json");
+    try {
+      await saveProfile("test-cfg-a", { model: "openai/gpt-4o-mini", baseUrl: "https://a", apiKey: "sk-a" });
+      await saveProfile("test-cfg-b", { model: "anthropic/claude-sonnet-4", baseUrl: "https://b", apiKey: "sk-b" });
+
+      const controller = new TerminalAutocompleteController({
+        cwd: process.cwd(),
+        getInput: () => "",
+        setInput: () => {},
+        onModelPickerDeleteConfigured: async (name) => {
+          await removeProfile(name);
+          return true;
+        },
+      });
+
+      controller.openModelPicker();
+      // Wait for the configured list to finish loading from disk.
+      await new Promise((resolve) => {
+        const start = Date.now();
+        const check = () => {
+          if (controller.getState().configuredModels.length > 0 || Date.now() - start > 1000) resolve(undefined);
+          else setTimeout(check, 10);
+        };
+        check();
+      });
+      assert.ok(controller.getState().configuredModels.length >= 2);
+
+      // Switch to the Configured models section.
+      controller.handleKey({ leftArrow: true });
+      assert.equal(controller.getState().modelPickerSection, "configured");
+      const before = controller.getState().configuredModels.map((profile) => profile.name);
+      const highlight = controller.getState().configuredModels[0].name;
+
+      // Ctrl+D (delivered as the EOT control char) removes the highlighted row.
+      controller.handleKey({ ctrl: true, ch: "\u0004" });
+      await new Promise((resolve) => {
+        const start = Date.now();
+        const check = () => {
+          if (controller.getState().configuredModels.length === before.length - 1 || Date.now() - start > 1000) resolve(undefined);
+          else setTimeout(check, 10);
+        };
+        check();
+      });
+
+      const after = controller.getState().configuredModels.map((profile) => profile.name);
+      assert.equal(after.length, before.length - 1);
+      assert.ok(!after.includes(highlight));
+      assert.equal(controller.getState().modelPickerSection, "configured");
+    } finally {
+      if (originalStorePath === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
+      else process.env.MINI_AGENT_MODEL_CONFIG = originalStorePath;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
