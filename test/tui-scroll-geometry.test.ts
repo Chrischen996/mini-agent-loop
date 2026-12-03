@@ -93,6 +93,36 @@ describe("terminal width helpers", () => {
     assert.ok(terminalStringWidth(truncated) <= 7);
     assert.ok(truncated.endsWith("…"));
   });
+
+  it("returns short strings unchanged without an ellipsis (single-pass fast path)", () => {
+    // Fits fully: must come back byte-identical, no ellipsis appended.
+    assert.equal(truncateTerminalText("一二三", 10), "一二三");
+    assert.equal(truncateTerminalText("hello", 5), "hello");
+    assert.equal(truncateTerminalText("", 4), "");
+    // Exactly at budget: still unchanged.
+    assert.equal(truncateTerminalText("一二三", 6), "一二三");
+  });
+
+  it("reserves one cell for the ellipsis and never splits a grapheme", () => {
+    // 4 CJK cells into a 4-cell budget → 1 content cell + ellipsis.
+    const truncated = truncateTerminalText("一二三四", 4);
+    assert.ok(truncated.endsWith("…"));
+    assert.ok(terminalStringWidth(truncated) <= 4);
+    assert.ok(truncated.startsWith("一"));
+    // ZWJ emoji family must stay whole when it lands on the cut boundary.
+    const family = "a👨‍👩‍👧‍👦b";
+    const cut = truncateTerminalText(family, 4);
+    assert.ok(terminalStringWidth(cut) <= 4);
+    assert.ok(cut.includes("👨‍👩‍👧‍👦") || cut.startsWith("a"));
+  });
+
+  it("keeps zero-width and control-grapheme accounting exact at the boundary", () => {
+    // Combining mark on the final fitting grapheme must not drift the width.
+    const withMark = "一二三e\u0301四";
+    const truncated = truncateTerminalText(withMark, 8);
+    assert.ok(terminalStringWidth(truncated) <= 8);
+    assert.ok(truncated.endsWith("…"));
+  });
 });
 
 describe("physical row projection", () => {

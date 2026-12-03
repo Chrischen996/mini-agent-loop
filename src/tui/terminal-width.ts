@@ -176,20 +176,36 @@ export function wrapTerminalLine(
  */
 export function truncateTerminalText(value: string, maxWidth: number): string {
   const budget = Math.max(0, maxWidth);
-  if (terminalStringWidth(value) <= budget) return value;
   if (budget === 0) return "";
-  // Fast path for unstyled input: slice graphemes directly.
+  // Fast path for unstyled input: one segmentation pass appends graphemes
+  // until the budget is exhausted, then returns the full string untouched if
+  // everything fit — the common short-row case never allocates a second pass.
   if (!value.includes("\u001b")) {
     let out = "";
     let used = 0;
+    let truncated = false;
     for (const grapheme of splitGraphemes(value)) {
       const glyphWidth = graphemeWidth(grapheme);
-      if (used + glyphWidth > budget - 1) break;
+      if (used + glyphWidth > budget) {
+        truncated = true;
+        break;
+      }
       out += grapheme;
       used += glyphWidth;
     }
+    if (!truncated) return value;
+    // The ellipsis shares the budget with content, matching the previous
+    // behavior of reserving one cell for it; pop trailing graphemes with the
+    // exact widths that were accumulated so the accounting never drifts.
+    while (used > budget - 1) {
+      const last = [...splitGraphemes(out)].at(-1);
+      if (!last) break;
+      out = out.slice(0, out.length - last.length);
+      used -= graphemeWidth(last);
+    }
     return `${out}…`;
   }
+  if (terminalStringWidth(value) <= budget) return value;
   // Styled path: walk ANSI sequences and graphemes; styles stay open because
   // the row renderer closes every physical row it paints.
   let out = "";

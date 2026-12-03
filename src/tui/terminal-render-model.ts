@@ -10,6 +10,7 @@ import { toolVisualName, toolVisualStatusIcon } from "./tool-lines.ts";
 import { RESULT_GUTTER } from "./render-lines.ts";
 import { buildToolResultRows } from "./tool-result-lines.ts";
 import { terminalStringWidth } from "./terminal-width.ts";
+import { splitGraphemes } from "./input-editing.ts";
 import { autocompleteRenderLines, modeRequestRenderLines, permissionPanelRenderLines, planApprovalRenderLines, todoEditorRenderLines } from "./terminal-overlay-lines.ts";
 import type { TerminalAutocompleteState } from "./terminal-autocomplete-controller.ts";
 import { pickerChromeRows } from "./picker-window.ts";
@@ -518,13 +519,7 @@ function inputRenderLines(
   }));
 }
 
-function splitGraphemes(value: string): string[] {
-  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
-    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-    return [...segmenter.segment(value)].map((part) => part.segment);
-  }
-  return [...value];
-}
+
 
 function markdownLines(text: string, prefix: string): RenderLine[] {
   return parseMarkdownLines(text).map((line, index) => ({
