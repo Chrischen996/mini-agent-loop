@@ -51,6 +51,35 @@ function messageChars(message: AgentMessage): number {
   return compactMessage(message).length + 40;
 }
 
+/**
+ * Per-message token/char memoization. `estimateContextTokens` runs over the
+ * whole history every turn, but all but the newest messages are unchanged
+ * between turns, so recomputing their char-heavy estimates (per-character
+ * scans plus JSON.stringify of toolCalls/thinking) is pure repeated work.
+ * WeakMap keeps entries alive exactly as long as the message object is, so a
+ * long session never accumulates stale entries and no invalidation API is
+ * needed: mutated-in-place messages (the loop appends, never edits) keep
+ * their cache, and dropped messages free theirs with the object itself.
+ */
+const messageTokenCache = new WeakMap<AgentMessage, number>();
+const messageCharCache = new WeakMap<AgentMessage, number>();
+
+function cachedMessageTokens(message: AgentMessage): number {
+  const cached = messageTokenCache.get(message);
+  if (cached !== undefined) return cached;
+  const tokens = messageTokens(message);
+  messageTokenCache.set(message, tokens);
+  return tokens;
+}
+
+function cachedMessageChars(message: AgentMessage): number {
+  const cached = messageCharCache.get(message);
+  if (cached !== undefined) return cached;
+  const chars = messageChars(message);
+  messageCharCache.set(message, chars);
+  return chars;
+}
+
 function messageTokens(message: AgentMessage): number {
   let value = 4 + estimateTextTokens(contentAsString(message.content));
   if (message.role === "assistant" && message.toolCalls) {
@@ -103,7 +132,7 @@ function fitSummaryLines(lines: string[], maxChars: number, maxTokens: number): 
 }
 
 export function estimateContextTokens(history: AgentMessage[], tools: Tool[] = []): number {
-  const messageTotal = history.reduce((total, message) => total + messageTokens(message), 0);
+  const messageTotal = history.reduce((total, message) => total + cachedMessageTokens(message), 0);
   const toolTotal = tools.reduce(
     (total, tool) => total + 12 + estimateTextTokens(`${tool.name}${tool.description}${JSON.stringify(tool.parameters)}`),
     0,
@@ -134,7 +163,7 @@ export function compactHistory(
   const nonSystem = history.filter((message) => message.role !== "system");
   const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
   const keepRecent = Math.max(2, options.keepRecentMessages ?? DEFAULT_KEEP_RECENT);
-  const totalChars = history.reduce((total, message) => total + messageChars(message), 0);
+  const totalChars = history.reduce((total, message) => total + cachedMessageChars(message), 0);
   const totalTokens = estimateContextTokens(history);
   const overBudget = options.maxTokens !== undefined && totalTokens > options.maxTokens;
   if (!options.force && !overBudget && totalChars <= maxChars) return history;
@@ -147,7 +176,7 @@ export function compactHistory(
   const summaryOverhead = estimateTextTokens(`${SUMMARY_START}\n${SUMMARY_END}`) + 4;
   const fixedTokens = estimateContextTokens([...(system ? [system] : []), ...recentMessages]);
   const fixedChars = [...(system ? [system] : []), ...recentMessages]
-    .reduce((total, message) => total + messageChars(message), 0);
+    .reduce((total, message) => total + cachedMessageChars(message), 0);
   const fittedLines = fitSummaryLines(
     [...existingSummaryLines, ...oldMessages.map(compactMessage)],
     options.maxTokens === undefined
