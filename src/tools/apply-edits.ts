@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveWorkspaceWritePath } from "../workspace.ts";
 import type { Tool, ToolResult } from "./types.ts";
@@ -97,6 +97,11 @@ async function writeAtomic(absolute: string, bytes: Buffer): Promise<void> {
     if (tempStat.size !== bytes.byteLength) throw new Error("temporary file size mismatch");
     await rename(temp, absolute);
   } catch (error) {
+    // A failed rename leaves the temp file behind; without this unlink it
+    // would pile up next to the target (cross-device mounts hit this path
+    // every time). Best-effort: the fallback write and the original error
+    // matter more than the cleanup result.
+    await unlink(temp).catch(() => undefined);
     await writeFile(absolute, bytes).catch(() => undefined);
     throw error;
   }
