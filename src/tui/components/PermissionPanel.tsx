@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { TUI_COLORS as C } from "../theme.ts";
-import { panelBorderStyle } from "../pixel-glyphs.ts";
+import { CardFrame } from "./CardFrame.tsx";
 import type { PendingPermissionState } from "../state.ts";
 import { permissionRiskLabel, toolArgumentSummary } from "../claude-style.ts";
 import { toolVisualName } from "../tool-lines.ts";
@@ -29,7 +29,7 @@ export const PermissionPanel = React.memo(function PermissionPanel({ request, wi
   const accent = riskColor(request.risk);
   const argument = toolArgumentSummary(request.tool, request.arguments ?? {});
   return (
-    <Box flexDirection="column" borderStyle={panelBorderStyle()} borderColor={accent} paddingX={1} width={width} minWidth={0} overflow="hidden">
+    <CardFrame borderColor={accent} width={width}>
       <Box gap={1} minWidth={0}>
         <Text color={accent} bold wrap="truncate-end">⚠ Permission required</Text>
         <Text color={C.assistant} bold wrap="truncate-end">{toolVisualName(request.tool)}</Text>
@@ -48,6 +48,6 @@ export const PermissionPanel = React.memo(function PermissionPanel({ request, wi
         <Text color={C.muted}>·</Text>
         <Text color={C.muted}>Esc cancel</Text>
       </Box>
-    </Box>
+    </CardFrame>
   );
 });

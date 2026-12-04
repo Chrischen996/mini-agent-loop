@@ -17,6 +17,7 @@ import { getTodoPanelRows } from "../todo-format.ts";
 import { terminalStringWidth } from "../terminal-width.ts";
 import { estimatePromptInputRows } from "../components/PromptInput.tsx";
 import { MODE_REQUEST_CARD_ROWS, PERMISSION_CARD_ROWS, planApprovalCardRows } from "../terminal-overlay-lines.ts";
+import { askUserCardRows } from "../ask-user-card-metrics.ts";
 
 /** No-op subscriber so a missing `inputStore` never re-subscribes. */
 const STABLE_NO_SUBSCRIBE: (listener: () => void) => () => void = () => () => {};
@@ -154,7 +155,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
   return useMemo(() => {
     // While a picker overlay is open the welcome panel yields its rows so the
     // picker, prompt, and status chrome all stay visible.
-    const showWelcome = state.messages.length === 0 && !state.busy && !state.pendingPermission && !state.pendingModeRequest && !acMode;
+    const showWelcome = state.messages.length === 0 && !state.busy && !state.pendingPermission && !state.pendingModeRequest && !state.pendingQuestion && !acMode;
     const todoRows = getTodoPanelRows(
       { plan: state.todoPlan, todos: state.todoItems },
       state.todoViewMode,
@@ -165,6 +166,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
     // 6-row card made the frame overflow (and Ink clears the screen on overflow).
     const permissionRows = (state.pendingPermission ? PERMISSION_CARD_ROWS : 0)
       + (state.pendingModeRequest ? MODE_REQUEST_CARD_ROWS : 0)
+      + askUserCardRows(state.pendingQuestion)
       + (pendingTodoRunPlan ? 5 : 0);
     // The plan approval card is variable (11-12 rows): reserve what it renders.
     const planApprovalRows = planApprovalCardRows(

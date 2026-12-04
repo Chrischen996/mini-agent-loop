@@ -1,8 +1,9 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { TUI_COLORS as C } from "../theme.ts";
-import { panelBorderStyle } from "../pixel-glyphs.ts";
+import { CardFrame } from "./CardFrame.tsx";
 import type { PendingQuestionState } from "../state.ts";
+import { askUserOptionRows, formatAskUserOptionRow } from "../ask-user-card-metrics.ts";
 
 type AskUserPanelProps = {
   question: PendingQuestionState;
@@ -12,26 +13,29 @@ type AskUserPanelProps = {
 /**
  * Question card for the `ask_user` tool.
  *
- * Parallel to `ModeRequestPanel` on purpose: same border, same tone, same
- * row budget. The difference is that answering here starts the next turn
- * rather than switching a permission mode, so the hint line says "Enter".
+ * Row count is governed by the shared `askUserCardRows` (via the layout
+ * budget), so this panel and the headless row model in
+ * `terminal-overlay-lines.ts` must render the same number of lines. Both use
+ * `askUserOptionRows` for the windowed option list and `formatAskUserOptionRow`
+ * for each row's text, so only styling differs between the two paths — never
+ * the height or the option text.
+ *
+ * Order matches the row model: title, question, options, hint, reason.
  */
 export const AskUserPanel = React.memo(function AskUserPanel({ question, width }: AskUserPanelProps): React.ReactElement {
   const options = question.options ?? [];
+  const { start, end } = askUserOptionRows(options, question.cursor);
   return (
-    <Box flexDirection="column" borderStyle={panelBorderStyle()} borderColor={C.assistant} paddingX={1} width={width} minWidth={0} overflow="hidden">
+    <CardFrame borderColor={C.assistant} width={width}>
       <Box gap={1} minWidth={0}>
         <Text color={C.assistant} bold wrap="truncate-end">? Question</Text>
       </Box>
       <Text color={C.assistant} wrap="truncate-end">{question.question}</Text>
-      {question.reason ? (
-        <Text color={C.muted} dimColor wrap="truncate-end">{question.reason}</Text>
-      ) : null}
       {options.length > 0 ? (
         <Box flexDirection="column">
-          {options.slice(0, 6).map((option, index) => {
+          {options.slice(start, end).map((option, offset) => {
+            const index = start + offset;
             const active = index === question.cursor;
-            const checked = question.multiSelect && question.selected.includes(index);
             return (
               <Text
                 key={`${index}-${option}`}
@@ -39,7 +43,7 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
                 bold={active}
                 wrap="truncate-end"
               >
-                {active ? "❯ " : "  "}{question.multiSelect ? (checked ? "[x] " : "[ ] ") : ""}{index + 1}. {option}
+                {formatAskUserOptionRow(option, index, active, question.multiSelect, question.selected.includes(index))}
               </Text>
             );
           })}
@@ -56,6 +60,9 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
         ) : null}
         <Text color={C.muted}>Esc Skip</Text>
       </Box>
-    </Box>
+      {question.reason ? (
+        <Text color={C.muted} dimColor wrap="truncate-end">{question.reason}</Text>
+      ) : null}
+    </CardFrame>
   );
 });

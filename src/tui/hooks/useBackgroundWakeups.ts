@@ -48,6 +48,12 @@ export type BackgroundWakeupsOptions = {
    * start a turn and hide the card before the user answers.
    */
   pendingModeRequest?: boolean;
+  /**
+   * A model question is awaiting an answer. Like a pending mode request, a
+   * queued wake must not start a turn over it: for a free-form question the
+   * user is mid-typing, and an auto-submitted wake would hijack the turn.
+   */
+  pendingQuestion?: boolean;
   /** Plan-Act progress, used to decide whether a goal loop is still running. */
   planPhase: string;
   planStatus: string | undefined;
@@ -77,6 +83,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
     busy,
     pendingPermission,
     pendingModeRequest = false,
+    pendingQuestion = false,
     planPhase,
     planStatus,
   } = options;
@@ -124,7 +131,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
           outputLabel,
           outputText,
         });
-        if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest) {
+        if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion) {
           promptQueueRef.current.push(completionPrompt);
           setQueuedCount(promptQueueRef.current.length);
         } else {
@@ -174,7 +181,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
               : []),
           ].join("\n"),
         });
-        if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest) {
+        if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion) {
           promptQueueRef.current.push(prompt);
           setQueuedCount(promptQueueRef.current.length);
         } else {
@@ -214,9 +221,9 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
   useEffect(() => {
     // A pending mode request also blocks the drain: starting a queued turn
     // would clear the card before the user answers A/D.
-    if (busy || pendingPermission || pendingModeRequest) return;
+    if (busy || pendingPermission || pendingModeRequest || pendingQuestion) return;
     void (async () => {
-      while (!stateRef.current.busy && !stateRef.current.pendingPermission && !stateRef.current.pendingModeRequest) {
+      while (!stateRef.current.busy && !stateRef.current.pendingPermission && !stateRef.current.pendingModeRequest && !stateRef.current.pendingQuestion) {
         let next = promptQueueRef.current.shift();
         if (!next) {
           const pending = pendingSubagentPromptsRef.current.get(conversationId);
@@ -237,5 +244,5 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
         text: error instanceof Error ? error.message : String(error),
       });
     });
-  }, [busy, pendingPermission, pendingModeRequest, handleSubmit, conversationId, subagentTaskRegistry, stateRef, promptQueueRef, pendingSubagentPromptsRef, setQueuedCount, dispatch]);
+  }, [busy, pendingPermission, pendingModeRequest, pendingQuestion, handleSubmit, conversationId, subagentTaskRegistry, stateRef, promptQueueRef, pendingSubagentPromptsRef, setQueuedCount, dispatch]);
 }

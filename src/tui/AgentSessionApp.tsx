@@ -524,7 +524,10 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   }, []);
 
   const setInputSafe = useCallback((value: string) => {
-    if (pendingPermissionRef.current || stateRef.current.pendingModeRequest) return;
+    // An option-list question owns the keyboard (see `resolveQuestionKey`);
+    // a free-form question needs the prompt for typing, so only the option
+    // case blocks here, mirroring the mode-request card.
+    if (pendingPermissionRef.current || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion?.options?.length) return;
     // PromptInput ignores Ctrl/Meta chords, so do not swallow the next character.
     suppressInputEchoRef.current = false;
     setInput(sanitizeInput(value));
@@ -878,6 +881,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
    * component keeps only wiring.
    */
   const { resolveQuestion } = usePendingQuestion({ stateRef, dispatch, handleSubmitRef });
+
+  /**
+   * An option-list question owns the keyboard, so the prompt input yields
+   * focus and paste like it does for a mode request. A free-form question is
+   * answered by typing, so the prompt must stay active for it.
+   */
+  const questionOwnsKeyboard = Boolean(state.pendingQuestion?.options?.length);
 
   useEffect(() => {
     void discoverWorkspaceSkills(cwd).catch(() => { /* non-fatal */ });
@@ -1523,6 +1533,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     busy: state.busy,
     pendingPermission: Boolean(state.pendingPermission),
     pendingModeRequest: Boolean(state.pendingModeRequest),
+    pendingQuestion: Boolean(state.pendingQuestion),
     planPhase: state.phase,
     planStatus: state.currentPlan?.status,
   });
@@ -1615,7 +1626,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   const onSnapshotRef = useRef(onSnapshot);
   onSnapshotRef.current = onSnapshot;
   useEffect(() => {
-    const status = state.pendingPermission || state.pendingModeRequest ? "Needs input"
+    const status = state.pendingPermission || state.pendingModeRequest || state.pendingQuestion ? "Needs input"
       : state.busy ? "Working"
         : state.taskStatus === "failed" ? "Failed"
           : state.taskStatus === "cancelled" ? "Cancelled"
@@ -1630,7 +1641,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       task: state.taskTitle || state.goal || "No request submitted",
       status,
       activity,
-      active: state.busy || Boolean(state.pendingPermission) || Boolean(state.pendingModeRequest),
+      active: state.busy || Boolean(state.pendingPermission) || Boolean(state.pendingModeRequest) || Boolean(state.pendingQuestion),
       failed: state.taskStatus === "failed",
       startedAt: state.taskStartedAt,
       workspace: cwd,
@@ -1814,8 +1825,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
                 }
                 return false;
               }}
-              pasteEnabled={!state.pendingPermission && !state.pendingModeRequest && !pendingTodoRunPlan}
-              focus={active && !state.pendingPermission && !state.pendingModeRequest && !pendingTodoRunPlan && !bgPanelOpen && !tasksPaneOpen && !dashboardOpen && acMode !== "effort-picker" && !themeDialogOpen}
+              pasteEnabled={!state.pendingPermission && !state.pendingModeRequest && !questionOwnsKeyboard && !pendingTodoRunPlan}
+              focus={active && !state.pendingPermission && !state.pendingModeRequest && !questionOwnsKeyboard && !pendingTodoRunPlan && !bgPanelOpen && !tasksPaneOpen && !dashboardOpen && acMode !== "effort-picker" && !themeDialogOpen}
               mask={acMode === "model-setup" && modelSetup?.field === "apiKey" ? "*" : undefined}
               onSubmit={(val) => {
                 if (acMode === "session-list") return;

@@ -545,10 +545,16 @@ export function reduceLoopEvent(
           pendingPermission: undefined,
           spinnerMessage: undefined,
           // A mode request outlives the turn on purpose: the model asks, ends
-          // its turn, and the card must stay until the user answers A/D.
+          // its turn, and the card must stay until the user answers A/D. A
+          // pending question does too — `ask_user` ends the turn by design, so
+          // the card and its status hint survive here until it is answered.
           status: state.pendingModeRequest
             ? `Mode switch requested: ${state.pendingModeRequest.mode}`
-            : "Ready",
+            : state.pendingQuestion
+              ? (state.pendingQuestion.options?.length
+                  ? "Answer the question: ↑/↓ select, Enter confirm"
+                  : "Answer the question in the prompt")
+              : "Ready",
           taskStatus: state.taskStatus === "failed" || state.taskStatus === "cancelled" ? state.taskStatus : "completed",
           taskDurationMs: taskDuration(state.taskStartedAt),
         };

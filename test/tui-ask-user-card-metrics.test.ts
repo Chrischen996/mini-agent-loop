@@ -1,0 +1,100 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  ASK_USER_BASE_ROWS,
+  ASK_USER_VISIBLE_OPTIONS,
+  askUserCardRows,
+  askUserOptionRows,
+  formatAskUserOptionRow,
+} from "../src/tui/ask-user-card-metrics.ts";
+import { askUserRenderLines } from "../src/tui/terminal-overlay-lines.ts";
+import type { PendingQuestionState } from "../src/tui/state.ts";
+
+const pending = (overrides: Partial<PendingQuestionState> = {}): PendingQuestionState => ({
+  question: "Which file?",
+  cursor: 0,
+  selected: [],
+  ...overrides,
+});
+
+describe("askUserCardRows", () => {
+  it("is zero without a pending question", () => {
+    assert.equal(askUserCardRows(undefined), 0);
+  });
+
+  it("counts a free-form question at the base", () => {
+    assert.equal(askUserCardRows(pending()), ASK_USER_BASE_ROWS);
+  });
+
+  it("adds one row per option up to the visible cap", () => {
+    assert.equal(askUserCardRows(pending({ options: ["a", "b"] })), ASK_USER_BASE_ROWS + 2);
+    const many = Array.from({ length: 20 }, (_, i) => `o${i}`);
+    assert.equal(askUserCardRows(pending({ options: many })), ASK_USER_BASE_ROWS + ASK_USER_VISIBLE_OPTIONS);
+  });
+
+  it("adds a row for the reason", () => {
+    assert.equal(askUserCardRows(pending({ reason: "because" })), ASK_USER_BASE_ROWS + 1);
+    assert.equal(
+      askUserCardRows(pending({ options: ["a"], reason: "because" })),
+      ASK_USER_BASE_ROWS + 2,
+    );
+  });
+});
+
+describe("askUserOptionRows", () => {
+  it("shows the whole list when it fits", () => {
+    assert.deepEqual(askUserOptionRows(["a", "b", "c"], 1), { start: 0, end: 3 });
+  });
+
+  it("keeps the cursor visible at the head of a long list", () => {
+    const options = Array.from({ length: 10 }, (_, i) => `o${i}`);
+    assert.deepEqual(askUserOptionRows(options, 0), { start: 0, end: 6 });
+    assert.deepEqual(askUserOptionRows(options, 4), { start: 0, end: 6 });
+  });
+
+  it("slides the window to follow the cursor", () => {
+    const options = Array.from({ length: 10 }, (_, i) => `o${i}`);
+    const { start, end } = askUserOptionRows(options, 8);
+    assert.equal(end - start, 6);
+    assert.ok(start <= 8 && 8 < end);
+  });
+
+  it("clamps to the tail for the last cursor rows", () => {
+    const options = Array.from({ length: 10 }, (_, i) => `o${i}`);
+    assert.deepEqual(askUserOptionRows(options, 9), { start: 4, end: 10 });
+  });
+});
+
+describe("formatAskUserOptionRow", () => {
+  it("marks the active row and numbers from one", () => {
+    assert.equal(formatAskUserOptionRow("alpha", 1, true, false, false), "❯ 2. alpha");
+    assert.equal(formatAskUserOptionRow("alpha", 1, false, false, false), "  2. alpha");
+  });
+
+  it("renders checkboxes only for multi-select", () => {
+    assert.equal(formatAskUserOptionRow("a", 0, false, true, true), "  [x] 1. a");
+    assert.equal(formatAskUserOptionRow("a", 0, false, true, false), "  [ ] 1. a");
+    assert.equal(formatAskUserOptionRow("a", 0, false, undefined, true), "  1. a");
+  });
+});
+
+describe("row model agrees with the budget", () => {
+  const cases: Array<[string, PendingQuestionState]> = [
+    ["free-form", pending()],
+    ["two options", pending({ options: ["a", "b"] })],
+    ["options + reason", pending({ options: ["a", "b", "c"], reason: "why" })],
+    ["multi-select", pending({ options: ["a", "b"], multiSelect: true, selected: [1], cursor: 1 })],
+    ["capped list", pending({ options: Array.from({ length: 20 }, (_, i) => `o${i}`), cursor: 19 })],
+  ];
+
+  for (const [name, question] of cases) {
+    it(`renders exactly askUserCardRows lines for ${name}`, () => {
+      const rows = askUserRenderLines(question, 80);
+      assert.equal(rows.length, askUserCardRows(question), `${name} drifted`);
+    });
+  }
+
+  it("returns no rows without a question", () => {
+    assert.deepEqual(askUserRenderLines(undefined, 80), []);
+  });
+});

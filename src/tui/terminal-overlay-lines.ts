@@ -1,14 +1,20 @@
 import type { ExecutionPlan } from "../plan/types.ts";
 import type { PendingModeRequestState, PendingPermissionState, PendingQuestionState } from "./state.ts";
+import { askUserCardRows, askUserOptionRows, formatAskUserOptionRow } from "./ask-user-card-metrics.ts";
 import type { RenderLine } from "./render-lines.ts";
 import { PICKER_HEADING_PREFIX } from "./render-lines.ts";
+import {
+  assertCardBudget,
+  panelBottomLine,
+  panelContentLine,
+  panelTopLine,
+  type PanelTone,
+} from "./card-frame.ts";
 import type { TerminalAutocompleteState } from "./terminal-autocomplete-controller.ts";
 import type { TodoEditorState } from "./todo-editor.ts";
 import { PICKER_SELECTED_MARKER, PICKER_UNSELECTED_MARKER, TODO_EDITOR_DRAFT_HINT, TODO_EDITOR_SELECT_HINT, permissionRiskLabel, toolArgumentSummary } from "./claude-style.ts";
-import { terminalStringWidth } from "./terminal-width.ts";
 import { toolVisualName } from "./tool-lines.ts";
 import { configuredModelDetailText, configuredModelRowText } from "./model-picker.ts";
-import { panelBorderGlyphs } from "./pixel-glyphs.ts";
 import { executionStepStatusToTodoStatus, todoIcon } from "./todo-format.ts";
 import { SESSION_PICKER_HINT } from "./session-serialization.ts";
 import { commandUsageColumn } from "./slash-commands.ts";
@@ -27,80 +33,10 @@ import {
 } from "./picker-window.ts";
 import { formatContextWindow } from "./status-line.ts";
 
-type PanelTone = RenderLine["tone"];
-
-function clipPanelText(value: string, width: number): string {
-  if (terminalStringWidth(value) <= width) return value;
-  let result = "";
-  let used = 0;
-  for (const grapheme of value) {
-    const next = terminalStringWidth(grapheme);
-    if (used + next > Math.max(0, width - 1)) break;
-    result += grapheme;
-    used += next;
-  }
-  return `${result}…`;
-}
-
-/**
- * Shared full-width card rows used by permission, plan, and tool panels.
- * The border glyphs come from the live theme registry: the default theme keeps
- * the `╭ ╮ ╰ ╯ │ ─` card, while a pixel theme swaps in the block set. All
- * glyphs are single-width, so the width-undefined prefixes (`╭─ `, `│  `,
- * `╰─ `) keep their display width of 3 and every row stays `safeWidth` wide.
- */
-export function panelTopLine(key: string, title: string, width?: number, tone?: PanelTone): RenderLine {
-  const b = panelBorderGlyphs();
-  if (width === undefined) return { key, text: title, prefix: `${b.topCorner}${b.topMid} `, style: "border", tone, bold: true };
-  const safeWidth = Math.max(12, width);
-  const caption = `${b.topMid} ${clipPanelText(title, safeWidth - 6)} `;
-  const fill = Math.max(1, safeWidth - 2 - terminalStringWidth(caption));
-  return { key, text: `${b.topCorner}${caption}${b.topMid.repeat(fill)}${b.topRightCorner}`, style: "border", tone, bold: true };
-}
-
-export function panelContentLine(
-  key: string,
-  text: string,
-  style: RenderLine["style"],
-  options: { width?: number; tone?: PanelTone; dim?: boolean; bold?: boolean; strikethrough?: boolean; background?: RenderLine["background"] } = {},
-): RenderLine {
-  const b = panelBorderGlyphs();
-  if (options.width === undefined) {
-    return {
-      key,
-      text,
-      prefix: `${b.side}  `,
-      style,
-      tone: options.tone,
-      dim: options.dim,
-      bold: options.bold,
-      strikethrough: options.strikethrough,
-      background: options.background,
-    };
-  }
-  const safeWidth = Math.max(12, options.width);
-  const payloadWidth = Math.max(1, safeWidth - 4);
-  const clipped = clipPanelText(text, payloadWidth);
-  const padding = " ".repeat(Math.max(0, payloadWidth - terminalStringWidth(clipped)));
-  return {
-    key,
-    text: `${clipped}${padding} ${b.sideEnd}`,
-    prefix: `${b.side} `,
-    style,
-    tone: options.tone,
-    dim: options.dim,
-    bold: options.bold,
-    strikethrough: options.strikethrough,
-    background: options.background,
-  };
-}
-
-export function panelBottomLine(key: string, width?: number): RenderLine {
-  const b = panelBorderGlyphs();
-  if (width === undefined) return { key, text: "", prefix: `${b.bottomCorner}${b.bottomMid} `, style: "border", dim: true };
-  const safeWidth = Math.max(12, width);
-  return { key, text: `${b.bottomCorner}${b.bottomMid.repeat(safeWidth - 2)}${b.bottomRightCorner}`, style: "border", dim: true };
-}
+// Re-export the card chrome primitives so existing importers (tests,
+// terminal-render-model) keep resolving through this module while the single
+// implementation lives in card-frame.ts.
+export { panelTopLine, panelContentLine, panelBottomLine, type PanelTone } from "./card-frame.ts";
 
 /**
  * Row budget for the cards that render between the feed and the input row.
@@ -148,10 +84,7 @@ export function permissionPanelRenderLines(request?: PendingPermissionState, wid
     panelContentLine("permission-options", `❯ A Allow  ·  D/Enter Deny  ·  Esc cancel`, "assistant", { width, tone: "running", bold: true }),
     panelBottomLine("permission-bottom", width),
   ];
-  if (rows.length !== PERMISSION_CARD_ROWS) {
-    throw new Error(`permission card row budget drifted: rendered ${rows.length}, reserved ${PERMISSION_CARD_ROWS}`);
-  }
-  return rows;
+  return assertCardBudget("permission", rows, PERMISSION_CARD_ROWS);
 }
 
 /**
@@ -170,33 +103,47 @@ export function modeRequestRenderLines(request?: PendingModeRequestState, width?
     panelContentLine("mode-request-hint", "The model asked; nothing changes until you accept.", "muted", { width, dim: true }),
     panelBottomLine("mode-request-bottom", width),
   ];
-  if (rows.length !== MODE_REQUEST_CARD_ROWS) {
-    throw new Error(`mode request card row budget drifted: rendered ${rows.length}, reserved ${MODE_REQUEST_CARD_ROWS}`);
-  }
-  return rows;
+  return assertCardBudget("mode request", rows, MODE_REQUEST_CARD_ROWS);
 }
 
 /**
  * Terminal row model for the `ask_user` question card.
  *
- * Same 6-row footprint as the mode request card so the layout budget does not
- * change when a question replaces a mode prompt.
+ * One row per option (windowed by `askUserOptionRows`) so the height matches
+ * the Ink panel exactly; `askUserCardRows` is the single source of truth the
+ * layout budget reserves. A mismatch here overflows the frame and Ink clears
+ * the screen, so the rendered count is asserted against the budget.
  */
 export function askUserRenderLines(question?: PendingQuestionState, width?: number): RenderLine[] {
   if (!question) return [];
   const options = question.options ?? [];
-  const optionRow = options.length > 0
-    ? options.slice(0, 3).map((option, index) => `${index === question.cursor ? "❯" : " "} ${index + 1}. ${option}`).join("  ")
-    : "(free-form answer in the prompt)";
   const rows: RenderLine[] = [
     panelTopLine("ask-user-top", "? Question", width, "running"),
     panelContentLine("ask-user-question", question.question, "assistant", { width }),
-    panelContentLine("ask-user-options", optionRow, "muted", { width }),
-    panelContentLine("ask-user-hint", options.length > 0 ? "↑/↓ Move  ·  Enter Answer  ·  Esc Skip" : "Type your answer and press Enter", "muted", { width, dim: true }),
-    panelContentLine("ask-user-reason", question.reason ?? "", "muted", { width, dim: true }),
-    panelBottomLine("ask-user-bottom", width),
   ];
-  return rows;
+  if (options.length > 0) {
+    const { start, end } = askUserOptionRows(options, question.cursor);
+    rows.push(panelContentLine("ask-user-options", "Choose an option:", "muted", { width, dim: true }));
+    for (let index = start; index < end; index += 1) {
+      rows.push(panelContentLine(
+        `ask-user-option-${index}`,
+        formatAskUserOptionRow(options[index]!, index, index === question.cursor, question.multiSelect, question.selected.includes(index)),
+        "assistant",
+        { width, tone: index === question.cursor ? "running" : undefined, bold: index === question.cursor },
+      ));
+    }
+    rows.push(panelContentLine("ask-user-hint", "↑/↓ Move  ·  Enter Answer  ·  1-9 Pick  ·  Esc Skip", "muted", { width, dim: true }));
+  } else {
+    // Placeholder where the option list goes, so a free-form card reserves the
+    // same ASK_USER_BASE_ROWS as the Ink panel (which shows its title row here).
+    rows.push(panelContentLine("ask-user-options", "(free-form answer in the prompt)", "muted", { width, dim: true }));
+    rows.push(panelContentLine("ask-user-hint", "Type your answer and press Enter  ·  Esc Skip", "muted", { width, dim: true }));
+  }
+  if (question.reason) {
+    rows.push(panelContentLine("ask-user-reason", question.reason, "muted", { width, dim: true }));
+  }
+  rows.push(panelBottomLine("ask-user-bottom", width));
+  return assertCardBudget("ask_user", rows, askUserCardRows(question));
 }
 
 /** Terminal row model for the same plan approval summary rendered by Ink. */
@@ -233,11 +180,7 @@ export function planApprovalRenderLines(plan?: ExecutionPlan, width?: number): R
     panelContentLine("plan-keys", "A approve  ·  R reject", "muted", { width, dim: true }),
     panelBottomLine("plan-bottom", width),
   );
-  const budget = planApprovalCardRows(plan);
-  if (rows.length !== budget) {
-    throw new Error(`plan approval card row budget drifted: rendered ${rows.length}, reserved ${budget}`);
-  }
-  return rows;
+  return assertCardBudget("plan approval", rows, planApprovalCardRows(plan));
 }
 
 /**

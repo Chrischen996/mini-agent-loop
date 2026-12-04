@@ -1,7 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { TUI_COLORS as C } from "../theme.ts";
-import { panelBorderStyle } from "../pixel-glyphs.ts";
+import { CardFrame } from "./CardFrame.tsx";
 import type { PendingModeRequestState } from "../state.ts";
 import { modeRequestLabel } from "../mode-request.ts";
 
@@ -19,7 +19,7 @@ type ModeRequestPanelProps = {
  */
 export const ModeRequestPanel = React.memo(function ModeRequestPanel({ request, width }: ModeRequestPanelProps): React.ReactElement {
   return (
-    <Box flexDirection="column" borderStyle={panelBorderStyle()} borderColor={C.running} paddingX={1} width={width} minWidth={0} overflow="hidden">
+    <CardFrame borderColor={C.running} width={width}>
       <Box gap={1} minWidth={0}>
         <Text color={C.running} bold wrap="truncate-end">⇄ Mode switch requested</Text>
       </Box>
@@ -30,6 +30,6 @@ export const ModeRequestPanel = React.memo(function ModeRequestPanel({ request, 
         <Text color={C.muted}>·</Text>
         <Text color={C.assistant}>D/Enter/Esc keep current</Text>
       </Box>
-    </Box>
+    </CardFrame>
   );
 });
