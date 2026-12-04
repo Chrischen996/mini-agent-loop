@@ -229,7 +229,7 @@ src/communication/
 - `src/loop.ts`：新增 `user_question` 循环事件；工具调用含 `ask_user` 时直接 `done` 结束回合，不再多打一次模型。
 - `src/loop/tool-execution.ts`：`emitUserQuestion`，并行与串行两条执行路径都已接入。
 - `src/tools/index.ts`：`createTools({ askUser: true })` 才注入（交互式客户端开，headless 关）。
-- `src/server/web-tools.ts`：**不注册** `ask_user`——Web 前端没有问题渲染器，advertise 该工具只会让模型结束回合等待一个无人能给的答复（2026-12-04 决策，见 5.4）。
+- `src/server/web-tools.ts`：**Web 端不包含 `ask_user` 逻辑**（2026-12-04 决策）——不注册工具、无相关代码与注释，Web 会话的模型按提示词以文字提问。
 - TUI：`state.ts` 增加 `PendingQuestionState`；`loop-events.ts` 处理 `user_question`；新增 `AskUserPanel.tsx` 与 `askUserRenderLines`（与模式请求卡同 6 行高度预算）。
 
 ### 5.3 测试
