@@ -116,6 +116,7 @@ import { PermissionPanel } from "./components/PermissionPanel.tsx";
 import { ModeRequestPanel } from "./components/ModeRequestPanel.tsx";
 import { AskUserPanel } from "./components/AskUserPanel.tsx";
 import { usePendingQuestion } from "./hooks/usePendingQuestion.ts";
+import { toPersistedQuestion } from "../communication/ask-user.ts";
 import { PlanApprovalBar } from "./components/PlanApprovalBar.tsx";
 import {
   loadGlobalConcurrencyLimitFromEnv,
@@ -678,6 +679,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       // Persist the unanswered card so a restart does not leave a
       // "Requested a switch" tool result with no way to answer it.
       ...(current.pendingModeRequest ? { pendingModeRequest: current.pendingModeRequest } : {}),
+      // Same for an unanswered question: `toPersistedQuestion` strips the view
+      // state (cursor/selection), which the reducer rebuilds on restore.
+      ...(current.pendingQuestion
+        ? { pendingQuestion: toPersistedQuestion(current.pendingQuestion) }
+        : {}),
       skillNames: [...skillNamesRef.current],
       phase: current.phase,
       currentPlan: current.currentPlan,

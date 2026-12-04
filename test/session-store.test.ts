@@ -10,6 +10,63 @@ import type { TodoItem } from "../src/tools/todo.ts";
 import type { ExecutionPlan } from "../src/plan/types.ts";
 
 describe("SessionStore", () => {
+  it("round-trips an unanswered ask_user question across a restart", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-question-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "pending-question",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingQuestion: {
+          question: "Which branch should I use?",
+          options: ["main", "dev"],
+          multiSelect: false,
+          reason: "both match the ticket",
+        },
+        messages: [{ role: "user", content: "ship the fix" }],
+      });
+
+      const restored = await new SessionStore(root).load("pending-question");
+      assert.deepEqual(restored?.pendingQuestion, {
+        question: "Which branch should I use?",
+        options: ["main", "dev"],
+        multiSelect: false,
+        reason: "both match the ticket",
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears a persisted question once a later snapshot answers it", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-question-clear-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "cleared-question",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingQuestion: { question: "Which file?" },
+        messages: [{ role: "user", content: "pick one" }],
+      });
+      await store.save({
+        id: "cleared-question",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        messages: [
+          { role: "user", content: "pick one" },
+          { role: "user", content: "answered already" },
+        ],
+      });
+
+      const restored = await new SessionStore(root).load("cleared-question");
+      assert.equal(restored?.pendingQuestion, undefined, "an answered question must not come back");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("round-trips an unanswered mode request across a restart", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-mode-request-"));
     try {

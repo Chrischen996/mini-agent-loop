@@ -9,6 +9,7 @@ import type { PermissionMode } from "./permissions.ts";
 import type { ModelThinkingLevel } from "./pi-ai/types.ts";
 import type { ThinkingMode } from "./thinking-policy.ts";
 import type { SessionPhase, ExecutionPlan } from "./plan/types.ts";
+import type { AskUserQuestion } from "./communication/ask-user.ts";
 import type { TodoItem, TodoStatus } from "./todo.ts";
 import type { AgentRunPolicy } from "./loop.ts";
 import type { LlmConfig } from "./llm/config.ts";
@@ -72,6 +73,8 @@ type SessionCreatedEvent = {
   permissionMode?: PermissionMode;
   /** Unanswered model mode request, so a restart keeps the card answerable. */
   pendingModeRequest?: { mode: PermissionMode; reason: string };
+  /** Unanswered model question, so a restart keeps the card answerable. */
+  pendingQuestion?: AskUserQuestion;
   skillNames?: string[];
   phase?: SessionPhase;
   currentPlan?: ExecutionPlan;
@@ -100,6 +103,8 @@ type SessionSnapshotEvent = {
   permissionMode?: PermissionMode;
   /** Unanswered model mode request, so a restart keeps the card answerable. */
   pendingModeRequest?: { mode: PermissionMode; reason: string };
+  /** Unanswered model question, so a restart keeps the card answerable. */
+  pendingQuestion?: AskUserQuestion;
   skillNames?: string[];
   phase?: SessionPhase;
   currentPlan?: ExecutionPlan | null;
@@ -146,6 +151,13 @@ export type PersistedSession = {
    * transcript with a "Requested a switch" tool result and no way to answer it.
    */
   pendingModeRequest?: { mode: PermissionMode; reason: string };
+  /**
+   * An unanswered `ask_user` question at snapshot time. Persisted for the same
+   * reason: the transcript shows "Asked the user" and the card must survive a
+   * restart so there is a way to answer it. Only the question content is
+   * stored; the cursor/selection are view state rebuilt on restore.
+   */
+  pendingQuestion?: AskUserQuestion;
   /** Set when a legacy approval-mode session was safely restored as plan. */
   permissionModeMigratedFrom?: "approval";
   /** Currently active Skill names for this session. */
@@ -520,6 +532,7 @@ export class SessionStore {
       thinkingMode: session.thinkingMode,
       permissionMode: session.permissionMode,
       pendingModeRequest: session.pendingModeRequest,
+      pendingQuestion: session.pendingQuestion,
       skillNames: session.skillNames,
       phase: session.phase,
       currentPlan: session.currentPlan,
@@ -562,6 +575,7 @@ export class SessionStore {
       thinkingMode: session.thinkingMode,
       permissionMode: session.permissionMode,
       pendingModeRequest: session.pendingModeRequest,
+      pendingQuestion: session.pendingQuestion,
       skillNames: session.skillNames,
       phase: session.phase,
       currentPlan: session.currentPlan ?? null,
@@ -631,6 +645,7 @@ export class SessionStore {
       thinkingMode: session.thinkingMode,
       permissionMode: session.permissionMode,
       pendingModeRequest: session.pendingModeRequest,
+      pendingQuestion: session.pendingQuestion,
       skillNames: session.skillNames,
       phase: session.phase,
       messages: session.messages,
@@ -680,6 +695,7 @@ export class SessionStore {
               : {}),
             skillNames: parsed.skillNames,
             pendingModeRequest: parsed.pendingModeRequest,
+            pendingQuestion: parsed.pendingQuestion,
             phase: parsed.phase,
             currentPlan: parsed.currentPlan,
             messages: [],
@@ -712,6 +728,7 @@ export class SessionStore {
             // A newer snapshot that resolved the request omits the field, which
             // must clear the older pending card rather than keep it alive.
             pendingModeRequest: parsed.pendingModeRequest,
+            pendingQuestion: parsed.pendingQuestion,
             phase: parsed.phase ?? current?.phase,
             currentPlan: parsed.currentPlan === null ? undefined : parsed.currentPlan ?? current?.currentPlan,
             messages: parsed.messages,

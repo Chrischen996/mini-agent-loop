@@ -73,4 +73,35 @@ describe("question state", () => {
     const state = { ...withQuestion(), status: "Working…" } as TuiState;
     assert.equal(tuiReducer(state, { type: "CLEAR_QUESTION" }).status, "Working…");
   });
+
+  it("restores a persisted question with fresh view state", () => {
+    const state = tuiReducer(baseState(), {
+      type: "RESTORE_SESSION",
+      history: [],
+      permissionMode: "plan",
+      pendingQuestion: {
+        question: "Which branch?",
+        options: ["main", "dev"],
+        multiSelect: true,
+        reason: "two match",
+      },
+    });
+    assert.deepEqual(state.pendingQuestion, {
+      question: "Which branch?",
+      options: ["main", "dev"],
+      multiSelect: true,
+      reason: "two match",
+      cursor: 0,
+      selected: [],
+    });
+  });
+
+  it("restores no question when the snapshot has none", () => {
+    const state = tuiReducer(withQuestion(), {
+      type: "RESTORE_SESSION",
+      history: [],
+      permissionMode: "plan",
+    });
+    assert.equal(state.pendingQuestion, undefined);
+  });
 });

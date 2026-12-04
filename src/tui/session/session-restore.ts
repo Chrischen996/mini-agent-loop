@@ -171,6 +171,7 @@ export async function resumeSessionInTui(
       todos: restored.todos,
       todoRevision: restored.todoRevision,
       ...(session.pendingModeRequest ? { pendingModeRequest: session.pendingModeRequest } : {}),
+      ...(session.pendingQuestion ? { pendingQuestion: session.pendingQuestion } : {}),
     });
     return true;
   } catch (error) {

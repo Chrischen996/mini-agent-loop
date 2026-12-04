@@ -78,6 +78,28 @@ export function askUserAnswerPrompt(question: string, answer: string): string {
   ].join("\n");
 }
 
+/**
+ * Persisted shape of a pending question: content only.
+ *
+ * The cursor and multi-select tick-boxes are view state that lives in the TUI
+ * reducer; storing them would persist a highlight the user can no longer see
+ * the context for. `toPersistedQuestion` strips them on save and the restore
+ * path rebuilds them at their defaults.
+ */
+export type PersistedAskUserQuestion = AskUserQuestion;
+
+/** Strip view state from a pending question for session persistence. */
+export function toPersistedQuestion(
+  question: AskUserQuestion & { cursor?: number; selected?: readonly number[] },
+): PersistedAskUserQuestion {
+  return {
+    question: question.question,
+    ...(question.options && question.options.length > 0 ? { options: question.options } : {}),
+    ...(question.multiSelect ? { multiSelect: true } : {}),
+    ...(question.reason ? { reason: question.reason } : {}),
+  };
+}
+
 /** Key handling for a rendered question panel (native key shape, Ink-free). */
 type Key = { escape?: boolean; return?: boolean; ctrl?: boolean; shift?: boolean };
 

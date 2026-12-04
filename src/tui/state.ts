@@ -23,7 +23,7 @@ import {
   reduceUserMessage
 } from "./state/turn-actions.ts";
 import { compactText } from "./text-utils.ts";
-import { moveAskUserCursor } from "../communication/ask-user.ts";
+import { moveAskUserCursor, type AskUserQuestion } from "../communication/ask-user.ts";
 
 export type { PermissionMode } from "../permissions.ts";
 export type { SessionPhase } from "../plan/types.ts";
@@ -242,6 +242,8 @@ export type TuiAction =
       todoRevision?: number;
       /** Unanswered model mode request that survived the restart. */
       pendingModeRequest?: PendingModeRequestState;
+      /** Unanswered model question that survived the restart (persisted shape). */
+      pendingQuestion?: AskUserQuestion;
     }
   | { type: "LOOP_EVENT"; event: LoopEvent }
   | { type: "PLAN_ACT_EVENT"; event: PlanActEvent }
@@ -744,6 +746,13 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
         pendingModeRequest: action.pendingModeRequest
           && action.pendingModeRequest.mode !== action.permissionMode
           ? action.pendingModeRequest
+          : undefined,
+        // An unanswered question has no such staleness rule: it is only
+        // consumed by being answered, so a snapshot that carries it restores
+        // the card exactly as it was pending. The persisted shape holds only
+        // the question content; cursor/selection are view state rebuilt here.
+        pendingQuestion: action.pendingQuestion
+          ? { ...action.pendingQuestion, cursor: 0, selected: [] }
           : undefined,
         todoPlan: state.todoPlan,
         todos: action.todos ?? [],
