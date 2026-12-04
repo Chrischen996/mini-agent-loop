@@ -1,4 +1,4 @@
-import type { ExecutionPlan } from "../plan-act/types.ts";
+import type { ExecutionPlan } from "../plan/types.ts";
 import type { PendingModeRequestState, PendingPermissionState, PendingQuestionState } from "./state.ts";
 import type { RenderLine } from "./render-lines.ts";
 import { PICKER_HEADING_PREFIX } from "./render-lines.ts";

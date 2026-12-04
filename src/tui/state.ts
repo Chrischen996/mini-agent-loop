@@ -5,7 +5,7 @@ import type { SubagentEvent } from "../subagent/types.ts";
 import { contentAsString } from "../content.ts";
 import type { AgentMessage, MessageContent } from "../types.ts";
 import { PERMISSION_MODES, type PermissionMode } from "../permissions.ts";
-import type { SessionPhase, ExecutionPlan, PlanActEvent } from "../plan-act/types.ts";
+import type { SessionPhase, ExecutionPlan, PlanActEvent } from "../plan/types.ts";
 import type { PlanDocument } from "../plan/document.ts";
 import {
   isTodoRevisionNewer,
@@ -26,7 +26,7 @@ import { compactText } from "./text-utils.ts";
 import { moveAskUserCursor } from "../communication/ask-user.ts";
 
 export type { PermissionMode } from "../permissions.ts";
-export type { SessionPhase } from "../plan-act/types.ts";
+export type { SessionPhase } from "../plan/types.ts";
 
 export type MessageRole = "user" | "assistant" | "tool";
 

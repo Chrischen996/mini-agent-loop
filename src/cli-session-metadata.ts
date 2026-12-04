@@ -1,4 +1,4 @@
-import type { ExecutionPlan, SessionPhase } from "./plan-act/types.ts";
+import type { ExecutionPlan, SessionPhase } from "./plan/types.ts";
 
 export function createCliSessionMetadata(initial: {
   phase?: SessionPhase;
@@ -9,7 +9,7 @@ export function createCliSessionMetadata(initial: {
 
   return {
     snapshot: () => ({ phase, currentPlan }),
-    onPlanEvent: (event: import("./plan-act/types.ts").PlanActEvent) => {
+    onPlanEvent: (event: import("./plan/types.ts").PlanActEvent) => {
       switch (event.type) {
         case "planning_started":
           phase = "planning";

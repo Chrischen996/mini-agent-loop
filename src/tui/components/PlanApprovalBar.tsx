@@ -2,7 +2,7 @@ import React from "react";
 import { Box, Text } from "ink";
 import { TUI_COLORS as C } from "../theme.ts";
 import { panelBorderStyle } from "../pixel-glyphs.ts";
-import type { ExecutionPlan } from "../../plan-act/types.ts";
+import type { ExecutionPlan } from "../../plan/types.ts";
 import { executionStepStatusToTodoStatus, todoIcon } from "../todo-format.ts";
 
 type PlanApprovalBarProps = {

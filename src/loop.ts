@@ -68,9 +68,9 @@ import { executeTurnTools } from "./loop/tool-execution.ts";
 import { ASK_USER_TOOL_NAME } from "./communication/ask-user.ts";
 import { formatValidationReport, runValidation } from "./validation.ts";
 import { GitWorkflow } from "./git/workflow.ts";
-import type { PlanActEvent } from "./plan-act/types.ts";
-import { planManager } from "./plan-act/plan-manager.ts";
-import { planGenerator } from "./plan-act/plan-generator.ts";
+import type { PlanActEvent } from "./plan/types.ts";
+import { planManager } from "./plan/plan-manager.ts";
+import { planParser } from "./plan/parse.ts";
 import {
   ToolExecutionBroker,
   executeToolWithBroker,
@@ -314,9 +314,9 @@ export type AgentLoopOptions = {
   /** Optional agents.md content to inject into system prompt. */
   agentsMd?: string;
   /** Current Plan-Act workflow phase. */
-  sessionPhase?: import('./plan-act/types.js').SessionPhase;
+  sessionPhase?: import('./plan/types.js').SessionPhase;
   /** Callback for plan-related events. */
-  onPlanEvent?: (event: import('./plan-act/types.js').PlanActEvent) => void;
+  onPlanEvent?: (event: import('./plan/types.js').PlanActEvent) => void;
   /** Awaitable checkpoint callback for reliable step-by-step persistence. */
   onCheckpoint?: (context: CheckpointContext) => Promise<void>;
   /** When true, runs in explicit continuation mode without appending a duplicate prompt. */
@@ -1150,7 +1150,7 @@ async function runAgentTurnInternal(
       
       // Check if this is a plan generation in planning phase
       if (sessionPhase === "planning" && onPlanEvent) {
-        const parsedPlan = planGenerator.parseFromLlmOutput(assistant.content, "temp");
+        const parsedPlan = planParser.parseFromLlmOutput(assistant.content, "temp");
         if (parsedPlan.valid && parsedPlan.steps.length > 0) {
           const plan = planManager.createPlan("temp", parsedPlan.summary, parsedPlan.steps as any);
           if (plan) {

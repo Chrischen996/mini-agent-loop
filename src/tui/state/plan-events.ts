@@ -5,7 +5,7 @@
 // `updateExecutionTodo`. Both move here; the main reducer delegates via
 // `reducePlanActEvent`.
 
-import type { PlanActEvent } from "../../plan-act/types.ts";
+import type { PlanActEvent } from "../../plan/types.ts";
 import { executionPlanToTodoItems } from "../todo-format.ts";
 import { nextTodoRevision, type TodoItem } from "../../todo.ts";
 import { todoSpinnerMessage, type TuiState } from "../state.ts";

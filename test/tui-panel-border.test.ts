@@ -16,7 +16,7 @@ import {
   todoEditorRenderLines,
 } from "../src/tui/terminal-overlay-lines.ts";
 import type { PendingPermissionState } from "../src/tui/state.ts";
-import type { ExecutionPlan } from "../src/plan-act/types.ts";
+import type { ExecutionPlan } from "../src/plan/types.ts";
 import { createTodoEditorState } from "../src/tui/todo-editor.ts";
 import type { TodoItem } from "../src/todo.ts";
 import { terminalStringWidth } from "../src/tui/terminal-width.ts";

@@ -409,7 +409,7 @@ describe("runAgentLoop", () => {
 
 describe("runAgentTurn", () => {
   it("does not report planning started when resuming another plan phase", async () => {
-    const events: import("../src/plan-act/types.ts").PlanActEvent[] = [];
+    const events: import("../src/plan/types.ts").PlanActEvent[] = [];
 
     await runAgentTurn(createAgentHistory(), "continue", {
       llm: dummyLlm,

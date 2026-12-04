@@ -1,6 +1,6 @@
 import { contentAsString } from "../content.ts";
 import type { PermissionMode } from "../permissions.ts";
-import type { SessionPhase } from "../plan-act/types.ts";
+import type { SessionPhase } from "../plan/types.ts";
 import type { AgentMessage } from "../types.ts";
 
 export const PERMISSION_MODE_MARKER = "\n[MODE]\n";

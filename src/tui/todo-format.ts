@@ -1,4 +1,4 @@
-import type { ExecutionPlan, ExecutionStep } from "../plan-act/types.ts";
+import type { ExecutionPlan, ExecutionStep } from "../plan/types.ts";
 import type { PlanDocument, PlanStepStatus } from "../plan/document.ts";
 import {
   STATUS_DONE,

@@ -4,10 +4,10 @@
  */
 
 import type { Express } from "express";
-import { planManager } from "../../plan-act/plan-manager.ts";
-import { planGenerator } from "../../plan-act/plan-generator.ts";
-import { validatePhaseTransition } from "../../plan-act/state-machine.ts";
-import type { ExecutionPlan, SessionPhase } from "../../plan-act/types.ts";
+import { planManager } from "../../plan/plan-manager.ts";
+import { planParser } from "../../plan/parse.ts";
+import { validatePhaseTransition } from "../../plan/phase.ts";
+import type { ExecutionPlan, SessionPhase } from "../../plan/types.ts";
 import type { SessionExecutionLease } from "../../orchestration/session-gate.ts";
 
 /** Minimal session shape the Plan-Act routes rely on. */
@@ -93,7 +93,7 @@ export function registerPlanActRoutes<TSession extends PlanActRoutesSession>(
       return;
     }
     try {
-      const plan = planGenerator.generateAndStore(output, session.id, summary);
+      const plan = planParser.generateAndStore(output, session.id, summary);
       if (!plan) {
         response.status(400).json({ error: "Failed to parse plan from output" });
         return;

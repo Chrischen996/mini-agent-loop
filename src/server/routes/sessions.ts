@@ -22,7 +22,7 @@ import type { Express, Request, Response } from "express";
 import { buildSystemPrompt, createAgentHistory, restoreAgentHistory } from "../../loop.ts";
 import { generateWorkspaceSnapshot } from "../../tools/workspace-snapshot.ts";
 import { snapshotSection } from "../../tools/workspace-snapshot.ts";
-import { planManager } from "../../plan-act/plan-manager.ts";
+import { planManager } from "../../plan/plan-manager.ts";
 import type { PlanDocument } from "../../plan/document.ts";
 import { loadPlanDocument } from "../../plan/index.ts";
 import { loadInstructionBundle } from "../../agents-md.ts";

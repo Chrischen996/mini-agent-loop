@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createCliSessionMetadata } from "../src/cli-session-metadata.ts";
-import type { ExecutionPlan } from "../src/plan-act/types.ts";
+import type { ExecutionPlan } from "../src/plan/types.ts";
 
 describe("CLI session snapshot metadata", () => {
   it("updates phase and plan from Plan-Act events", () => {

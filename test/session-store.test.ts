@@ -7,7 +7,7 @@ import { truncateSessionMessages } from "../src/server.ts";
 import { SessionStore } from "../src/session-store.ts";
 import { makeLlmConfig } from "../src/llm/index.ts";
 import type { TodoItem } from "../src/tools/todo.ts";
-import type { ExecutionPlan } from "../src/plan-act/types.ts";
+import type { ExecutionPlan } from "../src/plan/types.ts";
 
 describe("SessionStore", () => {
   it("round-trips an unanswered mode request across a restart", async () => {

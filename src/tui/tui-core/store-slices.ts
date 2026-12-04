@@ -244,7 +244,7 @@ export function transcriptSliceReducer(
   return projectToSlices(full).transcript;
 }
 
-export type { ExecutionPlan } from "../../plan-act/types.ts";
+export type { ExecutionPlan } from "../../plan/types.ts";
 export type { PlanDocument } from "../../plan/document.ts";
 export type { TodoItem, TodoViewMode } from "../../todo.ts";
 export type {

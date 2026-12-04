@@ -8,7 +8,7 @@ import type { AgentMessage } from "./types.ts";
 import type { PermissionMode } from "./permissions.ts";
 import type { ModelThinkingLevel } from "./pi-ai/types.ts";
 import type { ThinkingMode } from "./thinking-policy.ts";
-import type { SessionPhase, ExecutionPlan } from "./plan-act/types.ts";
+import type { SessionPhase, ExecutionPlan } from "./plan/types.ts";
 import type { TodoItem, TodoStatus } from "./todo.ts";
 import type { AgentRunPolicy } from "./loop.ts";
 import type { LlmConfig } from "./llm/config.ts";

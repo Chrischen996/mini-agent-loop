@@ -86,7 +86,7 @@ import {
 import { loadThinkingModeFromEnv, type ThinkingMode } from "./thinking-policy.ts";
 import type { ModelThinkingLevel } from "./pi-ai/types.ts";
 import { PermissionManager, isPermissionMode, removedApprovalModeMessage, type PermissionMode, type PermissionTurnContext } from "./permissions.ts";
-import { planManager } from "./plan-act/plan-manager.ts";
+import { planManager } from "./plan/plan-manager.ts";
 import { PlanDocument, createAndSavePlan, preparePlanForExecution, markPlanExecutionResult, PLAN_ONLY_SUFFIX, captureBaseline, collectChangedFiles } from "./plan/index.ts";
 import { GitWorkflow } from "./git/workflow.ts";
 import { formatValidationReport, runValidation } from "./validation.ts";
@@ -224,13 +224,13 @@ export type Session = {
   /** Currently resolved skill names for this session. */
   skillNames?: string[];
   /** Current Plan-Act workflow phase. */
-  phase?: import('./plan-act/types.js').SessionPhase;
+  phase?: import('./plan/types.js').SessionPhase;
   /** Currently running background orchestration job, if any. */
   activeJobId?: string;
   /** Currently active execution plan. */
-  currentPlan?: import('./plan-act/types.js').ExecutionPlan;
+  currentPlan?: import('./plan/types.js').ExecutionPlan;
   /** Plan history for this session. */
-  planHistory?: import('./plan-act/types.js').ExecutionPlan[];
+  planHistory?: import('./plan/types.js').ExecutionPlan[];
   todos: PersistedTodoItem[];
   todoVersion: number;
   runState?: import("./session-store.ts").WebRunState | null;
