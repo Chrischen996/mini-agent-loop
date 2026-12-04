@@ -21,7 +21,7 @@ import { resolve, relative } from "node:path";
 import { execSync } from "node:child_process";
 
 const DEFAULT_LIMIT = 1000;
-const SCAN_ROOTS = ["src", "apps/web/src"];
+const SCAN_ROOTS = ["src"];
 const BASELINE_PATH = "scripts/file-size-baseline.json";
 // Generated catalogs — do not police these by hand.
 const GENERATED_FILE_RE = /(^|\/)providers\/.*\.models\.ts$/;

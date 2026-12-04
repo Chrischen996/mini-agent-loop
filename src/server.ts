@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1971,33 +1970,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
       }
     },
   );
-
-  // Web workbench (P2): when a production build exists, serve it from Express.
-  // In dev mode the Vite dev server (npm run web:dev) serves the UI instead.
-  const webDistDir = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "dist",
-    "web",
-  );
-  // Check for the build when handling a request instead of only during server
-  // creation. The Web UI may be built after an already-running API server
-  // starts (for example, a source checkout launched before `web:build`).
-  const serveWebStatic = express.static(webDistDir);
-  app.use((request: Request, response: Response, next: NextFunction) => {
-    if (request.path.startsWith("/api/") || !existsSync(webDistDir)) {
-      next();
-      return;
-    }
-    serveWebStatic(request, response, next);
-  });
-  app.get(/^(?!\/api\/).+$/, (_request: Request, response: Response, next: NextFunction) => {
-    if (!existsSync(webDistDir)) {
-      next();
-      return;
-    }
-    response.sendFile(path.join(webDistDir, "index.html"));
-  });
 
   app.use((request, response) => {
     response.status(404).json({ error: "Not found", path: request.path });

@@ -50,7 +50,6 @@ await buildEntry("src/tui/process-supervisor.ts", "tui-supervisor.js", false);
 await buildEntry("src/tui/ink-main.tsx", "tui.js", false);
 await buildEntry("src/bg-tasks/runner.ts", "runner.js", false);
 await buildEntry("src/server.ts", "server.js", false);
-await buildEntry("src/web-launcher.ts", "web-launcher.js", false);
 await cp(
   path.resolve("skills/adapt-foreign-session"),
   path.resolve("dist/skills/adapt-foreign-session"),

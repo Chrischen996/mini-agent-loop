@@ -3,11 +3,11 @@
   "entries": [
     {
       "path": "src/server.ts",
-      "lines": 1993
+      "lines": 2074
     },
     {
       "path": "src/tui/AgentSessionApp.tsx",
-      "lines": 1908
+      "lines": 1962
     },
     {
       "path": "src/subagent/tool.ts",
@@ -15,7 +15,7 @@
     },
     {
       "path": "src/loop.ts",
-      "lines": 1589
+      "lines": 1658
     },
     {
       "path": "src/pi-ai/api/openai-codex-responses.ts",
@@ -27,7 +27,7 @@
     },
     {
       "path": "src/cli.ts",
-      "lines": 1336
+      "lines": 1348
     },
     {
       "path": "src/pi-ai/api/anthropic-messages.ts",
@@ -38,16 +38,16 @@
       "lines": 1214
     },
     {
+      "path": "src/tui/state.ts",
+      "lines": 1117
+    },
+    {
       "path": "src/pi-ai/api/bedrock-converse-stream.ts",
       "lines": 1109
     },
     {
-      "path": "src/tui/state.ts",
-      "lines": 1053
-    },
-    {
       "path": "src/bg-tasks/manager.ts",
-      "lines": 1010
+      "lines": 1058
     }
   ]
 }

@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/%40krischen99999%2Fmini-agent-loop)](https://www.npmjs.com/package/@krischen99999/mini-agent-loop)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-43853d)](https://nodejs.org/)
 
-一个可扩展的 TypeScript 运行时，用于构建和运行编码智能体（coding agent）。你可以从交互式终端、一次性 CLI 或本地 Web UI 使用同一套智能体内核（agent core），并通过自己的模型、工具、技能（skills）和工作流进行扩展。
+一个可扩展的 TypeScript 运行时，用于构建和运行编码智能体（coding agent）。你可以从交互式终端、一次性 CLI 或本地 HTTP 服务器使用同一套智能体内核（agent core），并通过自己的模型、工具、技能（skills）和工作流进行扩展。
 
 ## 最近更新
 
@@ -20,7 +20,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| 多种运行方式 | Ink 终端 UI、可恢复的 CLI，以及带 HTTP/NDJSON API 的本地 Web 聊天界面。 |
+| 多种运行方式 | Ink 终端 UI、可恢复的 CLI，以及提供 REST/NDJSON API 的本地 HTTP 服务器。 |
 | 可直接选择的模型 | 从 `/model` 浏览内置多提供商目录；配置提供商凭据后即可选择适配模型，无需自行定义端点。 |
 | 编码工具 | 在工作区内读取、编辑、写入、搜索文件和运行命令，带参数校验与工作区边界检查。 |
 | 可扩展工作流 | 技能（skills）、显式配置的 MCP 服务器、Git 操作、计划（plan）以及 Plan-Act 执行。 |
@@ -62,7 +62,7 @@ flowchart TB
     direction LR
     CLI["CLI<br/>One-shot runs and session resume"]
     TUI["Terminal UI<br/>Interactive coding and task control"]
-    WEB["Web UI and HTTP API<br/>Browser chat and streamed events"]
+    WEB["HTTP 服务器<br/>面向集成的 REST 与 NDJSON API"]
   end
 
   CORE["Shared Agent Core<br/>Model turn | tool validation | permissions | context | events"]
@@ -114,13 +114,13 @@ flowchart TB
 |---|---|---|
 | Terminal UI | `mini-agent-loop` 或 `npm run tui` | 交互式编码、模型选择、会话和任务控制。 |
 | CLI | `mini-agent-loop-run "..."` 或 `npm start -- "..."` | 一次性作业、脚本编写和恢复会话。 |
-| Web UI | `mini-agent-loop-web` 或 `npm run web:start` | 浏览器聊天、工作区选择和流式工具活动。 |
+| HTTP 服务器 | `npm run serve` 或 `createAgentServer(...)` | 面向脚本、嵌入和外部集成的 REST/NDJSON API。 |
 
-Web UI 也可以在开发模式下运行：用 `npm run dev` 启动 API，用 `npm run web:dev` 启动前端。构建与启动选项参见 [Web UI](#web-ui)。
+终端 TUI 是主要的交互客户端。HTTP 服务器把同一套智能体内核开放给程序化调用，详见 [HTTP 服务器](#http-服务器)。
 
 ## 模型与扩展
 
-内置目录包含来自多个提供商的适配模型。在 TUI 中使用 `/model` 搜索并选择。你只需提供该提供商的 API 密钥；私有网关可通过 Web 设置或 `MINI_AGENT_MODELS` 添加。模型选择与自定义网关设置参见[提供商与模型](#提供商与模型)。
+内置目录包含来自多个提供商的适配模型。在 TUI 中使用 `/model` 搜索并选择。你只需提供该提供商的 API 密钥；私有网关可通过模型提供商 API 或 `MINI_AGENT_MODELS` 添加。模型选择与自定义网关设置参见[提供商与模型](#提供商与模型)。
 
 运行时还支持技能（Skills）、显式配置的 MCP 服务器、本地工具、Git 工作流、外部仓库分析、视觉预处理和文档处理。参阅 [SDK 指南](docs/build-agent-guide.md)，在此运行时之上构建专用智能体。
 
@@ -132,7 +132,7 @@ Web UI 也可以在开发模式下运行：用 `npm run dev` 启动 API，用 `n
 - [构建智能体](docs/build-agent-guide.md) —— 自定义工具、配置档案与委派。
 - [项目分析](docs/project-analysis.md) —— 代码库结构与工程笔记。
 
-**本篇目录：** [最近更新](#最近更新) · [快速开始](#快速开始) · [界面选择](#选择界面) · [模型](#模型与扩展) · [配置](#配置) · [CLI](#cli) · [Web UI](#web-ui) · [集成](#集成) · [终端 TUI](#终端-tui) · [开发](#开发)
+**本篇目录：** [最近更新](#最近更新) · [快速开始](#快速开始) · [界面选择](#选择界面) · [模型](#模型与扩展) · [配置](#配置) · [CLI](#cli) · [HTTP 服务器](#http-服务器) · [集成](#集成) · [终端 TUI](#终端-tui) · [开发](#开发)
 
 ## 配置
 
@@ -249,13 +249,11 @@ Web 任务默认使用 `AgentRunPolicy`。token 和时间预算、工具与写�
 
 设置 `AgentServerOptions.runPolicy` 或 `MINI_AGENT_WEB_*` 环境变量可配置限额。编程式字段覆盖环境变量，环境变量覆盖默认值。值必须为正的安全整数；无效设置会导致初始化失败。预算在安全的轮次边界检查，因此进行中的请求或工具批次可能在暂停前超限。
 
-策略暂停会保存完整的历史和用量，然后发出一个带 `budget_exhausted`、`safety_cap_reached`、`context_exhausted` 或 `stalled` 原因的 `run_stopped` 事件。Web UI 会显示暂停详情和消耗情况。刷新或重启会保留 `runState`，包括本次分配用量和会话累计用量。
-
-Web 任务运行时，一行受 Codex 启发的工作活动行会显示当前工作、耗时和 Stop 控件。其标题等待 600 毫秒，然后每四秒扫过一秒的亮度高光。活动变化会重启扫光，但保留当前轮次的耗时。该视图遵循减少动效（reduced-motion）偏好。来源署名和上游 Apache-2.0 许可证见 `apps/web/THIRD_PARTY_NOTICES.md` 与 `apps/web/public/licenses/openai-codex/`。
+策略暂停会保存完整的历史和用量，然后发出一个带 `budget_exhausted`、`safety_cap_reached`、`context_exhausted` 或 `stalled` 原因、且只发一次的 `run_stopped` 事件。API 客户端会收到暂停详情和预算消耗。刷新或重启会保留 `runState`，包括本次分配用量和会话累计用量。
 
 Continue 按钮会从保存的检查点分配新的默认预算。`POST /api/sessions/:id/continue` 也接受新的限额，例如 `{ "tokenBudget": 50000, "deadlineMs": 300000 }`，或使用 `{ "budgetMode": "remaining" }` 复用保存的分配。停机时间不计入执行时间。剩余预算耗尽时立即暂停。
 
-核心循环会持续运行，直到助手完成、调用方取消或运行策略发出停止事件。不存在默认的 80 轮停止。CLI 运行会从工具事件检测重复动作和持续无进展；TUI 和 Web 还会应用各自配置的预算和紧急安全上限。显式的 `maxTurns` 或 `MINI_AGENT_MAX_TURNS` 仍可作为兼容性安全上限。Web 配置、检查点字段和请求示例参见 [Web 策略与 API 事件](docs/web-run-policy.md)。
+核心循环会持续运行，直到助手完成、调用方取消或运行策略发出停止事件。不存在默认的 80 轮停止。CLI 运行会从工具事件检测重复动作和持续无进展；TUI 和 HTTP 服务器还会应用各自配置的预算和紧急安全上限。显式的 `maxTurns` 或 `MINI_AGENT_MAX_TURNS` 仍可作为兼容性安全上限。服务器配置、检查点字段和请求示例参见 [运行策略与 API 事件](docs/web-run-policy.md)。
 
 ### 自动子代理预检
 
@@ -273,7 +271,7 @@ CLI、TUI 和 HTTP 服务器现在默认启用确定性的代码级预检。循�
 
 `web-researcher` 是需要网络的问题的独立档案。它被授予 `web_search`、`fetch_content`、`get_search_content`、`source_check` 以及只读工作区工具，仅此而已。它刻意*没有*被标记为 `readOnly`，因为子代理只读门禁也会阻断网络访问，从而剥离它存在所要使用的网络工具；工具白名单才是边界。
 
-设置 `MINI_AGENT_SEARCH_ORCHESTRATION=1` 可添加 `search_orchestrate` 工具。它会搜索网络，让 `web-researcher` 规划器把问题拆分为按依赖排序的任务列表，把这些任务作为子代理运行，然后综合出一个答案。每个任务可以绑定自己的模型 —— 任意目录 id 或 Web 设置页中保存的提供商模型 —— 因此不同子代理可以运行在不同的第三方网关上。该工作流把每次子代理调用都路由到宿主机自身的子代理工具，因此权限、token 预算、预处理器和 `/multi-agent` 角色绑定都原样适用。父代理和嵌套子代理可以通过 `MINI_AGENT_GLOBAL_TOKEN_BUDGET` 共享总 token 预算；`MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` 限制重叠的 `subagent_batch` 工作量。并发限制值为 `0` 表示无限制。
+设置 `MINI_AGENT_SEARCH_ORCHESTRATION=1` 可添加 `search_orchestrate` 工具。它会搜索网络，让 `web-researcher` 规划器把问题拆分为按依赖排序的任务列表，把这些任务作为子代理运行，然后综合出一个答案。每个任务可以绑定自己的模型 —— 任意目录 id 或通过模型提供商 API 保存的提供商模型 —— 因此不同子代理可以运行在不同的第三方网关上。该工作流把每次子代理调用都路由到宿主机自身的子代理工具，因此权限、token 预算、预处理器和 `/multi-agent` 角色绑定都原样适用。父代理和嵌套子代理可以通过 `MINI_AGENT_GLOBAL_TOKEN_BUDGET` 共享总 token 预算；`MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` 限制重叠的 `subagent_batch` 工作量。并发限制值为 `0` 表示无限制。
 
 子代理预算是二维的，可以组合使用：除了上面的 token 预算，共享预算状态（`AgentRuntimeRef` 上的 `GlobalBudgetState`，或子代理工具和 `PipelineOrchestratorOptions` 的 `agentBudgetCalls` 选项）还携带一个**调用预算** —— 对所有深度、批次以及 worker/reviewer 派发的子代理启动总数的硬上限。面板在启动**前**校验：如果同步批次、异步批次提交或流水线波次需要超过剩余预算的调用数，则整体拒绝，避免任何子任务亏本地启动（Grok Build `agent_budget` 语义）。`dynamic` 批次分配策略还会在每个依赖波次开始时重新拆分剩余全局 token 预算，使后续波次继承前面波次节省的额度。提供商速率限制失败（429 / "rate limit"）会表现为 `rate_limit` 子代理错误，而不是笼统的 `api` 错误。
 
@@ -424,7 +422,7 @@ MINI_AGENT_MODELS='[{"provider":"company","id":"company-model-v1","baseUrl":"htt
 
 `MINI_AGENT_MODELS` 是 JSON 数组。每个条目需要 `provider`、`id`、`baseUrl` 和 `apiKeyEnv`；可选字段为 `input`、`tools`、`contextWindow` 和 `api`（`"anthropic-messages"` 可让 Claude 在 `baseUrl` 为私有网关时仍使用原生 Messages）。
 
-Web UI 无需编辑环境变量即可持久化同样的设置。打开 **Settings → Models → Custom model API**，选择 **Add provider**，输入提供商 ID、base URL、API 密钥、协议以及一个或多个模型 id。**Fetch models** 会读取提供商的 `/models` 端点并填充模型列表；也可以手动输入模型。支持的协议有 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。配置存储在 `MINI_AGENT_MODEL_CONFIG`（或 `~/.mini-agent/models.json`）中，权限仅限所有者；Web API 从不返回 API 密钥。请使用服务的 API base URL，不带 `/chat/completions`、`/responses` 或 `/messages`。OpenAI 协议会保留配置的前缀（服务需要时包含 `/v1`）。Anthropic 接受带或不带尾部 `/v1` 的 base URL。
+HTTP 服务器无需编辑环境变量即可持久化同样的设置：`POST/PUT /api/model-providers` 保存提供商 ID、base URL、API 密钥、协议以及模型列表，`POST /api/model-providers/discover` 读取提供商的 `/models` 端点。支持的协议有 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。配置存储在 `MINI_AGENT_MODEL_CONFIG`（或 `~/.mini-agent/models.json`）中，权限仅限所有者；服务器 API 从不返回 API 密钥。请使用服务的 API base URL，不带 `/chat/completions`、`/responses` 或 `/messages`。OpenAI 协议会保留配置的前缀（服务需要时包含 `/v1`）。Anthropic 接受带或不带尾部 `/v1` 的 base URL。
 
 对于自定义推理模型，勾选 **Enable thinking** 并选择 **Default thinking level**。常见设置会自动填充；DeepSeek 的 URL 和模型 id 使用 DeepSeek 的思考格式。在对话的 **Effort** 菜单中更改当前级别。
 
@@ -536,27 +534,23 @@ npx tsx src/cli.ts "读取 package.json 并总结项目名"
 
 事件（`assistant` / `tool_start` / `tool_end` / `done`）记录到 stderr；最终助手文本输出到 stdout。
 
-## Web UI
+## HTTP 服务器
 
-GUI 把模型凭据和文件工具保留在本地 Node 服务器中。浏览器只接收经过净化的文本/工具事件，不会从智能体历史记录中收到 API 密钥或图片 base64。
+> 浏览器前端（`apps/web`）已于 2026-12-04 移除：终端 TUI 是主要的交互客户端。
+> `createAgentServer` 及其 REST/NDJSON API 仍完整支持，可用于脚本、嵌入和外部集成。
+
+服务器把模型凭据和文件工具保留在本地 Node 进程中。API 客户端只接收经过净化的文本/工具事件，不会从智能体历史记录中看到 API 密钥或图片 base64。
 
 ```bash
-# development: API on 127.0.0.1:3001, GUI on 127.0.0.1:5173
+# 开发模式：API 运行在 127.0.0.1:3001，带文件监听
 npm run dev
 
-# production build, then serve GUI + API together on 127.0.0.1:3001
+# 运行构建后的服务器
 npm run build
 npm run serve
-
-# packaged Web entry: starts the local API and opens the bundled Web UI
-npm run build:package
-node dist/web-launcher.js
-
-# after installing the package globally, the same entry is:
-mini-agent-loop-web --workspace /absolute/path/to/project
 ```
 
-Web 启动器是一个额外的入口点。它不会取代现有的 `mini-agent-loop` Ink 客户端或 `mini-agent-loop-run` 一次性 CLI。用 `--no-open` 保持浏览器关闭，或用 `--port <number>` 选择其他本地端口。`--workspace <path>` 为新建会话设置默认项目目录；单个会话仍可使用 Web 工作区选择器。
+也可以通过 `createAgentServer({ llm, workspace, ... })` 以编程方式启动，并把返回的 Express 应用挂载到你需要的地方。会话持久化在 `AGENT_DATA_DIR`（按工作区隔离，默认 30 天 TTL），服务器重启后会恢复。
 
 可选的服务器环境变量：
 
@@ -702,7 +696,7 @@ POST   /api/sessions/:id/plan/retry           { yes?, force? } -> NDJSON stream
 
 ## 终端 TUI
 
-Ink 终端客户端与 CLI 和 Web GUI 使用同一个 Agent Core 和工具注册表。它支持流式输出、工具活动、文件补全和本地 `/model` 选择器。权限模式用 `Shift+Tab` 循环切换：
+Ink 终端客户端与 CLI 和 HTTP 服务器使用同一个 Agent Core 和工具注册表。它支持流式输出、工具活动、文件补全和本地 `/model` 选择器。权限模式用 `Shift+Tab` 循环切换：
 
 | 模式 | 是否执行工具？ | 是否询问用户？ | 典型用途 |
 | --- | --- | --- | --- |
@@ -739,7 +733,7 @@ npm start -- --resume-claude <session-id-or-title> "continue the imported work"
 npm start -- --resume-codex latest
 ```
 
-在 TUI 中，`/resume-claude [ref]` 和 `/resume-codex [ref]` 会把转录导入新的本地会话。Web 侧边栏也有相同操作。`/resume` 仍然只打开本项目保存的会话。重复导入同一个来源会话会重新打开已有的本地会话。读取器会检查主机上的 `~/.claude` 或 `~/.codex`；看不到该主目录的 Docker 沙箱没有可导入的转录。
+在 TUI 中，`/resume-claude [ref]` 和 `/resume-codex [ref]` 会把转录导入新的本地会话；服务器也通过 `POST /api/sessions/import` 提供同样的导入能力。`/resume` 仍然只打开本项目保存的会话。重复导入同一个来源会话会重新打开已有的本地会话。读取器会检查主机上的 `~/.claude` 或 `~/.codex`；看不到该主目录的 Docker 沙箱没有可导入的转录。
 
 CLI 一次性运行接受 `--mode plan|bypass`（默认 `plan`）。原有的 `approval` 权限模式不再支持；只读运行迁移到 `plan`，可信无人值守运行迁移到 `bypass`，或者使用下面的计划工作流在写入前人工审查。`--plan` 强制 plan 模式；`--plan-execute` 加载保存的计划并在 `bypass` 下执行。可能写文件的无人值守执行请使用 `--mode=bypass`。
 

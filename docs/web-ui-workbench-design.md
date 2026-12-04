@@ -1,5 +1,8 @@
 # Mini Agent Loop Web UI 工作台集成开发文档
 
+> **已归档（2026-12-04）**：浏览器前端 `apps/web` 已从仓库移除，终端 TUI 是唯一交互客户端。
+> 本文档保留为设计历史，不再维护。
+
 **项目：** `mini-agent-loop`
 **功能名称：** Web Workbench
 **核心入口：** `/web-ui`

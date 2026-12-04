@@ -321,21 +321,6 @@ describe("P5 API key leak audit", () => {
 // 9. TUI slash command independence
 // ---------------------------------------------------------------------------
 describe("P5 TUI slash command independence", () => {
-  it("web-ui command is registered and parseable", async () => {
-    // Import the parser to verify it's wired correctly.
-    const { parseSlashCommand } = await import("../src/tui/slash-commands.ts");
-    const parsed = parseSlashCommand("/web-ui status");
-    assert.ok(parsed);
-    assert.equal(parsed.cmd, "web-ui");
-    // raw contains everything after the leading slash, including the command name.
-    assert.equal(parsed.raw, "web-ui status");
-
-    const help = parseSlashCommand("/web-ui --no-open --port 3080");
-    assert.ok(help);
-    assert.equal(help.cmd, "web-ui");
-    assert.equal(help.raw, "web-ui --no-open --port 3080");
-  });
-
   it("unknown slash commands are not sent to LLM (parsed as null)", async () => {
     const { parseSlashCommand } = await import("../src/tui/slash-commands.ts");
     const parsed = parseSlashCommand("/nonexistent-command");

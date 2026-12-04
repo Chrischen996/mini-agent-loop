@@ -10,7 +10,6 @@ export type SlashCommand =
   | { cmd: "todo"; todo: LegacyTodoCommand }
   | { cmd: "mcp"; serverId?: string }
   | { cmd: "resume"; raw: string }
-  | { cmd: "web-ui"; raw: string }
   | { cmd: "todos-run"; args: ParsedTodosRunArgs }
   | null;
 
@@ -95,7 +94,6 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: "skills", usage: "/skills [on|off|list|clear] [name]", description: "Manage session skills" },
   { name: "init", usage: "/init [--force] [--print]", description: "Agent turn: LLM surveys the repo and writes AGENT.MD; --force may overwrite; --print previews the template without the model" },
   { name: "multi-agent", usage: "/multi-agent [task]", description: "Start a multi-agent workflow (planner → worker → reviewer)" },
-  { name: "web-ui", usage: "/web-ui [--no-open] [--port N]", description: "Start local Web workbench (DeepSeek Harness-style)" },
   { name: "help", usage: "/help", description: "Show help" },
   { name: "exit", usage: "/exit", description: "Alias of /quit", alias: true },
   { name: "quit", usage: "/quit", description: "Exit" },
@@ -139,7 +137,6 @@ export function parseSlashCommand(input: string): SlashCommand {
     case "resume": return { cmd: "resume", raw: s.slice(1).trim() };
     case "resume-claude":
     case "resume-codex": return { cmd: "resume", raw: s.slice(1).trim() };
-    case "web-ui": return { cmd: "web-ui", raw: s.slice(1).trim() };
     default: return null;
   }
 }

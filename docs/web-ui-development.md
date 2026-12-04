@@ -1,5 +1,9 @@
 # Web UI 开发状态记录
 
+> **已归档（2026-12-04）**：浏览器前端 `apps/web` 已从仓库移除，终端 TUI 是唯一交互客户端。
+> 本文档仅作历史实施记录保留，不再维护。`createAgentServer` 的 REST/NDJSON API 仍然有效，
+> 相关协议见 [web-run-policy.md](web-run-policy.md)。
+
 > 本文档记录 `/web-ui` 工作台（参考 1.md / DeepSeek Harness）的分阶段实施状态，供后续阶段与协作开发者交接。
 
 ## 阶段状态

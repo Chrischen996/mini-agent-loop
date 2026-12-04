@@ -8,15 +8,12 @@
     "mini-agent-loop": "dist/tui-supervisor.js",
     "mini-agent-loop-tui": "dist/tui-supervisor.js",
     "mini-agent-loop-tui-legacy": "dist/tui.js",
-    "mini-agent-loop-run": "dist/cli.js",
-    "mini-agent-loop-web": "dist/web-launcher.js"
+    "mini-agent-loop-run": "dist/cli.js"
   },
   "files": [
     "version-check.js",
     "dist",
     "README.md",
-    "apps/web/THIRD_PARTY_NOTICES.md",
-    "apps/web/public/licenses/openai-codex",
     "skills"
   ],
   "repository": {
@@ -35,7 +32,6 @@
     "start": "tsx src/cli.ts",
     "tui": "node --import tsx src/tui/process-supervisor.ts",
     "tui:prod": "npm run build && node dist/tui-supervisor.js",
-    "web:start": "tsx src/web-launcher.ts",
     "dev": "tsx watch src/server.ts",
     "dev:server": "tsx watch src/server.ts",
     "serve": "tsx src/server.ts",
@@ -47,7 +43,7 @@
     "bench:json": "tsx scripts/bench-tui.ts --json",
     "bench:update": "tsx scripts/bench-tui.ts --json --stable > scripts/bench-tui.baseline.json",
     "bench:baseline": "tsx scripts/bench-tui.ts --json --baseline=scripts/bench-tui.baseline.json",
-    "build:package": "tsx build.ts && npm run web:build && node -e \"const fs=require('node:fs'); for (const file of ['dist/cli.js', 'dist/tui.js', 'dist/web-launcher.js']) fs.chmodSync(file, 0o755)\"",
+    "build:package": "tsx build.ts && node -e \"const fs=require('node:fs'); for (const file of ['dist/cli.js', 'dist/tui.js']) fs.chmodSync(file, 0o755)\"",
     "prepack": "npm run build:package",
     "dev:inspect": "node --inspect=0.0.0.0:8888 --import tsx src/tui/ink-main.tsx",
     "tui:inspect": "tsx src/tui/ink-main.tsx --inspect=9229",
@@ -56,9 +52,6 @@
     "test:coverage": "c8 tsx --test --test-force-exit --test-timeout=120000 \"test/**/*.test.ts\"",
     "test:coverage:ci": "c8 --check-coverage tsx --test --test-force-exit --test-timeout=120000 \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "web:dev": "vite --host 127.0.0.1 --port 5173",
-    "web:build": "vite build",
-    "web:typecheck": "tsc -p apps/web/tsconfig.json --noEmit",
     "archive-tasks": "tsx scripts/archive-tasks.ts"
   },
   "engines": {

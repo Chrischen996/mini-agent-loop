@@ -7,7 +7,7 @@
 
 An extensible TypeScript runtime for building and running coding agents. Use
 the same agent core from an interactive terminal, a one-shot CLI, or a local
-Web UI, then extend it with your own models, tools, skills, and workflows.
+HTTP server, then extend it with your own models, tools, skills, and workflows.
 
 ## Recent Updates
 
@@ -15,7 +15,7 @@ The latest releases focus on long-running focus, terminal polish, and per-role
 model control:
 
 - **Persistent thread goals** — one bounded goal per session that survives
-  compaction and resume, with automatic continuation steering and CLI/TUI/Web
+  compaction and resume, with automatic continuation steering and CLI/TUI/server
   controls. Now enabled by default (`MINI_AGENT_GOALS=0` to opt out).
 - **Gemini-style themes & highlighting** — a first-run theme dialog, 19 ported
   palettes, a `/theme` command, startup-dialog policy, and theme-driven syntax
@@ -33,7 +33,7 @@ See [Persistent thread goals](#persistent-thread-goals),
 
 | Capability | What it does |
 |---|---|
-| Multiple ways to run | Ink terminal UI, resumable CLI, and local Web chat with an HTTP/NDJSON API. |
+| Multiple ways to run | Ink terminal UI, a resumable one-shot CLI, and a local HTTP/NDJSON server API. |
 | Ready-to-select models | Browse the built-in multi-provider catalog from `/model`; configure a provider credential, then select an adapted model without defining its endpoint yourself. |
 | Coding tools | Read, edit, write, search, and run commands in a workspace, with argument validation and workspace boundary checks. |
 | Extensible workflows | Skills, explicitly configured MCP servers, Git operations, plans, and Plan-Act execution. |
@@ -79,7 +79,7 @@ flowchart TB
     direction LR
     CLI["CLI<br/>One-shot runs and session resume"]
     TUI["Terminal UI<br/>Interactive coding and task control"]
-    WEB["Web UI and HTTP API<br/>Browser chat and streamed events"]
+    WEB["HTTP Server<br/>REST and NDJSON API for integrations"]
   end
 
   CORE["Shared Agent Core<br/>Model turn | tool validation | permissions | context | events"]
@@ -133,17 +133,17 @@ model turn.
 |---|---|---|
 | Terminal UI | `mini-agent-loop` or `npm run tui` | Interactive coding, model selection, sessions, and task control. |
 | CLI | `mini-agent-loop-run "..."` or `npm start -- "..."` | One-shot jobs, scripting, and resuming sessions. |
-| Web UI | `mini-agent-loop-web` or `npm run web:start` | Browser-based chat, workspace selection, and streamed tool activity. |
+| HTTP server | `npm run serve` or `createAgentServer(...)` | Scripting, embedding, and external integrations over REST/NDJSON. |
 
-The Web UI can also be run in development with `npm run dev` for the API and
-`npm run web:dev` for the frontend. See [Web UI](#web-ui) for build and launch
-options.
+The Terminal TUI is the primary interactive client. The HTTP server exposes the
+same agent loop for programmatic use; see [HTTP Server](#http-server).
 
 ## Models and Extensions
 
 The built-in catalog includes adapted models from multiple providers. In the
 TUI, use `/model` to search and select one. You only need to provide that
-provider's API key; private gateways can be added through Web settings or
+provider's API key; private gateways can be added through the model-provider
+API or
 `MINI_AGENT_MODELS`. Model selection and custom gateway setup are described in
 [Providers and models](#providers-and-models).
 
@@ -163,7 +163,7 @@ specialized agent on top of the runtime.
 **In this README:** [Recent Updates](#recent-updates) · [Quick Start](#quick-start) ·
 [Interfaces](#choose-an-interface) ·
 [Models](#models-and-extensions) · [Configuration](#configuration) · [CLI](#cli) ·
-[Web UI](#web-ui) · [Integrations](#integrations) · [Terminal TUI](#terminal-tui) ·
+[HTTP Server](#http-server) · [Integrations](#integrations) · [Terminal TUI](#terminal-tui) ·
 [Development](#development)
 
 ## Configuration
@@ -335,18 +335,11 @@ request or tool batch can exceed a limit before pausing.
 
 A policy pause saves complete partial history and usage, then emits one
 `run_stopped` event with `budget_exhausted`, `safety_cap_reached`,
-`context_exhausted`, or `stalled`. The Web UI displays the pause details and
-consumption. Refreshing or restarting preserves `runState`, including allocation
-usage and cumulative session usage.
+`context_exhausted`, or `stalled`. API clients receive the pause details and
+budget consumption. Refreshing or restarting preserves `runState`, including
+allocation usage and cumulative session usage.
 
-While a Web task runs, one Codex-inspired activity row shows the current work,
-elapsed time and a Stop control. Its title waits 600 ms, then sweeps a brightness
-highlight for one second every four seconds. Changing activity restarts the
-sweep while preserving the turn's elapsed time. The view follows reduced-motion
-preferences. Source attribution and the upstream Apache-2.0 license are included
-in `apps/web/THIRD_PARTY_NOTICES.md` and `apps/web/public/licenses/openai-codex/`.
-
-The Continue button allocates a new default budget from the saved checkpoint.
+The Continue request allocates a new default budget from the saved checkpoint.
 `POST /api/sessions/:id/continue` also accepts new limits such as
 `{ "tokenBudget": 50000, "deadlineMs": 300000 }`, or
 `{ "budgetMode": "remaining" }` to reuse the saved allocation. Downtime is
@@ -354,8 +347,8 @@ excluded from execution time. Exhausted remaining budgets pause immediately.
 
 The core loop runs until the assistant completes, the caller cancels, or a run
 policy emits a stop event. There is no default 80-turn stop. CLI runs detect
-repeated actions and sustained no-progress from tool events; TUI and Web also
-apply their configured budgets and emergency safety caps. Explicit `maxTurns`
+repeated actions and sustained no-progress from tool events; the TUI and server
+also apply their configured budgets and emergency safety caps. Explicit `maxTurns`
 or `MINI_AGENT_MAX_TURNS` remains available as a compatibility safety cap.
 See [Web policy and API events](docs/web-run-policy.md) for Web configuration,
 checkpoint fields and request examples.
@@ -399,7 +392,7 @@ Set `MINI_AGENT_SEARCH_ORCHESTRATION=1` to add the `search_orchestrate` tool.
 It searches the web, asks a `web-researcher` planner to split the question into
 a dependency-ordered task list, runs those tasks as subagents, then synthesizes
 one answer. Each task may pin its own model — any catalog id or a model from a
-provider saved in the Web settings page — so different subagents can run on
+provider saved through the model-provider API — so different subagents can run on
 different third-party gateways. The workflow routes every subagent call through
 the host's own subagent tool, so permissions, token budgets, preprocessors and
 `/multi-agent` role bindings apply unchanged. The
@@ -606,11 +599,11 @@ MINI_AGENT_MODELS='[{"provider":"company","id":"company-model-v1","baseUrl":"htt
 `contextWindow`, and `api` (`"anthropic-messages"` keeps Claude on native
 Messages even when `baseUrl` is a private gateway).
 
-The Web UI can persist the same setup without editing environment variables.
-Open **Settings → Models → Custom model API**, choose **Add provider**, and
-enter the provider ID, base URL, API key, protocol, and one or more model IDs.
-**Fetch models** reads the provider's `/models` endpoint and fills the model
-list; models can also be entered manually. Supported protocols are OpenAI Chat
+The HTTP server can persist the same setup without editing environment
+variables: `POST/PUT /api/model-providers` stores the provider ID, base URL,
+API key, protocol, and model list under the data directory, and
+`POST /api/model-providers/discover` reads the provider's `/models`
+endpoint. Supported protocols are OpenAI Chat
 Completions, OpenAI Responses, and Anthropic Messages. The configuration is
 stored in `MINI_AGENT_MODEL_CONFIG` (or `~/.mini-agent/models.json`) with
 owner-only permissions; API keys are never returned by the Web API.
@@ -772,33 +765,29 @@ Do **not** write `npm start ` with a trailing space in the script name, and keep
 
 Events (`assistant` / `tool_start` / `tool_end` / `done`) log to stderr; final assistant text prints to stdout.
 
-## Web UI
+## HTTP Server
 
-The GUI keeps model credentials and file tools in a local Node server. The
-browser receives sanitized text/tool events and never receives API keys or
-image base64 from the agent history.
+> The browser front-end (`apps/web`) was removed on 2026-12-04: the Terminal TUI
+> is the primary interactive client. `createAgentServer` and its REST/NDJSON API
+> remain fully supported for scripting, embedding, and external integrations.
+
+The server keeps model credentials and file tools in a local Node process. API
+clients receive sanitized text/tool events and never see API keys or image
+base64 from the agent history.
 
 ```bash
-# development: API on 127.0.0.1:3001, GUI on 127.0.0.1:5173
+# development: API on 127.0.0.1:3001 with watch mode
 npm run dev
 
-# production build, then serve GUI + API together on 127.0.0.1:3001
+# run the built server
 npm run build
 npm run serve
-
-# packaged Web entry: starts the local API and opens the bundled Web UI
-npm run build:package
-node dist/web-launcher.js
-
-# after installing the package globally, the same entry is:
-mini-agent-loop-web --workspace /absolute/path/to/project
 ```
 
-The Web launcher is an additional entry point. It does not replace the
-existing `mini-agent-loop` Ink client or `mini-agent-loop-run` one-shot CLI.
-Use `--no-open` to keep the browser closed, or `--port <number>` to choose a
-different local port. `--workspace <path>` sets the default project directory
-for new sessions; individual sessions can still use the Web workspace picker.
+Start it programmatically with `createAgentServer({ llm, workspace, ... })` and
+mount the returned Express app wherever you need it. Sessions are persisted
+under `AGENT_DATA_DIR` (workspace-scoped, 30-day default TTL) and restored when
+the server restarts.
 
 Optional server environment:
 
@@ -807,12 +796,12 @@ PORT=3001
 AGENT_WORKSPACE=/absolute/path/to/workspace
 ```
 
-The chat supports multi-turn sessions, workspace file-tree path references,
-up to five images per message, file selection or clipboard image paste, tool
-activity events, Markdown rendering, and new-session reset. Selecting a file in
-the sidebar only adds a path reference; the agent still uses the `read` tool to
-load contents. Sessions are persisted under `AGENT_DATA_DIR` (workspace-scoped,
-with a 30-day default TTL) and are restored when the server restarts.
+The API supports multi-turn sessions, workspace file-tree path references, up
+to five images per message, streamed tool activity events, and new-session
+reset. Referencing a file adds a path only; the agent still uses the `read`
+tool to load contents. See [docs/architecture.md](docs/architecture.md) for the
+route modules and [docs/web-run-policy.md](docs/web-run-policy.md) for run
+budgets, checkpoints, and the Continue protocol.
 
 The CLI, TUI, and Web server expose `bg_start`, `bg_status`, `bg_logs`,
 `bg_send`, `bg_wait`, `bg_kill`, `bg_snapshot`, `bg_replay`,
@@ -1087,7 +1076,7 @@ Session detail (`GET /api/sessions/:id`) includes `planStatus` when a plan exist
 ## Terminal TUI
 
 The Ink terminal client uses the same Agent Core and tool registry as the CLI
-and Web GUI. It supports streaming output, tool activity, file completion, and
+and HTTP server. It supports streaming output, tool activity, file completion, and
 the local `/model` selector. Permission modes are cycled with `Shift+Tab`:
 
 | Mode | Executes tools? | Asks user? | Typical use |
@@ -1184,7 +1173,8 @@ npm start -- --resume-codex latest
 ```
 
 In the TUI, `/resume-claude [ref]` and `/resume-codex [ref]` import the
-transcript into a new local session. The Web sidebar has the same action.
+transcript into a new local session; the server exposes the same import through
+`POST /api/sessions/import`.
 `/resume` still opens only this project's saved sessions. A repeated import of
 the same source session reopens the existing local session. The reader checks
 `~/.claude` or `~/.codex` on the host; a Docker sandbox that cannot see that
