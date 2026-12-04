@@ -95,6 +95,8 @@ for request validation, stop reasons and counter semantics.
 | `src/skills/` | Skill discovery, progressive loading, activation |
 | `src/mcp/` | MCP client, config, tool adapter, approval gate |
 | `src/subagent/` | Subagent tool, profiles, auto-delegation, cost accounting |
+| `src/triggers/` | Trigger subsystem: cron/interval/file-watch/webhook definitions, `TriggerManager`, model-facing `trigger_*` tools (opt-in via `MINI_AGENT_TRIGGERS=1`) |
+| `src/communication/` | `ask_user` tool and question channel: result validation, answer prompt, key mapping |
 | `src/plan/` | Plan kernel: in-memory plan lifecycle, phase state machine, LLM plan parser, and on-disk document workflow (create/approve/archive/history) |
 | `src/goal/` | Persistent thread goal: state store, manager, model tools, steering, runtime controller |
 | `src/orchestration/` | Background jobs, pause gate, session gate, memory store |
@@ -124,11 +126,15 @@ can be read and changed in isolation.
 | `plan-document.ts` | `/api/sessions/:id/plan*` |
 | `skills.ts` | `/api/sessions/:id/skills` |
 | `files.ts` | `/api/sessions/:id/files/:fileId` |
+| `background-tasks.ts` | `/api/background-tasks*` (list, get, create, logs, input, kill, wait) |
+| `model-providers.ts` | `/api/model-providers*` (CRUD, discover) |
+| `sessions.ts` | `/api/sessions*` (list, create, get, delete, fork, rewind, tree, import), `/api/foreign-sessions`, `/api/sessions/:id/goal` |
+| `triggers.ts` | `/api/triggers*` (list, create, pause, delete, fire) |
 
-Still owned by `src/server.ts`: `/api/config`, session CRUD (list, create, fork,
-rewind, tree, delete), per-session model switching, and the streaming
-`POST /api/sessions/:id/messages` and `/api/sessions/:id/continue` endpoints, which is tightly coupled to
-session mutation and abort handling.
+Still owned by `src/server.ts`: `/api/config`, the plan run endpoints
+(`POST /api/sessions/:id/plan/{generate,execute,retry}`), and the streaming
+`POST /api/sessions/:id/messages` and `/api/sessions/:id/continue` endpoints,
+which are tightly coupled to session mutation and abort handling.
 
 ## Generated artifacts
 

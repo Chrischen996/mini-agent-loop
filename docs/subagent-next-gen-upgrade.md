@@ -248,7 +248,7 @@ scheduler.recordExecution({
 - [ ] 实现 DAG 拓扑排序
 - [ ] 支持 `executePlan(tasks)` 自动调度
 - [ ] 处理失败传播与回滚
-- [ ] 可视化依赖图（TUI / Web UI）
+- [ ] 可视化依赖图（TUI）
 
 ### Week 4: 协作与共享
 - [ ] 实现 `SharedContext` 共享黑板
