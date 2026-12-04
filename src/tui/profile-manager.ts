@@ -26,20 +26,28 @@ export type ProfileManagerDeps = {
 
 export type ModelSetupOptions = {
   /**
-   * Always open the setup form (Base URL → API key → model level) instead of
-   * committing a model whose key is already available. The catalog side of
-   * the model picker uses this so a selection always re-enters its settings.
-   * The API key field is left empty so the key must be re-entered (never
-   * prefilled from env vars, the current config, or saved profiles); only an
-   * explicit `--api-key` override is honored. A blank key is rejected instead
-   * of falling back to a saved profile, the current config, or an environment
-   * variable. Saving the form persists a new profile that then appears on the
-   * configured side.
+   * Treat the setup form as a fresh credential entry rather than a confirmation
+   * of what is already configured. The catalog side of the model picker uses
+   * this: the API key field is left empty (never prefilled from env vars, the
+   * current config, or saved profiles) and only an explicit `--api-key`
+   * override is honored, and a blank submission is rejected instead of falling
+   * back to a saved profile, the current config, or an environment variable.
+   * Saving the form persists a new profile that then appears on the configured
+   * side. Without it the form still opens, but prefills a resolvable key so the
+   * user only has to confirm it.
    */
   forceSetup?: boolean;
 };
 
-/** Switch directly when a model has configured credentials; otherwise open setup. */
+/**
+ * Open the credential setup form for a model selection.
+ *
+ * Selecting a model always walks the Base URL → API key → level steps; a
+ * resolved key (model config, provider env var, or the current session's)
+ * only prefills the field, it never skips the form. `forceSetup` (the All
+ * models side of the picker) additionally clears the prefill and rejects a
+ * blank submission.
+ */
 export function startModelSetup(
   model: ModelRef,
   overrides: ModelSwitchOverrides,
@@ -53,20 +61,7 @@ export function startModelSetup(
     .find((value): value is string => Boolean(value));
 
   const canReuseCurrentKey = model.provider === llm.provider && model.baseUrl === llm.baseUrl;
-  const hasOverrides = Boolean(overrides.baseUrl || overrides.apiKey || overrides.protocol);
-  const configuredKey = model.apiKey ?? providerKey ?? (canReuseCurrentKey ? llm.apiKey : undefined);
   const forceSetup = options.forceSetup === true;
-
-  // Catalog models already have a provider endpoint and key source. Use that
-  // integration directly; the setup form is for custom gateways or missing keys.
-  if (!hasOverrides && !forceSetup && configuredKey) {
-    return commitModelSetup({
-      model,
-      baseUrl: model.baseUrl,
-      apiKey: configuredKey,
-      field: "apiKey",
-    }, configuredKey, deps, { persistProfile: false });
-  }
 
   setModelSetup({
     model,
@@ -137,7 +132,7 @@ export async function commitModelSetup(
   setup: ModelSetupState,
   apiKey: string,
   deps: ProfileManagerDeps,
-  options: { persistProfile?: boolean; thinkingLevel?: ModelThinkingLevel } = {},
+  options: { thinkingLevel?: ModelThinkingLevel } = {},
 ): Promise<void> {
   const { llm, setLlm, setModelSetup, setAcMode, setInput, dispatch, historyRef } = deps;
 
@@ -181,26 +176,25 @@ export async function commitModelSetup(
     setModelSetup(undefined);
     setAcMode(null);
     setInput("");
-    if (options.persistProfile !== false) {
-      // Auto-save as a named profile (fire-and-forget, non-fatal)
-      const defaultName = savedModelProfileName(setup.model);
-      try {
-        await saveProfile(defaultName, {
-          model: `${setup.model.provider}/${setup.model.id}`,
-          baseUrl: newLlmConfig.baseUrl,
-          apiKey: newLlmConfig.apiKey,
-          thinkingLevel: newLlmConfig.thinkingLevel,
-          ...(newLlmConfig.timeoutMs !== undefined ? { timeoutMs: newLlmConfig.timeoutMs } : {}),
-          ...(newLlmConfig.firstResponseTimeoutMs !== undefined
-            ? { firstResponseTimeoutMs: newLlmConfig.firstResponseTimeoutMs }
-            : {}),
-          ...(newLlmConfig.streamIdleTimeoutMs !== undefined
-            ? { streamIdleTimeoutMs: newLlmConfig.streamIdleTimeoutMs }
-            : {}),
-        });
-      } catch {
-        // non-fatal: model is already switched in memory
-      }
+    // Auto-save as a named profile (fire-and-forget, non-fatal) so the next
+    // selection of this model can be activated from the configured side.
+    const defaultName = savedModelProfileName(setup.model);
+    try {
+      await saveProfile(defaultName, {
+        model: `${setup.model.provider}/${setup.model.id}`,
+        baseUrl: newLlmConfig.baseUrl,
+        apiKey: newLlmConfig.apiKey,
+        thinkingLevel: newLlmConfig.thinkingLevel,
+        ...(newLlmConfig.timeoutMs !== undefined ? { timeoutMs: newLlmConfig.timeoutMs } : {}),
+        ...(newLlmConfig.firstResponseTimeoutMs !== undefined
+          ? { firstResponseTimeoutMs: newLlmConfig.firstResponseTimeoutMs }
+          : {}),
+        ...(newLlmConfig.streamIdleTimeoutMs !== undefined
+          ? { streamIdleTimeoutMs: newLlmConfig.streamIdleTimeoutMs }
+          : {}),
+      });
+    } catch {
+      // non-fatal: model is already switched in memory
     }
   } catch (error) {
     setModelSetup({ ...setup, apiKey: apiKey.trim(), error: error instanceof Error ? error.message : String(error) });

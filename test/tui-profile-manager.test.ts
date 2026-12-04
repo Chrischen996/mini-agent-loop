@@ -42,18 +42,26 @@ describe("model setup reuses configured provider credentials", () => {
     await rm(storeDir, { recursive: true, force: true });
   });
 
-  it("switches to a catalog model without opening setup or persisting the environment key", async () => {
+  it("opens the setup form prefilled with the environment key", async () => {
     const model = getAllModels().find((candidate) => candidate.provider === "xai" && candidate.id === "grok-build-0.1");
     assert.ok(model);
 
     const base = makeLlmConfig({ apiKey: "sk-old", baseUrl: "https://old.example/v1", model: "gpt-4o-mini" });
     let applied = base;
     let setupOpened = false;
+    let openedField: "baseUrl" | "apiKey" | "effort" | "deleteConfirm" | undefined;
+    let openedApiKey = "";
     const deps: ProfileManagerDeps = {
       llm: base,
       setLlm: (next) => { applied = next; },
-      setModelSetup: (setup) => { if (setup) setupOpened = true; },
-      setAcMode: (mode) => { if (mode === "model-setup") setupOpened = true; },
+      setModelSetup: (setup) => {
+        if (setup) {
+          setupOpened = true;
+          openedField = setup.field;
+          openedApiKey = setup.apiKey;
+        }
+      },
+      setAcMode: () => undefined,
       setInput: () => undefined,
       setAcIndex: () => undefined,
       setProfileListState: () => undefined,
@@ -63,11 +71,13 @@ describe("model setup reuses configured provider credentials", () => {
 
     await startModelSetup(model, {}, deps);
 
-    assert.equal(applied.model, model.id);
-    assert.equal(applied.provider, model.provider);
-    assert.equal(applied.baseUrl, model.baseUrl);
-    assert.equal(applied.apiKey, "sk-test-xai");
-    assert.equal(setupOpened, false);
+    // Selecting a model always walks the setup form; a resolvable environment
+    // key prefills the field so the user confirms it instead of re-typing, but
+    // it never commits the switch silently.
+    assert.equal(setupOpened, true);
+    assert.equal(openedField, "baseUrl");
+    assert.equal(openedApiKey, "sk-test-xai");
+    assert.equal(applied.model, base.model, "model config must not switch until the form is committed");
     assert.equal(existsSync(storePath), false);
   });
 
