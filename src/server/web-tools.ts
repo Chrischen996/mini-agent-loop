@@ -104,8 +104,11 @@ export function createWebWorkspaceToolProvider(config: WebWorkspaceToolsConfig):
     backgroundTaskManager: config.backgroundTaskManager,
     tools: config.toolSelection?.tools,
     excludeTools: config.toolSelection?.excludeTools,
-    // The Web UI renders questions and can answer them, so the model may ask.
-    askUser: true,
+    // `ask_user` is intentionally not advertised here: the Web UI has no
+    // question renderer, and offering the tool would strand the model on a
+    // turn it ends waiting for an answer nobody can give. The capability flag
+    // in loop.ts auto-detects the tool list, so headless sessions keep asking
+    // in prose instead.
     ...(config.triggerManager ? { triggerManager: config.triggerManager } : {}),
   });
 

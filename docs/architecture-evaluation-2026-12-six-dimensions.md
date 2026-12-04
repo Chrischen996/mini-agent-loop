@@ -229,7 +229,7 @@ src/communication/
 - `src/loop.ts`：新增 `user_question` 循环事件；工具调用含 `ask_user` 时直接 `done` 结束回合，不再多打一次模型。
 - `src/loop/tool-execution.ts`：`emitUserQuestion`，并行与串行两条执行路径都已接入。
 - `src/tools/index.ts`：`createTools({ askUser: true })` 才注入（交互式客户端开，headless 关）。
-- `src/server/web-tools.ts`：Web UI 可渲染，故固定开启。
+- `src/server/web-tools.ts`：**不注册** `ask_user`——Web 前端没有问题渲染器，advertise 该工具只会让模型结束回合等待一个无人能给的答复（2026-12-04 决策，见 5.4）。
 - TUI：`state.ts` 增加 `PendingQuestionState`；`loop-events.ts` 处理 `user_question`；新增 `AskUserPanel.tsx` 与 `askUserRenderLines`（与模式请求卡同 6 行高度预算）。
 
 ### 5.3 测试
@@ -259,7 +259,7 @@ src/communication/
 2. **cron 使用本地时区**，不做时区偏移；跨时区部署需自行对齐。
 3. **webhook 只有单 token 校验**，没有签名/重放保护；面向公网时应置于带鉴权的反代之后。
 4. **`ask_user` 的 TUI 链路已完整接入**：面板（`AskUserPanel`）、状态（`PendingQuestionState` + `MOVE_QUESTION_CURSOR` / `TOGGLE_QUESTION_OPTION` / `CLEAR_QUESTION`）、按键（`useKeyboardHandler` 的 `resolveQuestion`）、提交（`AgentSessionApp` 经 `handleSubmitRef` 走普通 prompt 路径）。多选时以 `selected` 为准，否则取 `cursor`。
-5. **服务器端 `ask_user` 只发出事件**，Web 前端渲染尚未实现——事件已通过 NDJSON 流送达，前端需要按 `user_question` 渲染选择框。
+5. **`ask_user` 仅 TUI 端启用**（2026-12-04 决策）：Web/server 会话不注册该工具——前端没有问题渲染器，advertise 它只会让模型结束回合等待无人能答的提问；Web 端模型按提示词退化为文字提问。`user_question` 事件类型与 loop 早退逻辑保持通用，未来 Web 要做渲染时只需在 `web-tools.ts` 恢复 `askUser: true` 并加前端组件。
 6. **CLI（headless）不注册 `ask_user`**，与 `request_permission_mode` 同样的理由：没有可渲染的界面。
 7. **触发器的 `file-watch` 依赖 `fs.watch` 的递归支持**，在部分平台（如 Linux 旧内核）不递归，需显式传 `recursive: false` 或改用目录级监听。
 
