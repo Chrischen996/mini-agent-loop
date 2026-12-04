@@ -808,7 +808,7 @@ mini-agent-loop/
     tools/  runtime/           # built-in tools and the execution broker
     permissions.ts             # permission modes and approval requests
     skills/  mcp/  subagent/   # extension surfaces
-    plan/  plan-act/           # plan document kernel and phase state machine
+    plan/                      # plan kernel: document workflow and phase state machine
     orchestration/  sandbox/   # background jobs and shell isolation
   test/                        # ~100 node:test suites
   docs/                        # architecture, security model, design notes

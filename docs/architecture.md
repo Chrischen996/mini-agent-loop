@@ -95,8 +95,7 @@ for request validation, stop reasons and counter semantics.
 | `src/skills/` | Skill discovery, progressive loading, activation |
 | `src/mcp/` | MCP client, config, tool adapter, approval gate |
 | `src/subagent/` | Subagent tool, profiles, auto-delegation, cost accounting |
-| `src/plan-act/` | In-memory plan lifecycle and phase state machine |
-| `src/plan/` | On-disk plan-document kernel (create/approve/archive/history) |
+| `src/plan/` | Plan kernel: in-memory plan lifecycle, phase state machine, LLM plan parser, and on-disk document workflow (create/approve/archive/history) |
 | `src/goal/` | Persistent thread goal: state store, manager, model tools, steering, runtime controller |
 | `src/orchestration/` | Background jobs, pause gate, session gate, memory store |
 | `src/session-*.ts` | Session persistence, history sanitization, workspace scoping |

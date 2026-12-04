@@ -174,7 +174,7 @@ src/communication/
 
 动态 provider 语义因此失效：`refresh` 工具替换 catalog 后，下一回合仍看到旧工具列表（实际 `[[refresh],[refresh]]`，期望 `[[refresh],[refreshed]]`）。
 
-未直接修复的原因：`src/loop.ts` 与 `src/plan/guard.ts` 正被并发写入，改动会互相覆盖。建议修法是把 `applyPhaseGuard` 调用移回回合循环内（它是纯函数，每回合调用无副作用），即可同时保留 phase guard 与动态 provider 语义。
+**已修复（2026-12-03 18:19，commit e1733ad）**：phase guard 逻辑被提取为可复用 hooks，工具解析恢复每回合执行；`resolves a dynamic tool provider before every inner turn` 测试已通过。
 
 ### 6.7 git reset 后的重放（2026-12-03 17:40–18:05）
 
@@ -194,7 +194,7 @@ src/communication/
 
 ---
 
-## 五、实施记录（2026-12-03）
+## 七、实施记录（2026-12-03）
 
 ### 5.1 新增 `src/triggers/`（外部事件触发）
 
@@ -264,3 +264,17 @@ src/communication/
 7. **触发器的 `file-watch` 依赖 `fs.watch` 的递归支持**，在部分平台（如 Linux 旧内核）不递归，需显式传 `recursive: false` 或改用目录级监听。
 
 ---
+
+## 八、Plan 双轨收敛（2026-12-04，commit 9d848fe）
+
+`src/plan-act/`（1322 行）与 `src/plan/`（2332 行）并存的双轨状态已收敛为单一 `src/plan/`：
+
+| 动作 | 内容 |
+|---|---|
+| 迁移 17 文件 | loop、server、routes、TUI 状态/面板、session-store、CLI metadata 及测试的 import 全部由 `plan-act/*` 指向 `plan/*`；`planGenerator` → `planParser` |
+| 删除 11 文件 | `src/plan-act/`（6）、`test/plan-act/`（3，覆盖由 `test/plan/*` 承接）、孤儿 `src/plan/hooks-runtime.ts`、孤儿 `src/tui/hooks/usePhaseGuard.ts` |
+| 行为差异（源码级 diff 核实） | 仅 3 处日志/字段级：`approvePlan` 不再存 `executionMode`（审批即授权，无调用方发送）、非法状态转换不再 `console.warn`（拒绝逻辑不变）、日志前缀 `[PlanAct]`→`[Plan]`（无日志消费方） |
+| 单例统一 | 5 个 `planManager` 消费方共享 `plan/plan-manager.ts` 单例；磁盘 PlanDocument 流程（workflow/store）不受影响 |
+| 验证 | tsc 0 错误、build 通过、2409 用例实质 0 失败（2 个偶发单独复跑通过） |
+
+受影响的过时文档已同步更新：`architecture.md` 目录表、`README.md`/`README.zh-CN.md` 目录树、`project-analysis.md` 分层表、`agent-productization-development-design.md`；`plans/permission-plan-act-refactor.md` 已加停止实施横幅。历史文档（`large-file-analysis-2026-11.md`、`superpowers/specs/*`）按历史快照保留原样。

@@ -1,5 +1,8 @@
 # 权限系统 Plan-Act 架构改造方案
 
+> [!WARNING]
+> **本方案已停止实施（2026-12-04）。** 文中针对的 `src/plan-act/` 模块已删除，其能力由 `src/plan/`（phase 状态机、plan-manager、LLM plan parser、document workflow）实现，迁移见 commit `9d848fe`。本文仅存档供历史参考。
+
 ## 一、背景与目标
 
 ### 当前架构分析

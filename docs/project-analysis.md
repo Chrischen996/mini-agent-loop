@@ -25,7 +25,7 @@ user prompt -> LLM -> tool_calls -> 逐个校验/执行 -> 回填 tool 结果 ->
 | 模型接入 | `src/llm/*`, `src/pi-ai/*`, `src/models.ts` | 流式、重试、恢复、超时、视觉；`pi-ai` 内含 OpenAI/Anthropic/Bedrock/Codex-Responses 等 API 适配与巨量模型目录 |
 | 工具 | `src/tools/*` | bash、read、write、edit、grep/find/ls、patch/move/copy/delete、git_*、validate_workspace、TodoWrite、document_edit |
 | 扩展能力 | `src/skills`, `src/mcp`, `src/subagent`, `src/codebase`, `src/web-access`, `src/sandbox`, `src/memory` | 技能渐进加载、MCP 客户端与审批、子代理与成本核算、DeepWiki 代码库检索、Docker/Node 沙箱、自动记忆 |
-| 会话与编排 | `src/session-*`, `src/orchestration/*`, `src/plan-act/*` | 会话持久化/fork/rewind/树、任务 Job 队列与暂停门、计划状态机 |
+| 会话与编排 | `src/session-*`, `src/orchestration/*`, `src/plan/*` | 会话持久化/fork/rewind/树、任务 Job 队列与暂停门、计划状态机 |
 | 运行时约束 | `src/runtime/*`, `src/permissions.ts` | 工具执行 broker、限额、策略类型、权限请求 |
 
 ## 3. 亮点
