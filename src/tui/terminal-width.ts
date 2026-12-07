@@ -1,6 +1,12 @@
 import { splitGraphemes } from "./input-editing.ts";
 
-const ANSI_RE = /\u001B\[[0-?]*[ -/]*[@-~]/g;
+/**
+ * Zero-width control sequences. CSI covers SGR/cursor styling; OSC covers
+ * terminal titles and hyperlinks, which end at BEL or ST rather than fitting
+ * the CSI shape. Both must be removed before measuring or re-rendering text:
+ * a notice row prints plain text, so leftover escapes would show up literally.
+ */
+const ANSI_RE = /\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\u001B\[[0-?]*[ -/]*[@-~]/g;
 
 /** Longest emoji ZWJ families / flag sequences are still well under this. */
 const MAX_GRAPHEME_WIDTH = 8;

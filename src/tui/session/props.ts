@@ -11,6 +11,8 @@ import type { TuiLayoutFallback, TuiLayoutMode } from "../layout-mode.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import type { StartupSessionRequest } from "../session-serialization.ts";
 import type { DashboardAgent } from "../components/AgentDashboard.tsx";
+import type { TuiLogCapture } from "../log-capture.ts";
+import type { DiagnosticsNotice } from "../features/diagnostics/index.ts";
 
 export type AppProps = {
   cwd: string;
@@ -69,6 +71,12 @@ export type AppProps = {
    * rows, so the input box does not flicker while LLM lines commit.
    */
   setPinnedRows?: (rows: number) => void;
+  /**
+   * Process log capture installed by the TUI entry (stderr diagnostics are
+   * diverted into in-app notices instead of painting over the session). Absent
+   * in tests and embedders, where console output keeps its normal destination.
+   */
+  logCapture?: TuiLogCapture;
 };
 
 /** Snapshot the root container consumes from a session for the dashboard. */
@@ -94,4 +102,12 @@ export type AgentSessionAppProps = AppProps & {
   onCloseDashboard: () => void;
   onSnapshot: (snapshot: DashboardAgentSnapshot) => void;
   onWorkspaceChange: (agentId: string, cwd: string, branch?: string) => void;
+  /**
+   * Diagnostics notice addressed to this session by the root container. Only
+   * the session that owned the screen when the log lines were captured
+   * receives it; the `agentId` field is re-checked before dispatching.
+   */
+  logNotice?: DiagnosticsNotice;
+  /** Acknowledge `logNotice` so the next queued notice can surface. */
+  onLogNoticeHandled?: (seq: number) => void;
 };

@@ -90,6 +90,7 @@ import { useCopyResolvedText } from "./features/clipboard/index.ts";
 import { useTodoRunConfirmation } from "./features/todo-run-confirm/index.ts";
 import { useBgTaskBadge } from "./features/bg-task-badge/index.ts";
 import { useModelPickerDeleteConfigured } from "./features/model-profile/index.ts";
+import { useDiagnosticsNoticeSink } from "./features/diagnostics/index.ts";
 import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
 import { GitWorkflow } from "../git/workflow.ts";
 import { BgTaskLivePanel } from "./components/BgTaskLivePanel.tsx";
@@ -143,7 +144,7 @@ import type { AgentSessionAppProps, DashboardAgentSnapshot } from "./session/pro
 
 const DEFAULT_IMAGE_PROMPT = "Analyze the attached image";
 
-export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}, startupSessionRequest, agentTools, allTools, agentToolsForCwd, allToolsForCwd, bgManagerForCwd, mcpStatuses, mcpTools, mcpFailure, layoutMode, layoutFallback, writeStaticBurst, requestClearScreen, setPinnedRows, agentId, initialSessionId, initialPrompt, active, dashboardOpen, screenEpoch, sessionLabel, onOpenDashboard, onCloseDashboard, onSnapshot, onWorkspaceChange }: AgentSessionAppProps): React.ReactElement | null {
+export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}, startupSessionRequest, agentTools, allTools, agentToolsForCwd, allToolsForCwd, bgManagerForCwd, mcpStatuses, mcpTools, mcpFailure, layoutMode, layoutFallback, writeStaticBurst, requestClearScreen, setPinnedRows, agentId, initialSessionId, initialPrompt, active, dashboardOpen, screenEpoch, sessionLabel, onOpenDashboard, onCloseDashboard, onSnapshot, onWorkspaceChange, logNotice, onLogNoticeHandled }: AgentSessionAppProps): React.ReactElement | null {
   bootProbe("session-render");
   const effectiveLayoutMode = layoutMode ?? resolveTuiLayoutMode();
   // `layoutMode` is always supplied by the real entry (`ink-main`), which
@@ -766,6 +767,16 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   // Required-MCP failure notice also lives in the feature module.
   useMcpFailureNotice(mcpFailure, dispatch, exit);
+
+  // Diagnostics diverted from stderr, addressed by the root to the session
+  // that owned the screen when the lines were captured.
+  useDiagnosticsNoticeSink({
+    ...(logNotice ? { notice: logNotice } : {}),
+    active,
+    agentId,
+    dispatch,
+    ...(onLogNoticeHandled ? { onHandled: onLogNoticeHandled } : {}),
+  });
 
   // Automatic layout fallback: the UI changed shape, so say why once. Only the
   // active session may print (they share one terminal), and the notice is a

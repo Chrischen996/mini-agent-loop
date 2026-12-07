@@ -39,6 +39,9 @@ import { getStartupSessionRequest } from "./session-serialization.ts";
 import { loadTuiSystemPromptContext } from "./system-prompt.ts";
 import { RELAUNCH_EXIT_CODE } from "./relaunch-constants.ts";
 import { openInspectorForStartup, stripInspectArgs } from "./inspect.ts";
+import { createTuiLogCapture } from "./log-capture.ts";
+import { createAppendFileMirror } from "./log-mirror.ts";
+import { getDataRoot } from "../session-store.ts";
 
 const cwd = process.cwd();
 
@@ -174,6 +177,17 @@ async function runMain(): Promise<void> {
   // Assigned at the alternate-screen entry so the guards only exist while the
   // alternate buffer is actually in use.
   let disposeTerminalGuards: () => void = () => undefined;
+  // Divert agent-core diagnostics away from the shared pty for the lifetime of
+  // the UI: captured lines become in-app notices, so a background agent's
+  // `console.error` cannot paint over the session that owns the screen.
+  // `MINI_AGENT_TUI_LOG_CAPTURE=0` opts out (debugging a hang before the first
+  // frame is easier when stderr still reaches the terminal).
+  const logCapture = createTuiLogCapture({
+    mirror: createAppendFileMirror(path.join(getDataRoot(), "logs", "tui-diagnostics.log")),
+  });
+  const logCaptureEnabled = process.env.MINI_AGENT_TUI_LOG_CAPTURE !== "0"
+    && process.env.MINI_AGENT_TUI_LOG_CAPTURE !== "false";
+  let restoreLogCapture: () => void = () => undefined;
   try {
     let bgTaskDispose: (() => void) | undefined;
     const bgToolsByCwd = new Map<string, import("../tools/types.ts").Tool[]>();
@@ -239,6 +253,9 @@ async function runMain(): Promise<void> {
       // a multi-line paste must arrive as one draft, not one Enter per line.
       enableBracketedPaste(process.stdout);
     }
+    // Install after the screen mode is settled and before React mounts: startup
+    // diagnostics (sandbox/MCP notices) then reach the UI instead of the pty.
+    if (logCaptureEnabled) restoreLogCapture = logCapture.installStderrCapture();
     const { facade: incrementalStdout, renderer: incrementalRenderer } =
       createIncrementalStdoutHandle(process.stdout, { mode: layoutMode });
     // Flow layouts: anchor the first frame at the prompt's actual row so the
@@ -294,6 +311,7 @@ async function runMain(): Promise<void> {
         // onto the dashboard's screen, leaving the old conversation visible.
         requestClearScreen={(options) => incrementalRenderer.clearScreen(options)}
         setPinnedRows={(rows: number) => incrementalRenderer.setPinnedRows(rows)}
+        logCapture={logCapture}
       />,
       { stdout: incrementalStdout, stdin: terminalStdin },
     );
@@ -310,6 +328,9 @@ async function runMain(): Promise<void> {
     bgTaskDispose?.();
     for (const manager of childBgManagers.values()) manager.dispose();
   } finally {
+    // Restore stderr before the terminal so a late teardown diagnostic still
+    // reaches the user's shell rather than a disposed capture buffer.
+    restoreLogCapture();
     // Restore first, then drop the guards: a signal arriving in between is
     // still covered by the (idempotent) guard path.
     restoreTerminal(process.stdout, {

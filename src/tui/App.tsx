@@ -8,7 +8,7 @@
 // `App` is exported from this module because the entry point and the tests
 // import it from here.
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { randomUUID } from "node:crypto";
 import { AgentDashboard, type DashboardAgent } from "./components/AgentDashboard.tsx";
 import { AgentSessionApp } from "./AgentSessionApp.tsx";
@@ -19,6 +19,8 @@ import { bootProbe } from "./boot-trace.ts";
 import { GitWorkflow } from "../git/workflow.ts";
 import { startupSessionCwd } from "./session-workspace.ts";
 import type { AppProps, DashboardAgentSnapshot } from "./session/props.ts";
+import { useDiagnosticsNotices } from "./features/diagnostics/index.ts";
+import { isNoticeUndeliverable } from "./features/diagnostics/routing.ts";
 
 type ManagedAgent = DashboardAgent & {
   initialSessionId: string;
@@ -61,6 +63,30 @@ export function App(props: AppProps): React.ReactElement {
   const [screenEpoch, setScreenEpoch] = useState(0);
   const [worktreeIsolation, setWorktreeIsolation] = useState(props.worktreeIsolation ?? true);
   const nextAgentNumberRef = useRef(2);
+  // Stderr diagnostics from the agent core land here instead of the shared
+  // pty. The hook buffers bursts and holds them while the dashboard owns the
+  // screen, so a background agent's log line can never paint over it.
+  const diagnostics = useDiagnosticsNotices({
+    ...(props.logCapture ? { capture: props.logCapture } : {}),
+    agentId: activeAgentId,
+    paused: dashboardOpen,
+  });
+  const logNotice = diagnostics.notice;
+  // `isNoticeUndeliverable` wants ids only; deriving them once keeps the
+  // routing effect from re-running on every unrelated agent snapshot update.
+  const agentIds = useMemo(() => agents.map((agent) => agent.id), [agents]);
+  // Drop notices that can never reach their owning session (see routing.ts).
+  useEffect(() => {
+    if (!logNotice) return;
+    if (isNoticeUndeliverable({
+      noticeAgentId: logNotice.agentId,
+      knownAgentIds: agentIds,
+      activeAgentId,
+      dashboardOpen,
+    })) {
+      diagnostics.handled(logNotice.seq);
+    }
+  }, [agentIds, activeAgentId, dashboardOpen, diagnostics, logNotice]);
 
   useEffect(() => {
     const request = props.startupSessionRequest;
@@ -215,6 +241,7 @@ export function App(props: AppProps): React.ReactElement {
           onCloseDashboard={closeDashboard}
           onSnapshot={updateAgentSnapshot}
           onWorkspaceChange={updateAgentWorkspace}
+          {...(logNotice && logNotice.agentId === agent.id ? { logNotice, onLogNoticeHandled: diagnostics.handled } : {})}
         />
       ))}
       {dashboardOpen && (
