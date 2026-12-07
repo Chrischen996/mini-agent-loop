@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -314,6 +314,83 @@ describe("BgTaskManager process signal ownership", () => {
         // stop restoring terminal state and can keep the process alive.
         assert.equal(process.listenerCount("SIGINT"), before.SIGINT);
         assert.equal(process.listenerCount("SIGTERM"), before.SIGTERM);
+      } finally {
+        manager.dispose();
+      }
+    });
+  });
+});
+
+describe("BgTaskStore corrupt artifacts", () => {
+  it("degrades a truncated result.json to no result instead of throwing", async () => {
+    await withTempDir(async (cwd) => {
+      const store = new BgTaskStore(cwd, "corrupt-result");
+      await store.initialize();
+      const paths = await store.createTask({
+        schemaVersion: 1,
+        taskId: "bg_00000000000000000000000000000002",
+        name: "truncated",
+        command: "echo hi",
+        cwd: process.cwd(),
+        shell: "/bin/sh",
+        status: "completed",
+        notifyOnCompletion: false,
+        createdAt: new Date().toISOString(),
+      });
+      // Exactly the shape a killed writer leaves behind: valid prefix, no
+      // closing brace.
+      await writeFile(paths.result, '{"schemaVersion":1,"taskId":"bg_0000');
+
+      assert.equal(await store.readResult(paths), undefined);
+    });
+  });
+
+  it("still surfaces a corrupt meta.json, which the manager owns", async () => {
+    await withTempDir(async (cwd) => {
+      const store = new BgTaskStore(cwd, "corrupt-meta");
+      await store.initialize();
+      const paths = await store.createTask({
+        schemaVersion: 1,
+        taskId: "bg_00000000000000000000000000000003",
+        name: "truncated meta",
+        command: "echo hi",
+        cwd: process.cwd(),
+        shell: "/bin/sh",
+        status: "completed",
+        notifyOnCompletion: false,
+        createdAt: new Date().toISOString(),
+      });
+      await writeFile(paths.meta, '{"schemaVersion":1,');
+
+      await assert.rejects(() => store.readMeta(paths));
+    });
+  });
+
+  it("initializes a manager even when one task directory is unreadable", async () => {
+    await withTempDir(async (cwd) => {
+      const store = new BgTaskStore(cwd, "broken-task-startup");
+      await store.initialize();
+      const paths = await store.createTask({
+        schemaVersion: 1,
+        taskId: "bg_00000000000000000000000000000004",
+        name: "broken",
+        command: "echo hi",
+        cwd: process.cwd(),
+        shell: "/bin/sh",
+        status: "running",
+        notifyOnCompletion: false,
+        createdAt: new Date().toISOString(),
+        pid: process.pid,
+        backend: "process",
+      });
+      await writeFile(paths.result, '{"schemaVersion":1,"taskId":"bg_00');
+
+      const manager = new BgTaskManager(cwd, "broken-task-startup", undefined, { backend: "process" });
+      try {
+        await manager.initialize();
+        // The broken task must not hide the healthy ones.
+        const summary = await manager.get("bg_00000000000000000000000000000004");
+        assert.equal(summary?.taskId, "bg_00000000000000000000000000000004");
       } finally {
         manager.dispose();
       }

@@ -135,7 +135,7 @@ export class BgTaskStore {
   }
 
   async readResult(paths: TaskPaths): Promise<TaskResult | undefined> {
-    return readJson<TaskResult>(paths.result);
+    return readJsonLenient<TaskResult>(paths.result);
   }
 
   async updateMeta(paths: TaskPaths, update: (meta: TaskMeta) => TaskMeta): Promise<TaskMeta> {
@@ -209,6 +209,25 @@ export async function readJson<T>(path: string): Promise<T | undefined> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
+  }
+}
+
+/**
+ * Read a JSON file, degrading a corrupt file to `undefined` instead of
+ * throwing.
+ *
+ * `readJson` stays strict for callers that own the write and must know their
+ * data is broken. Task artifacts are different: one truncated `result.json`
+ * (an older writer, a killed process, a full disk) used to abort the whole
+ * background-task suite at startup, taking every other task with it. Losing a
+ * single task's result is the correct blast radius — the caller then treats it
+ * as "no result yet" and reconciles from `meta`.
+ */
+export async function readJsonLenient<T>(path: string): Promise<T | undefined> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as T;
+  } catch {
+    return undefined;
   }
 }
 

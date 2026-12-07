@@ -10,3 +10,6 @@ coverage/
 *.tgz
 package-lock.json
 yarn.lock
+
+# Background-task runtime store (logs, pids, task state)
+.bg-tasks/

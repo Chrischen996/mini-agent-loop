@@ -255,8 +255,16 @@ export class BgTaskManager extends EventEmitter {
     await this.store.initialize();
     await this.recoverOrphanedTasks();
     for (const taskId of await this.listTaskIds()) {
+      // Per-task isolation: one unreadable task directory must not abort
+      // startup and disable background tasks for the whole session. A task
+      // that cannot be restored is skipped (its watcher is still attached, so
+      // a later write can still settle it).
       this.watchTask(taskId);
-      await this.restoreTimeout(taskId);
+      await this.restoreTimeout(taskId).catch((error) => {
+        console.error(
+          `[bg-tasks] skipped restoring ${taskId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     }
     await this.reconcile();
     await this.pruneExpiredTasks().catch((error) => {
