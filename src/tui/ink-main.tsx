@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// Must stay the FIRST import: evaluating it grabs stdin raw and issues the DSR
-// cursor query before the rest of the module graph (ink, React, App, MCP,
-// tools) is parsed, so the shell-echo window closes and the terminal round
+// `.env` must be loaded before anything reads `process.env` at module scope
+// (the layout resolver and the early input capture both do). See the module.
+import "./env-bootstrap.ts";
+// Must stay the first *stdin* import: evaluating it grabs stdin raw and issues
+// the DSR cursor query before the rest of the module graph (ink, React, App,
+// MCP, tools) is parsed, so the shell-echo window closes and the terminal round
 // trip overlaps that load instead of delaying the first frame.
 import { takeEarlyInputCapture } from "./early-stdin.ts";
 import { takeEarlyCursorProbe } from "./early-cursor-probe.ts";

@@ -2,8 +2,7 @@
  * LLM configuration: types, env/profile loading, model switching.
  */
 import { modelSupportsMappedLevel } from "../pi-ai/thinking-levels.ts";
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
+import { loadDotEnvFile } from "../env-file.ts";
 import {
   applyRelayIfMatched,
   loadRelayRegistryFromEnv,
@@ -34,6 +33,8 @@ import {
 import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import type { CacheRetention } from "../pi-ai/types.ts";
 import type { LlmTimeoutPhase } from "./retry.ts";
+
+export { loadDotEnvFile };
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -285,40 +286,6 @@ export function createRequestSignal(
 function parseCacheRetention(raw: string | undefined): CacheRetention | undefined {
   if (raw === "none" || raw === "short" || raw === "long") return raw;
   return undefined;
-}
-
-// ─── .env loader ─────────────────────────────────────────────────────────────
-
-/**
- * Load KEY=VALUE pairs from a local .env file into process.env (no overwrite).
- * Keeps configuration self-contained and avoids an additional dotenv dependency.
- */
-export function loadDotEnvFile(
-  filePath = path.join(process.cwd(), ".env"),
-): void {
-  if (!existsSync(filePath)) return;
-
-  const text = readFileSync(filePath, "utf8");
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-
-    const key = line.slice(0, eq).trim();
-    let value = line.slice(eq + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-
-    if (process.env[key] === undefined) {
-      process.env[key] = value;
-    }
-  }
 }
 
 // ─── Config loaders ──────────────────────────────────────────────────────────

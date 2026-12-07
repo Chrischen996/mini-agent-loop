@@ -476,6 +476,10 @@ export OPENAI_MODEL=deepseek-chat
 DEEPSEEK_API_KEY=sk-...
 ```
 
+`.env` is loaded before the TUI resolves its layout, so startup settings such
+as `MINI_AGENT_TUI_LAYOUT=alternate` can live there too. An exported variable
+or an inline `VAR=value npm run tui` always takes precedence over the file.
+
 Get a key at [https://platform.deepseek.com](https://platform.deepseek.com). The current default is `deepseek-v4-flash`.
 
 #### Agnes AI
