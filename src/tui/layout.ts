@@ -1,6 +1,5 @@
 import { TUI_BRAND_HEADER_HEIGHT } from "./brand.ts";
-
-export const TUI_STATUS_BAR_ROWS = 4;
+import { STATUS_BAR_ROWS } from "./status-line.ts";
 
 type ChromeRowsOptions = {
   hasHeader?: boolean;
@@ -20,7 +19,7 @@ function fixedChromeRows(options: ChromeRowsOptions): number {
   return (options.hasHeader === false ? 0 : options.headerRows ?? TUI_BRAND_HEADER_HEIGHT) +
     (options.inputRows ?? 1) +
     (options.hasInputBorder ? 2 : 0) +
-    (options.statusRows ?? TUI_STATUS_BAR_ROWS) +
+    (options.statusRows ?? STATUS_BAR_ROWS) +
     (options.hasPendingImages ? 1 : 0) +
     (options.todoRows ?? 0) +
     (options.extraFooterRows ?? 0) +

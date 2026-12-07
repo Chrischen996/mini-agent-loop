@@ -8,6 +8,21 @@ import { TUI_COLORS as C } from "./theme.ts";
 import { terminalStringWidth, truncateTerminalPath } from "./terminal-width.ts";
 
 /**
+ * Rows the bordered status bar occupies: top border, one content row, bottom
+ * border.
+ *
+ * The chrome budget (`getMessageFeedHeight`) subtracts this number, so it
+ * must equal what the status bar actually paints. The component is NOT
+ * height-forced — it renders at its natural content height — which means
+ * this constant can drift from the renderer again if a segment ever wraps
+ * onto a second row. `test/tui-frame-budget-parity.test.ts` renders the bar
+ * at several widths and fails if the two disagree. Lives here (a pure
+ * module) rather than in the component so the headless render model shares
+ * the same number.
+ */
+export const STATUS_BAR_ROWS = 3;
+
+/**
  * One shared description of the stable status chrome.
  *
  * Centralizes the Ink status bar's ordering, separators, truncation, and

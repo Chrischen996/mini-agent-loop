@@ -1,6 +1,6 @@
 import type { RenderLine } from "./render-lines.ts";
 import { terminalStringWidth } from "./terminal-width.ts";
-import { TUI_BRAND_NAME, TUI_BRAND_VERSION, TUI_WELCOME_PANEL_HEIGHT } from "./brand.ts";
+import { TUI_BRAND_HEADER_HEIGHT, TUI_BRAND_NAME, TUI_BRAND_VERSION, TUI_WELCOME_PANEL_HEIGHT } from "./brand.ts";
 import { pixelGlyphs } from "./pixel-glyphs.ts";
 
 export type WelcomePanelData = {
@@ -52,8 +52,19 @@ const CELL_PADDING = 1;
 /** The wide welcome panel is intentionally unavailable below this width. */
 export const WELCOME_PANEL_MIN_WIDTH = 70;
 
+/**
+ * Rows the `<Header>` occupies for the given width.
+ *
+ * Must mirror the component's two branches exactly: the wide welcome panel
+ * (`buildWelcomePanelRows`, `TUI_WELCOME_PANEL_HEIGHT`) or the compact
+ * identity bar (1 row). Reserving anything else leaves a blank band, because
+ * the chrome budget subtracts this number while Ink paints the component's
+ * own rows. The narrow case used to reserve 3 rows for a 1-row bar.
+ */
 export function getWelcomeHeaderHeight(width: number | undefined, showWelcome: boolean | undefined): number {
-  return showWelcome && (width ?? 0) >= WELCOME_PANEL_MIN_WIDTH ? TUI_WELCOME_PANEL_HEIGHT : 3;
+  return showWelcome && (width ?? 0) >= WELCOME_PANEL_MIN_WIDTH
+    ? TUI_WELCOME_PANEL_HEIGHT
+    : TUI_BRAND_HEADER_HEIGHT;
 }
 
 /**

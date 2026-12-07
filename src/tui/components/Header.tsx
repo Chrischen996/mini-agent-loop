@@ -1,6 +1,6 @@
 import React from "react";
 import { Box, Text } from "ink";
-import { TUI_BRAND_HEADER_HEIGHT, TUI_BRAND_NAME, TUI_BRAND_VERSION } from "../brand.ts";
+import { TUI_BRAND_NAME, TUI_BRAND_VERSION } from "../brand.ts";
 import { TUI_COLORS as C } from "../theme.ts";
 import { terminalStringWidth, truncateTerminalPath } from "../terminal-width.ts";
 import { hexToAnsi } from "../render-line-format.ts";
@@ -27,7 +27,7 @@ export const Header = React.memo(function Header({ modelName, billingLabel, vers
       cwd,
     });
     return (
-      <Box flexDirection="column" width={width} height={rows.length} minWidth={0} overflow="hidden">
+      <Box flexDirection="column" width={width} minWidth={0} overflow="hidden">
         {rows.map((row, index) => (
           <Text
             key={index}
@@ -46,8 +46,8 @@ export const Header = React.memo(function Header({ modelName, billingLabel, vers
   const pathBudget = Math.max(4, width - terminalStringWidth(modelName ?? "") - terminalStringWidth(TUI_BRAND_NAME) - dashboardWidth - 10);
   const visibleCwd = cwd ? truncateTerminalPath(cwd, pathBudget) : undefined;
   return (
-    <Box flexDirection="column" width={width} height={TUI_BRAND_HEADER_HEIGHT} minWidth={0} overflow="hidden">
-      <Box paddingX={1} justifyContent="space-between" width={width} height={1} minWidth={0} overflow="hidden">
+    <Box flexDirection="column" width={width} minWidth={0} overflow="hidden">
+      <Box paddingX={1} justifyContent="space-between" width={width} minWidth={0} overflow="hidden">
         <Box gap={1} flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
           <Text color={C.assistant} bold>{TUI_BRAND_NAME}</Text>
           {modelName && <Text color={C.info} dimColor wrap="truncate-end">{modelName}</Text>}
