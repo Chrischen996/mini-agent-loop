@@ -20,6 +20,7 @@ import { createCodebaseRuntimeFromEnv } from "../codebase/runtime.ts";
 import { createIncrementalStdoutHandle } from "./incremental-renderer.ts";
 import { createTerminalStdin } from "./terminal-stdin.ts";
 import {
+  enableBracketedPaste,
   enterAlternateScreen,
   installTerminalRestoreGuards,
   restoreTerminal,
@@ -220,6 +221,10 @@ async function runMain(): Promise<void> {
     if (layoutMode === "alternate") {
       disposeTerminalGuards = installTerminalRestoreGuards(process.stdout, { alternate: true });
       enterAlternateScreen(process.stdout);
+    } else {
+      // Flow layouts stay in the main screen but still need paste delimiters:
+      // a multi-line paste must arrive as one draft, not one Enter per line.
+      enableBracketedPaste(process.stdout);
     }
     const { facade: incrementalStdout, renderer: incrementalRenderer } =
       createIncrementalStdoutHandle(process.stdout, { mode: layoutMode });
@@ -294,7 +299,10 @@ async function runMain(): Promise<void> {
   } finally {
     // Restore first, then drop the guards: a signal arriving in between is
     // still covered by the (idempotent) guard path.
-    restoreTerminal(process.stdout, { alternate: layoutMode === "alternate" });
+    restoreTerminal(process.stdout, {
+      alternate: layoutMode === "alternate",
+      bracketedPaste: true,
+    });
     disposeTerminalGuards();
     disposeRenderStatsReport();
     await Promise.all([mcpRuntime.close(), codebaseRuntime.close(), sandboxRunner?.cleanup() ?? Promise.resolve()]);

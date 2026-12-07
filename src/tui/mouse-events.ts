@@ -83,6 +83,11 @@ const X10_PARTIAL = /^\x1b?\[M[\x20-\xff]{0,2}/;
 const X10_COMPLETE = /^\x1b?\[M([\x20-\xff]{3})/;
 // A partial report longer than this cannot be a real report; release as text.
 const MAX_REPORT_LENGTH = 24;
+// Bracketed paste delimiters. Terminals that support the mode wrap a paste in
+// these so the pasted text can be distinguished from typing: interior
+// newlines are content, not Enter presses.
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
 
 function wheelFromSgrButton(button: number): MouseWheelDirection | undefined {
   if (button === 64) return "up";
@@ -109,6 +114,7 @@ function wheelFromX10Button(buttonChar: string): MouseWheelDirection | undefined
  */
 export class TerminalInputFilter {
   private pending = "";
+  private pasteParts: string[] | undefined;
 
   /** Feed one raw stdin chunk; returns the ordered input runs it produced. */
   push(chunk: string): TerminalInputKind[] {
@@ -137,6 +143,36 @@ export class TerminalInputFilter {
 
     while (index < buffer.length) {
       const rest = buffer.slice(index);
+
+      // A bracketed paste owns the stream until its end delimiter: emit the
+      // interior as ONE read (newlines included) so a multi-line paste stays
+      // a draft instead of submitting once per line.
+      if (this.pasteParts) {
+        const end = buffer.indexOf(PASTE_END, index);
+        if (end >= 0) {
+          this.pasteParts.push(buffer.slice(index, end));
+          const text = this.pasteParts.join("");
+          this.pasteParts = undefined;
+          if (text) out.push({ kind: "text", text, raw: text });
+          index = end + PASTE_END.length;
+          textStart = index;
+          continue;
+        }
+        // Hold a trailing partial end delimiter for the next read.
+        const held = trailingPrefixLength(rest, PASTE_END);
+        this.pasteParts.push(rest.slice(0, rest.length - held));
+        if (held > 0) this.pending = rest.slice(rest.length - held);
+        return out;
+      }
+
+      // Bracketed paste start: switch into paste mode for the interior.
+      if (rest.startsWith(PASTE_START)) {
+        flushText(index);
+        index += PASTE_START.length;
+        textStart = index;
+        this.pasteParts = [];
+        continue;
+      }
 
       // SGR mouse report: ESC [ < button ; col ; row M/m
       if (rest.startsWith("\x1b[<") || (rest.startsWith("[<") && index === 0 && this.pendingWasReport)) {
@@ -181,6 +217,47 @@ export class TerminalInputFilter {
         return out;
       }
 
+      // Escape sequences stay atomic: Ink's key parser needs the whole CSI/SS3
+      // sequence (or meta+char pair) in one read, not an isolated ESC.
+      if (rest[0] === "\x1b") {
+        // A lone ESC is the Escape key; a longer prefix of the paste opener is
+        // held until the rest arrives (unless the read is exactly ESC).
+        if (rest.length > 1) {
+          const pastePrefix = trailingPrefixLength(rest, PASTE_START);
+          if (pastePrefix === rest.length) {
+            flushText(index);
+            this.pending = rest;
+            return out;
+          }
+        }
+        const sequence = escapeSequenceLength(rest);
+        if (sequence === 0) {
+          flushText(index);
+          this.pending = rest;
+          return out;
+        }
+        flushText(index);
+        const raw = rest.slice(0, sequence);
+        out.push({ kind: "text", text: raw, raw });
+        index += sequence;
+        textStart = index;
+        continue;
+      }
+
+      // Plain text runs split at every C0 control (and DEL) so a control key
+      // that shares a read with typed text is still parsed as its own key.
+      // Without this, `"/help\r"` reached Ink as one unknown "keypress" and
+      // Enter was inserted into the draft instead of submitting it.
+      const code = rest.charCodeAt(0);
+      if (code < 0x20 || code === 0x7f) {
+        flushText(index);
+        const raw = rest[0]!;
+        out.push({ kind: "text", text: raw, raw });
+        index += 1;
+        textStart = index;
+        continue;
+      }
+
       index += 1;
     }
 
@@ -189,6 +266,37 @@ export class TerminalInputFilter {
   }
 
   private pendingWasReport = false;
+}
+
+/** Length of the longest proper prefix of `delimiter` that ends `text`. */
+function trailingPrefixLength(text: string, delimiter: string): number {
+  const max = Math.min(text.length, delimiter.length - 1);
+  for (let length = max; length > 0; length -= 1) {
+    if (text.endsWith(delimiter.slice(0, length))) return length;
+  }
+  return 0;
+}
+
+/**
+ * Consume one terminal escape sequence, returning its length.
+ *
+ * A lone ESC is the Escape key and must be delivered immediately. CSI
+ * (`ESC [ … final`) and SS3 (`ESC O x`) sequences include their terminator;
+ * anything else is treated as a meta+character pair. An unterminated CSI
+ * returns 0 so the caller can hold it for the next read.
+ */
+function escapeSequenceLength(text: string): number {
+  if (text.length === 1) return 1;
+  if (text[1] === "[") {
+    for (let index = 2; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      if (code >= 0x40 && code <= 0x7e) return index + 1;
+    }
+    return 0;
+  }
+  // SS3 is `ESC O x`; without the third byte the sequence is still incomplete.
+  if (text[1] === "O") return text.length >= 3 ? 3 : 0;
+  return 2;
 }
 
 /**

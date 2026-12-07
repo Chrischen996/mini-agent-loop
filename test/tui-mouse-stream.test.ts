@@ -41,6 +41,87 @@ describe("streaming mouse input filter", () => {
     ]);
   });
 
+  it("splits a control key that shares a read with typed text", () => {
+    // PTY regression: one write of "/help\r" used to reach Ink as a single
+    // unknown keypress, so Enter was inserted into the prompt instead of
+    // submitting the command.
+    assert.deepEqual(new TerminalInputFilter().push("/help\r"), [
+      { kind: "text", text: "/help" },
+      { kind: "text", text: "\r" },
+    ]);
+    assert.deepEqual(new TerminalInputFilter().push("a\nb"), [
+      { kind: "text", text: "a" },
+      { kind: "text", text: "\n" },
+      { kind: "text", text: "b" },
+    ]);
+    assert.deepEqual(new TerminalInputFilter().push("x\t\x03y"), [
+      { kind: "text", text: "x" },
+      { kind: "text", text: "\t" },
+      { kind: "text", text: "\x03" },
+      { kind: "text", text: "y" },
+    ]);
+  });
+
+  it("keeps the raw bytes of each split span", () => {
+    const spans = new TerminalInputFilter().scan("/help\r");
+    assert.deepEqual(spans.map((span) => span.raw), ["/help", "\r"]);
+  });
+
+  it("keeps a bracketed paste interior as one run", () => {
+    const parts = new TerminalInputFilter().push("\x1b[200~line1\nline2\x1b[201~");
+    assert.deepEqual(parts, [{ kind: "text", text: "line1\nline2" }]);
+  });
+
+  it("reassembles a bracketed paste split across reads", () => {
+    const filter = new TerminalInputFilter();
+    assert.deepEqual(filter.push("\x1b[200~a\n"), []);
+    assert.deepEqual(filter.push("b\x1b[201~"), [{ kind: "text", text: "a\nb" }]);
+  });
+
+  it("holds a partial paste delimiter split across reads", () => {
+    const filter = new TerminalInputFilter();
+    assert.deepEqual(filter.push("\x1b[200~ab\x1b[20"), []);
+    assert.deepEqual(filter.push("1~"), [{ kind: "text", text: "ab" }]);
+  });
+
+  it("holds a partial paste opener split across reads", () => {
+    const filter = new TerminalInputFilter();
+    assert.deepEqual(filter.push("\x1b[20"), []);
+    assert.deepEqual(filter.push("0~a\nb\x1b[201~"), [{ kind: "text", text: "a\nb" }]);
+  });
+
+  it("reassembles a paste split at both delimiters", () => {
+    const filter = new TerminalInputFilter();
+    assert.deepEqual(filter.push("\x1b[20"), []);
+    assert.deepEqual(filter.push("0~x\n\x1b[20"), []);
+    assert.deepEqual(filter.push("1~"), [{ kind: "text", text: "x\n" }]);
+  });
+
+  it("keeps text around a paste in order", () => {
+    const filter = new TerminalInputFilter();
+    assert.deepEqual(filter.push("hi\x1b[200~a\nb\x1b[201~bye\r"), [
+      { kind: "text", text: "hi" },
+      { kind: "text", text: "a\nb" },
+      { kind: "text", text: "bye" },
+      { kind: "text", text: "\r" },
+    ]);
+  });
+
+  it("emits nothing for an empty paste", () => {
+    assert.deepEqual(new TerminalInputFilter().push("\x1b[200~\x1b[201~x"), [
+      { kind: "text", text: "x" },
+    ]);
+  });
+
+  it("reassembles an escape sequence split across reads", () => {
+    const filter = new TerminalInputFilter();
+    assert.deepEqual(filter.push("\x1b["), []);
+    assert.deepEqual(filter.push("A"), [{ kind: "text", text: "\x1b[A" }]);
+    const ss3 = new TerminalInputFilter();
+    assert.deepEqual(ss3.push("\x1bO"), []);
+    assert.deepEqual(ss3.push("A"), [{ kind: "text", text: "\x1bOA" }]);
+  });
+
   it("keeps non-wheel SGR reports out of the prompt", () => {
     const parts = new TerminalInputFilter().push("\x1b[<0;3;4M");
     assert.deepEqual(parts, [{ kind: "mouse" }]);
@@ -104,6 +185,26 @@ describe("terminal stdin adapter", () => {
     adapter.dispose();
     await done;
     assert.deepEqual(reads, [WHEEL_UP, WHEEL_DOWN, "hi"]);
+  });
+
+  it("splits a command and Enter delivered in one source chunk", async () => {
+    const stdin = fakeStdin();
+    const adapter = createTerminalStdin(stdin);
+    const { reads, done } = collect(adapter);
+    stdin.emit("data", Buffer.from("/help\r", "utf8"));
+    adapter.dispose();
+    await done;
+    assert.deepEqual(reads, ["/help", "\r"]);
+  });
+
+  it("forwards a bracketed multi-line paste as one read", async () => {
+    const stdin = fakeStdin();
+    const adapter = createTerminalStdin(stdin);
+    const { reads, done } = collect(adapter);
+    stdin.emit("data", Buffer.from("\x1b[200~line1\nline2\x1b[201~", "utf8"));
+    adapter.dispose();
+    await done;
+    assert.deepEqual(reads, ["line1\nline2"]);
   });
 
   it("emits a split report once both halves arrived", async () => {

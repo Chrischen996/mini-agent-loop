@@ -21,7 +21,12 @@
  *   duplicate sequences, so the module remembers whether it already restored.
  */
 
-import { DISABLE_MOUSE_TRACKING, ENABLE_MOUSE_TRACKING } from "./mouse-tracking.ts";
+import {
+  DISABLE_BRACKETED_PASTE,
+  DISABLE_MOUSE_TRACKING,
+  ENABLE_BRACKETED_PASTE,
+  ENABLE_MOUSE_TRACKING,
+} from "./mouse-tracking.ts";
 
 /** Enter the alternate screen buffer. */
 export const ALTERNATE_SCREEN = "\x1b[?1049h";
@@ -33,19 +38,35 @@ export const SHOW_CURSOR = "\x1b[?25h";
 export type TerminalRestoreTarget = { write(value: string): unknown };
 
 let restored = false;
+let pasteRestored = false;
 
 /** Test hook: forget that a restore already ran. */
 export function resetTerminalRestoreForTests(): void {
   restored = false;
+  pasteRestored = false;
 }
 
-/** Enter the alternate screen and enable wheel/button reporting. */
+/** Enter the alternate screen and enable wheel/button reporting + bracketed paste. */
 export function enterAlternateScreen(target: TerminalRestoreTarget): void {
   // A fresh entry starts a new restore cycle: without this, a process that
   // leaves and re-enters the alternate buffer (relaunch in place) would skip
   // the second teardown because the module still remembered the first.
   restored = false;
-  target.write(`${ALTERNATE_SCREEN}${ENABLE_MOUSE_TRACKING}`);
+  pasteRestored = false;
+  target.write(`${ALTERNATE_SCREEN}${ENABLE_MOUSE_TRACKING}${ENABLE_BRACKETED_PASTE}`);
+}
+
+/**
+ * Enable bracketed paste for a flow layout.
+ *
+ * Flow layouts stay in the main screen buffer, so they never call
+ * `enterAlternateScreen`; they still need the terminal to delimit pastes so
+ * multi-line content reaches the prompt as one draft instead of one Enter per
+ * line.
+ */
+export function enableBracketedPaste(target: TerminalRestoreTarget): void {
+  pasteRestored = false;
+  target.write(ENABLE_BRACKETED_PASTE);
 }
 
 /**
@@ -57,7 +78,9 @@ export function enterAlternateScreen(target: TerminalRestoreTarget): void {
  */
 export function writeTerminalRestore(target: TerminalRestoreTarget): void {
   try {
-    target.write(`${DISABLE_MOUSE_TRACKING}${SHOW_CURSOR}${MAIN_SCREEN}`);
+    target.write(
+      `${DISABLE_MOUSE_TRACKING}${DISABLE_BRACKETED_PASTE}${SHOW_CURSOR}${MAIN_SCREEN}`,
+    );
   } catch {
     // Best effort: a closed/broken stdout must not turn teardown into a crash.
   }
@@ -66,17 +89,32 @@ export function writeTerminalRestore(target: TerminalRestoreTarget): void {
 /**
  * Leave the alternate screen and restore every terminal mode this app touched.
  *
- * No-op for the flow layouts (they never entered the alternate buffer), and
- * no-op on repeat calls for the same process.
+ * Flow layouts never entered the alternate buffer, but they can still have
+ * enabled bracketed paste; `bracketedPaste` restores that mode on its own.
+ * No-op on repeat calls for the same process.
  */
 export function restoreTerminal(
   target: TerminalRestoreTarget,
-  options: { alternate: boolean },
+  options: { alternate: boolean; bracketedPaste?: boolean },
 ): void {
-  if (!options.alternate) return;
-  if (restored) return;
-  restored = true;
-  writeTerminalRestore(target);
+  const restoreAlternate = options.alternate && !restored;
+  const restorePaste = options.bracketedPaste === true && !pasteRestored;
+  if (!restoreAlternate && !restorePaste) return;
+
+  if (restoreAlternate) {
+    // The full sequence already disables bracketed paste.
+    restored = true;
+    pasteRestored = true;
+    writeTerminalRestore(target);
+    return;
+  }
+
+  pasteRestored = true;
+  try {
+    target.write(DISABLE_BRACKETED_PASTE);
+  } catch {
+    // Best effort, same contract as writeTerminalRestore.
+  }
 }
 
 export type TerminalRestoreGuardDeps = {

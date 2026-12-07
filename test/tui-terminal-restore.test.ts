@@ -4,6 +4,7 @@ import {
   ALTERNATE_SCREEN,
   MAIN_SCREEN,
   SHOW_CURSOR,
+  enableBracketedPaste,
   enterAlternateScreen,
   handleFatalError,
   handleRestoreSignal,
@@ -11,7 +12,12 @@ import {
   resetTerminalRestoreForTests,
   restoreTerminal,
 } from "../src/tui/terminal-restore.ts";
-import { DISABLE_MOUSE_TRACKING, ENABLE_MOUSE_TRACKING } from "../src/tui/mouse-tracking.ts";
+import {
+  DISABLE_BRACKETED_PASTE,
+  DISABLE_MOUSE_TRACKING,
+  ENABLE_BRACKETED_PASTE,
+  ENABLE_MOUSE_TRACKING,
+} from "../src/tui/mouse-tracking.ts";
 
 function sink(): { writes: string[]; target: { write(value: string): void } } {
   const writes: string[] = [];
@@ -26,13 +32,17 @@ describe("terminal restore", () => {
   it("enters the alternate screen with mouse tracking in one write", () => {
     const { writes, target } = sink();
     enterAlternateScreen(target);
-    assert.deepEqual(writes, [`${ALTERNATE_SCREEN}${ENABLE_MOUSE_TRACKING}`]);
+    assert.deepEqual(writes, [
+      `${ALTERNATE_SCREEN}${ENABLE_MOUSE_TRACKING}${ENABLE_BRACKETED_PASTE}`,
+    ]);
   });
 
   it("restores mouse tracking, cursor, and the main screen", () => {
     const { writes, target } = sink();
     restoreTerminal(target, { alternate: true });
-    assert.deepEqual(writes, [`${DISABLE_MOUSE_TRACKING}${SHOW_CURSOR}${MAIN_SCREEN}`]);
+    assert.deepEqual(writes, [
+      `${DISABLE_MOUSE_TRACKING}${DISABLE_BRACKETED_PASTE}${SHOW_CURSOR}${MAIN_SCREEN}`,
+    ]);
   });
 
   it("is idempotent across repeated calls", () => {
@@ -46,6 +56,29 @@ describe("terminal restore", () => {
     const { writes, target } = sink();
     restoreTerminal(target, { alternate: false });
     assert.deepEqual(writes, []);
+  });
+
+  it("enables bracketed paste for the flow layouts", () => {
+    const { writes, target } = sink();
+    enableBracketedPaste(target);
+    assert.deepEqual(writes, [ENABLE_BRACKETED_PASTE]);
+  });
+
+  it("disables bracketed paste for the flow layouts on restore", () => {
+    const { writes, target } = sink();
+    enableBracketedPaste(target);
+    restoreTerminal(target, { alternate: false, bracketedPaste: true });
+    assert.deepEqual(writes, [ENABLE_BRACKETED_PASTE, DISABLE_BRACKETED_PASTE]);
+    restoreTerminal(target, { alternate: false, bracketedPaste: true });
+    assert.equal(writes.length, 2, "second restore must not write again");
+  });
+
+  it("does not write bracketed paste twice after an alternate restore", () => {
+    const { writes, target } = sink();
+    enterAlternateScreen(target);
+    restoreTerminal(target, { alternate: true, bracketedPaste: true });
+    restoreTerminal(target, { alternate: false, bracketedPaste: true });
+    assert.equal(writes.length, 2, "the full restore already disabled bracketed paste");
   });
 
   it("survives a throwing stdout", () => {
