@@ -25,6 +25,8 @@ import {
 } from "./state/turn-actions.ts";
 import { compactText } from "./text-utils.ts";
 import { moveAskUserCursor, type AskUserQuestion } from "../communication/ask-user.ts";
+import type { TuiLayoutMode } from "./layout-mode.ts";
+import { MAX_PERSISTED_MESSAGES } from "./session/limits.ts";
 
 export type { PermissionMode } from "../permissions.ts";
 export type { SessionPhase } from "../plan/types.ts";
@@ -117,6 +119,25 @@ export type ChatMessage =
 
 export type TuiState = {
   messages: ChatMessage[];
+  /**
+   * In-memory UI transcript cap for this session (0 = keep everything).
+   *
+   * Distinct from `MAX_IN_MEMORY_MESSAGES` in AgentSessionApp.tsx: that one
+   * bounds the *model* history (`historyRef`) between compactions, while this
+   * one bounds what the *renderer* keeps resident. Flow layouts can lean on
+   * the terminal's native scrollback, but the alternate screen has none, so
+   * it needs a default safety net. Resolved once at session creation from the
+   * layout mode and `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` (see
+   * `resolveTranscriptOffloadThreshold`).
+   */
+  transcriptOffloadThreshold: number;
+  /**
+   * Whether this UI session has already told the user that older messages
+   * were moved out of the in-memory window. Offloading happens silently by
+   * design (the persisted snapshot still holds them), so the notice fires
+   * once per session instead of on every prune.
+   */
+  transcriptOffloadNotified: boolean;
   /** Dynamic subagent card snapshots are normalized beside the transcript. */
   subagentById: Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>;
   /** Dynamic tool snapshots are normalized beside the transcript. */
@@ -223,6 +244,16 @@ export type TuiState = {
    * 0 = stick to bottom (show latest).
    */
   scrollOffset: number;
+  /**
+   * Set by a deliberate jump (e.g. `/search`) that already placed the viewport
+   * against the post-update content height.
+   *
+   * `AgentSessionApp` compensates `scrollOffset` when content grows while the
+   * user is scrolled up, so a row keeps its place. A jump computed against the
+   * new geometry must opt out of that one-shot compensation or it would be
+   * shifted a second time. Cleared by the next scroll action.
+   */
+  explicitScrollIntent?: boolean;
   /** Maximum scroll offset allowed by the viewport height and content size. */
   maxScrollOffset?: number;
   /** Auto-continue state for max_tokens truncation handling */
@@ -345,9 +376,19 @@ export function resultContent(content: unknown, max = 4000): string {
   return normalized.length > max ? `${normalized.slice(0, max - 1)}…` : normalized;
 }
 
-export function createInitialState(modelName: string): TuiState {
+/**
+ * Build the initial TUI state.
+ *
+ * `layoutMode` only feeds the transcript-offload default: the alternate screen
+ * has no native scrollback to page back into, so it gets a conservative
+ * in-memory cap while the flow layouts keep their historical 0. Callers that
+ * do not know the layout (direct reducer tests) get the flow-layout default.
+ */
+export function createInitialState(modelName: string, layoutMode: TuiLayoutMode = "document"): TuiState {
   return {
     messages: [],
+    transcriptOffloadThreshold: resolveTranscriptOffloadThreshold(layoutMode),
+    transcriptOffloadNotified: false,
     subagentById: {},
     toolById: {},
     subagentIndexById: {},
@@ -525,24 +566,68 @@ export function taskDuration(startedAt?: number): number | undefined {
 }
 
 /**
- * When the in-memory UI transcript grows past this many messages, the oldest
- * entries are dropped from memory but remain in the persisted session snapshot
- * (so rewind/fork/restore can still reach them). This bounds memory WITHOUT
- * truncating the scrollback the user can page through during a session — only
- * the in-memory live window is capped. Set via `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD`.
+ * Parse the explicit `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` override.
  *
- * Default is 0 (offload disabled): the full transcript stays resident in memory
- * so scrolling is always physically continuous with zero reconstruction
- * latency, matching Antigravity CLI. The persisted snapshot and the model-
- * context compaction still bound on-disk/context growth, and an operator can
- * set a positive threshold to re-enable the memory safety net on pathologically
- * long sessions.
+ * Returns `undefined` when the variable is absent or not a non-negative
+ * integer, which lets the layout-aware default below decide. `0` is a real
+ * value here — it means the user explicitly asked to keep the full transcript
+ * resident, so callers must not treat it as "unset".
  */
-export const TRANSCRIPT_OFFLOAD_THRESHOLD = (() => {
-  const raw = Number(process.env.MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD);
-  if (Number.isFinite(raw) && raw >= 0) return Math.trunc(raw);
-  return 0;
-})();
+export function parseTranscriptOffloadOverride(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  return Math.trunc(value);
+}
+
+/**
+ * Default UI transcript cap for layouts that cannot fall back on the
+ * terminal's native scrollback.
+ *
+ * The alternate screen owns its scrollback, so every historical row it can
+ * page back to must stay resident. It matches `MAX_PERSISTED_MESSAGES`: the
+ * renderer never needs to hold more than the persisted snapshot can restore,
+ * and the session origin (first user prompt) is always preserved by
+ * `offloadTranscript`.
+ */
+export const ALTERNATE_TRANSCRIPT_OFFLOAD_DEFAULT = MAX_PERSISTED_MESSAGES;
+
+/**
+ * One-time notice appended when the in-memory transcript is trimmed.
+ *
+ * Deliberately does not promise the dropped turns are recoverable in full:
+ * the persisted snapshot keeps up to `MAX_PERSISTED_MESSAGES`, which may be
+ * smaller than the live transcript was.
+ */
+const OFFLOAD_NOTICE_TITLE = "Transcript window";
+const OFFLOAD_NOTICE_TEXT =
+  "Older messages were moved out of the in-memory window. The alternate screen keeps a bounded history; resume a saved session to review earlier turns.";
+
+/** The one-time offload notice, if it is present in a transcript. */
+function isOffloadNotice(message: ChatMessage): boolean {
+  return message.kind === "notice" && message.title === OFFLOAD_NOTICE_TITLE;
+}
+
+/**
+ * Resolve the in-memory UI transcript cap for a session.
+ *
+ * Precedence:
+ * 1. An explicit `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` (including 0) always wins.
+ * 2. Otherwise the alternate layout gets `ALTERNATE_TRANSCRIPT_OFFLOAD_DEFAULT`.
+ * 3. Flow layouts (document / inline) keep the historical 0 (= no cap), since
+ *    the terminal's native scrollback already holds sealed history.
+ *
+ * Kept pure and parameterized so tests do not depend on module-load-time env
+ * reads.
+ */
+export function resolveTranscriptOffloadThreshold(
+  layoutMode: TuiLayoutMode,
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const override = parseTranscriptOffloadOverride(env.MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD);
+  if (override !== undefined) return override;
+  return layoutMode === "alternate" ? ALTERNATE_TRANSCRIPT_OFFLOAD_DEFAULT : 0;
+}
 
 /**
  * Maximum entries kept in the tool/subagent lookup dictionaries.
@@ -556,17 +641,24 @@ const MAX_CONTEXT_COMPACTIONS = 50;
 
 /**
  * Offload the oldest transcript entries from memory once the transcript grows
- * past `TRANSCRIPT_OFFLOAD_THRESHOLD`. Offloaded messages stay in the persisted
- * session snapshot, so rewind/fork/restore still reach them; only the in-memory
- * live transcript drops them. This bounds memory WITHOUT truncating the
- * scrollback the user can page through (that would re-introduce the old
- * "stuck after 500 messages" behaviour). Returns the same array unchanged when
- * offload is disabled (`TRANSCRIPT_OFFLOAD_THRESHOLD === 0`) or not yet hit.
+ * past `threshold`. Offloaded messages stay in the persisted session snapshot,
+ * so rewind/fork/restore still reach them; only the in-memory live transcript
+ * drops them. This bounds memory WITHOUT truncating the scrollback the user can
+ * page through (that would re-introduce the old "stuck after 500 messages"
+ * behaviour). Returns the same array unchanged when offload is disabled
+ * (`threshold <= 0`) or not yet hit.
+ *
+ * `threshold` is the session's resolved `transcriptOffloadThreshold`. The
+ * retained window is `threshold` tail entries plus, when the origin prompt
+ * falls outside it, that one extra message.
  */
-export function offloadTranscript(messages: readonly ChatMessage[]): ChatMessage[] {
-  if (TRANSCRIPT_OFFLOAD_THRESHOLD <= 0) return messages as ChatMessage[];
-  if (messages.length <= TRANSCRIPT_OFFLOAD_THRESHOLD) return messages as ChatMessage[];
-  const keepFrom = messages.length - TRANSCRIPT_OFFLOAD_THRESHOLD;
+export function offloadTranscript(
+  messages: readonly ChatMessage[],
+  threshold: number,
+): ChatMessage[] {
+  if (threshold <= 0) return messages as ChatMessage[];
+  if (messages.length <= threshold) return messages as ChatMessage[];
+  const keepFrom = messages.length - threshold;
   const firstUserIdx = messages.findIndex((m) => m.kind === "user");
   const offloaded: ChatMessage[] = [];
   // Always preserve the first user message (goal prompt) even if it falls
@@ -577,15 +669,55 @@ export function offloadTranscript(messages: readonly ChatMessage[]): ChatMessage
   offloaded.push(...messages.slice(keepFrom));
   return offloaded;
 }
+
 /**
- * Prune stale tool/subagent lookup dictionaries that no longer reference a
- * transcript message. Never truncates the visible transcript — scrolling must
- * remain available for the full canonical history. Memory is bounded by
- * `offloadTranscript` (offload to disk-backed snapshot) and by `historyRef`
- * compaction in AgentSessionApp.tsx, not by deleting UI history.
+ * The transcript entry `ADD_NOTICE` appends.
+ *
+ * Exported so callers that need to plan against the post-notice transcript
+ * (transcript search scroll targeting) build the exact same message the
+ * reducer will, instead of duplicating the shape and drifting from it.
+ */
+export function noticeMessage(title: string | undefined, text: string): ChatMessage {
+  return {
+    kind: "notice",
+    text,
+    ...(title ? { title } : {}),
+  };
+}
+
+/**
+ * Trim the in-memory transcript to its session window and prune the
+ * tool/subagent lookup dictionaries that no longer reference a retained
+ * message.
+ *
+ * The window is `state.transcriptOffloadThreshold`: flow layouts keep 0 (no
+ * trim, the terminal's scrollback holds sealed history) while the alternate
+ * screen gets a bounded default. The persisted snapshot still holds the
+ * dropped turns, so this bounds renderer memory without destroying the
+ * session; the first trim appends a one-time notice explaining that.
  */
 export function pruneTranscriptAndDictionaries(state: TuiState): TuiState {
-  const messages = offloadTranscript(state.messages);
+  const retained = offloadTranscript(state.messages, state.transcriptOffloadThreshold);
+  const trimmed = retained !== state.messages;
+  // Tell the user once when history leaves the in-memory window. The notice is
+  // appended (never prepended) so retained message indices stay stable; the
+  // persisted snapshot still holds the dropped turns, which is why the copy
+  // points at resuming a saved session instead of claiming they are gone.
+  const existingNotice = state.messages.find(isOffloadNotice);
+  const shouldNotify = trimmed && !state.transcriptOffloadNotified;
+  // Pin the notice across later trims. It sits at the tail, so a busy session
+  // would otherwise push it out of the retained window and the user would
+  // never see the one explanation for the missing history. When it survived
+  // the trim it stays exactly where it was; only a dropped copy is re-added.
+  let messages: ChatMessage[] = retained;
+  if (trimmed && shouldNotify) {
+    messages = [
+      ...retained.filter((message) => !isOffloadNotice(message)),
+      { kind: "notice", title: OFFLOAD_NOTICE_TITLE, text: OFFLOAD_NOTICE_TEXT },
+    ];
+  } else if (trimmed && existingNotice && !retained.some(isOffloadNotice)) {
+    messages = [...retained, existingNotice];
+  }
   const { subagent, tools } = messageIndices(messages);
   const subagentById = Object.fromEntries(
     Object.entries(state.subagentById).filter(([id]) => id in subagent),
@@ -595,6 +727,18 @@ export function pruneTranscriptAndDictionaries(state: TuiState): TuiState {
   );
   const subagentIndexById = subagent;
   const toolIndexById = tools;
+  // Offloading drops entries from the HEAD, so every stored message index
+  // shifts. The origin prompt is prepended back, which makes the shift
+  // non-uniform: `newIndex = oldIndex - droppedCount` is wrong. Rebuild the
+  // mapping from object identity instead — transcript entries are stable
+  // objects, and `offloadTranscript` only ever removes or prepends references
+  // it already holds.
+  const remapped = trimmed
+    // Map against the final array, not `retained`: filtering a stale notice
+    // out (or appending a new one) can shift positions, and identity mapping
+    // must see the same layout the reducer is about to publish.
+    ? remapTranscriptIndices(state, messages)
+    : undefined;
 
   // Cap dictionary size by dropping oldest entries if still over the limit.
   const capDict = <T extends Record<string, unknown>>(dict: T): T => {
@@ -611,6 +755,8 @@ export function pruneTranscriptAndDictionaries(state: TuiState): TuiState {
     toolById: capDict(toolById),
     subagentIndexById,
     toolIndexById,
+    ...(remapped ?? {}),
+    ...(shouldNotify ? { transcriptOffloadNotified: true } : {}),
     // steps and toolCards are keyed by tool id; drop entries no longer in messages
     steps: state.steps.filter((step) => step.id in tools),
     toolCards: state.toolCards.filter((card) => card.id in tools),
@@ -619,6 +765,72 @@ export function pruneTranscriptAndDictionaries(state: TuiState): TuiState {
       ? state.contextCompactions.slice(-MAX_CONTEXT_COMPACTIONS)
       : state.contextCompactions,
   };
+}
+
+/**
+ * Translate index-based view state onto a transcript that was trimmed from
+ * the front.
+ *
+ * The retained array is `[originPrompt?, ...tail]`, so an old index cannot be
+ * shifted arithmetically: the origin prompt may jump from index 0 to 0 while
+ * everything else moves by `droppedCount`, and a message that was dropped has
+ * no successor. Identity mapping keeps this correct without assuming how
+ * `offloadTranscript` lays out the result.
+ *
+ * Returns only the fields that actually changed, so a prune that does not
+ * trim does not allocate (callers spread the result).
+ */
+function remapTranscriptIndices(
+  state: TuiState,
+  messages: readonly ChatMessage[],
+): Partial<Pick<TuiState, "expandedThinking" | "focusedMessageIndex" | "subagentChange" | "toolChange">> {
+  const indexByMessage = new Map<ChatMessage, number>();
+  messages.forEach((message, index) => indexByMessage.set(message, index));
+
+  const remap = (index: number): number | undefined => {
+    if (!Number.isInteger(index) || index < 0 || index >= state.messages.length) return undefined;
+    return indexByMessage.get(state.messages[index]!);
+  };
+
+  const expandedThinking = state.expandedThinking
+    .map(remap)
+    .filter((index): index is number => index !== undefined);
+  // Collapse duplicates (two old indices can only collide if the same object
+  // appears twice in the transcript) and keep the sorted-unique invariant the
+  // reducer relies on.
+  const uniqueExpanded = [...new Set(expandedThinking)].sort((a, b) => a - b);
+  const focusedMessageIndex = state.focusedMessageIndex >= 0
+    ? remap(state.focusedMessageIndex) ?? -1
+    : state.focusedMessageIndex;
+
+  const remapChange = <T extends { index: number }>(change: T | undefined): T | undefined => {
+    if (!change) return undefined;
+    const index = remap(change.index);
+    return index === undefined ? undefined : { ...change, index };
+  };
+  const subagentChange = remapChange(state.subagentChange);
+  const toolChange = remapChange(state.toolChange);
+
+  const next: Partial<Pick<TuiState, "expandedThinking" | "focusedMessageIndex" | "subagentChange" | "toolChange">> = {};
+  if (!sameNumbers(uniqueExpanded, state.expandedThinking)) next.expandedThinking = uniqueExpanded;
+  if (focusedMessageIndex !== state.focusedMessageIndex) next.focusedMessageIndex = focusedMessageIndex;
+  // Dropping a change marker is a real change: leaving the stale index in
+  // place would make the viewport cache repair patch the wrong block.
+  if (!sameChange(state.subagentChange, subagentChange)) next.subagentChange = subagentChange;
+  if (!sameChange(state.toolChange, toolChange)) next.toolChange = toolChange;
+  return next;
+}
+
+function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function sameChange(
+  before: { index: number; revision: number } | undefined,
+  after: { index: number; revision: number } | undefined,
+): boolean {
+  if (!before || !after) return before === after;
+  return before.index === after.index && before.revision === after.revision;
 }
 
 export function todoSpinnerMessage(todos: readonly TodoItem[]): string | undefined {
@@ -728,10 +940,20 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
       return reduceSteerMessage(state, action);
 
     case "RESTORE_SESSION": {
-      const messages = chatMessagesFromAgentHistory(action.history);
+      // A restored session can be far longer than the live window (the
+      // snapshot keeps up to MAX_PERSISTED_MESSAGES). Apply the same cap here
+      // so alternate does not load the whole history into memory on resume.
+      const threshold = state.transcriptOffloadThreshold;
+      const messages = offloadTranscript(chatMessagesFromAgentHistory(action.history), threshold);
       const firstUser = messages.find((message): message is Extract<ChatMessage, { kind: "user" }> => message.kind === "user");
       return {
         ...createInitialState(action.modelName ?? state.modelName),
+        // Layout is fixed for the process; a session restore/reset must not
+        // silently drop the alternate screen's memory cap.
+        transcriptOffloadThreshold: threshold,
+        // Same UI session: keep the "already told the user" state so a resume
+        // does not re-notify on every restore.
+        transcriptOffloadNotified: state.transcriptOffloadNotified,
         thinkingMode: action.thinkingMode ?? state.thinkingMode,
         permissionMode: action.permissionMode,
         messages,
@@ -772,6 +994,7 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
     case "RESET":
       return {
         ...createInitialState(state.modelName),
+        transcriptOffloadThreshold: state.transcriptOffloadThreshold,
         thinkingMode: state.thinkingMode,
         permissionMode: state.permissionMode,
         taskTitle: "",
@@ -1041,13 +1264,10 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
     case "ADD_NOTICE": {
       const baseNext: TuiState = {
         ...state,
-        messages: [...state.messages, {
-          kind: "notice",
-          text: action.text,
-          ...(action.title ? { title: action.title } : {}),
-        }],
+        messages: [...state.messages, noticeMessage(action.title, action.text)],
         status: state.busy ? state.status : "Ready",
         scrollOffset: 0,
+        explicitScrollIntent: undefined,
       };
       return pruneTranscriptAndDictionaries(baseNext);
     }

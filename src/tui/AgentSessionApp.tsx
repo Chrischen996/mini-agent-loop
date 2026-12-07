@@ -21,6 +21,7 @@ import { useLazyRef } from "./hooks/useLazyRef.ts";
 import { useGoalStatusTicker } from "./hooks/useGoalStatusTicker.ts";
 import { runCommandCascade, type CommandCascadeContext } from "./session/command-cascade.ts";
 import { importForeignSessionInTui, resumeSessionInTui, type SessionRestoreDeps } from "./session/session-restore.ts";
+import { MAX_IN_MEMORY_MESSAGES, MAX_PERSISTED_BYTES, MAX_PERSISTED_MESSAGES } from "./session/limits.ts";
 import { runSessionTurn } from "./session/turn-execution.ts";
 import { useBackgroundWakeups } from "./hooks/useBackgroundWakeups.ts";
 import { useStreamBursts } from "./hooks/useStreamBursts.ts";
@@ -283,7 +284,15 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     return todosExecutorsRef.current;
   }, [getBgManager, getSubagentTools, subagentFactory]);
 
-  const [state, dispatch] = useReducer(tuiReducer, createInitialState(llm.model));
+  // The transcript offload cap is a per-session policy: alternate has no
+  // native scrollback, so it keeps a bounded in-memory window by default.
+  // Resolved once here (not per dispatch) so the reducer stays a pure function
+  // of `state`.
+  const [state, dispatch] = useReducer(
+    tuiReducer,
+    { model: llm.model, layoutMode: effectiveLayoutMode },
+    (init) => createInitialState(init.model, init.layoutMode),
+  );
   // Goal status-line text with a LOCALIZED 1 Hz tick: only this hook's state
   // updates every second while a goal is active and a turn is running; the
   // whole AgentSessionApp tree no longer re-renders on the beat (the tick used
@@ -711,16 +720,6 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       workspaceSnapshot: workspaceSnapshotRef.current,
     };
   }, [cwd, getPermissionManager]);
-
-  /** Cap persisted message count to keep session files bounded on very long sessions. */
-  const MAX_PERSISTED_MESSAGES = 2_000;
-  /** In-memory history cap: keep the conversation productive without letting the
-   *  raw AgentMessage array grow past what two context windows would hold. */
-  const MAX_IN_MEMORY_MESSAGES = 2_500;
-  /** Byte budget for the serialized snapshot; oversized tool-result payloads
-   *  (read outputs, logs, base64 images) dominate real session sizes, so the
-   *  tail is trimmed by bytes after the count cap. */
-  const MAX_PERSISTED_BYTES = 4_000_000;
 
   const persistSessionSnapshot = useCallback(async (messages: AgentMessage[], modelConfig?: LlmConfig) => {
     try {

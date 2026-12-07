@@ -306,7 +306,7 @@ export function reduceLoopEvent(
         // would re-break scrolling history. Only offload oldest entries from
         // memory past the (opt-in) threshold; the full canonical history stays
         // reachable for rewind/fork and for the user paging back.
-        const messages = offloadTranscript(state.messages);
+        const messages = offloadTranscript(state.messages, state.transcriptOffloadThreshold);
         return {
           ...state,
           messages,

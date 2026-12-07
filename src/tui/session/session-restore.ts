@@ -28,12 +28,6 @@ import { loadThinkingModeFromEnv } from "../../thinking-policy.ts";
 import { GitWorkflow } from "../../git/workflow.ts";
 import { resolveSessionWorkspaceCwd } from "../session-workspace.ts";
 
-/** Cap persisted message count to keep session files bounded on very long sessions. */
-export const MAX_PERSISTED_MESSAGES = 2_000;
-/** In-memory history cap: keep the conversation productive without letting the
- *  raw AgentMessage array grow past what two context windows would hold. */
-export const MAX_IN_MEMORY_MESSAGES = 2_500;
-
 export type SessionRestoreDeps = {
   cwd: string;
   projectCwd: string;

@@ -917,6 +917,7 @@ describe("TUI sidebar state", () => {
     assert.equal(state.scrollOffset, 0);
   });
 
+
   it("leaves append anchoring to the measured viewport in the App layer", () => {
     let state = createInitialState("test-model");
     for (let i = 0; i < 3; i++) {
@@ -992,7 +993,7 @@ describe("TUI sidebar state", () => {
   it("keeps the earliest user message reachable in a very long session", () => {
     let state = createInitialState("test-model");
     // Simulate a long session: many user/assistant turn pairs. The offload
-    // threshold (TRANSCRIPT_OFFLOAD_THRESHOLD, default 0) drops oldest
+    // threshold (`transcriptOffloadThreshold`, default 0) drops oldest
     // entries from memory but always preserves the first user prompt, so the
     // conversation origin stays scroll-reachable — matching Antigravity-style
     // history instead of the old hard 500-message truncation.

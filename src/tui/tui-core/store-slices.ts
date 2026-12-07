@@ -25,6 +25,8 @@ import { tuiReducer, createInitialState } from "../state.ts";
 export type TranscriptSlice = Pick<
   TuiState,
   | "messages"
+  | "transcriptOffloadThreshold"
+  | "transcriptOffloadNotified"
   | "subagentById"
   | "toolById"
   | "subagentIndexById"
@@ -97,6 +99,7 @@ export type ViewSlice = Pick<
   | "expandedThinking"
   | "focusedMessageIndex"
   | "scrollOffset"
+  | "explicitScrollIntent"
   | "maxScrollOffset"
   | "pendingImages"
 >;
@@ -124,7 +127,7 @@ const SLICE_KEYS: Array<[
   readonly (keyof TuiState)[],
 ]> = [
   ["transcript", [
-    "messages", "subagentById", "toolById", "subagentIndexById",
+    "messages", "transcriptOffloadThreshold", "transcriptOffloadNotified", "subagentById", "toolById", "subagentIndexById",
     "toolIndexById", "subagentRevision", "toolRevision",
     "subagentChange", "toolChange", "activeToolId", "contextCompactions",
   ]],
@@ -142,7 +145,7 @@ const SLICE_KEYS: Array<[
     "cacheReadTokens", "spinnerMessage",
     "streamRetryCommittedText", "streamSealPending",
   ]],
-  ["view", ["expandedThinking", "focusedMessageIndex", "scrollOffset", "maxScrollOffset", "pendingImages"]],
+  ["view", ["expandedThinking", "focusedMessageIndex", "scrollOffset", "explicitScrollIntent", "maxScrollOffset", "pendingImages"]],
   ["notices", ["status", "thinkingMode"]],
 ];
 
