@@ -11,6 +11,17 @@ const ANSI_CLEAR_TERMINAL = "\x1b[2J";
 const DISABLE_AUTOWRAP = "\x1b[?7l";
 const ENABLE_AUTOWRAP = "\x1b[?7h";
 
+type RowRange = { top: number; bottom: number };
+
+/** Erase each physical row in `range` without touching the rest of the screen. */
+function eraseRows(range: RowRange): string {
+  let output = "";
+  for (let row = range.top; row <= range.bottom; row++) {
+    output += `\x1b[${row};1H${ANSI_ERASE_LINE}`;
+  }
+  return output;
+}
+
 /**
  * Adapt Ink's full-frame writes to row-level updates. The Ink UI owns layout,
  * input, and transcript; this adapter prevents full-screen clears while it
@@ -43,6 +54,17 @@ export class IncrementalTerminalRenderer {
   private previousLines: string[] | undefined;
   private forceRedrawOnNextFrame = false;
   private lastTerminalRows = 0;
+  private lastTerminalColumns = 0;
+  /**
+   * Physical screen rows occupied by the last painted dynamic frame. A resize
+   * invalidates absolute row positions, so the next paint erases this whole
+   * region (at the old coordinates) before re-anchoring and repainting. Rows
+   * are tracked separately from `previousLines` because a frame can be clipped
+   * to the viewport and because a static burst moves the inline anchor without
+   * changing the logical frame.
+   */
+  private lastFrameTop: number | undefined;
+  private lastFrameBottom: number | undefined;
   /** Inline mode: absolute 1-based screen row of the dynamic frame's top line. */
   private frameTopRow: number | undefined;
   /** Inline mode: screen row of the last static burst's final line (undefined once scrolled off). */
@@ -157,6 +179,14 @@ export class IncrementalTerminalRenderer {
         this.target.write(`${DISABLE_AUTOWRAP}\x1b[${anchor};1H${burst}${ENABLE_AUTOWRAP}`);
         this.frameTopRow = Math.min(rows, anchor + emittedLines);
         this.lastBurstBottomRow = anchor + emittedLines - 1;
+        // The burst rows are sealed transcript now: only the frame BELOW them
+        // belongs to the resize-erase region. It shifted down by
+        // `emittedLines`, so move the tracked top to the new anchor and extend
+        // the bottom to cover the rows the frame still occupies.
+        this.lastFrameTop = this.frameTopRow;
+        if (this.lastFrameBottom !== undefined) {
+          this.lastFrameBottom = Math.min(rows, this.lastFrameBottom + emittedLines);
+        }
         // The diff baseline (previousLines) survives: unchanged pinned
         // chrome rows emit zero bytes on the next frame instead of being
         // erased and re-emitted — the visible part of the old flicker.
@@ -215,6 +245,17 @@ export class IncrementalTerminalRenderer {
         this.frameTopRow = Math.min(rows, base + Math.max(0, emittedLines));
         if (emittedLines > 0) this.lastBurstBottomRow = base + emittedLines - 1;
         this.lastPaintAnchor = this.frameTopRow;
+        // The burst + re-asserted chrome repainted the frame's physical region
+        // at `base`. The burst rows themselves are sealed transcript, so the
+        // tracked dynamic region starts at the new frame top (the first chrome
+        // row) and runs to the old frame's bottom.
+        if (previousVisible > 0) {
+          this.lastFrameTop = this.frameTopRow;
+          this.lastFrameBottom = Math.min(rows, base + previousVisible - 1);
+        } else {
+          this.lastFrameTop = undefined;
+          this.lastFrameBottom = undefined;
+        }
         bootProbe(`burst lines=${emittedLines} anchor=${anchor} -> top=${this.frameTopRow} rows=${rows} scroll=${scroll} erased+chrome\n`);
         // Force the next Ink frame to repaint against an empty baseline. Ink
         // may consider its output unchanged, but its renderer still receives
@@ -248,12 +289,23 @@ export class IncrementalTerminalRenderer {
     if (BOOT_TRACE) {
       process.stderr.write(`\n[boot-trace] paint rows=${rows} cols=${columns} lines=${nextLines.length} mode=${this.inline ? "flow" : "alt"}\n`);
     }
-    if (rows !== this.lastTerminalRows) {
-      // Terminal resized: every cached row is physically stale (reflowed or
-      // scrolled into scrollback), so repaint the whole visible frame. In
-      // inline mode the anchor is re-derived on the next paint because the
+    const geometryChanged = rows !== this.lastTerminalRows || columns !== this.lastTerminalColumns;
+    const staleFrames = geometryChanged ? this.staleFrameRanges(rows) : [];
+    if (geometryChanged) {
+      bootProbe(
+        `geometry rows=${this.lastTerminalRows}->${rows} cols=${this.lastTerminalColumns}->${columns} ` +
+          `frame=${staleFrames.length > 0 ? staleFrames.map((range) => `${range.top}-${range.bottom}`).join(",") : "none"}\n`,
+      );
+    }
+    if (geometryChanged) {
+      // Terminal resized: every cached row is physically stale (reflowed,
+      // re-wrapped, or scrolled), so erase the previous frame's whole physical
+      // region and repaint from scratch. Both dimensions matter: a column-only
+      // change re-wraps every row even when the row count stays the same.
+      // Inline mode re-derives its anchor on the next paint because the
       // reflow invalidated absolute row positions.
       this.lastTerminalRows = rows;
+      this.lastTerminalColumns = columns;
       forceRedraw = true;
       if (this.inline) this.frameTopRow = undefined;
       // Geometry is stale: drop pending burst bookkeeping so the re-anchor
@@ -264,11 +316,11 @@ export class IncrementalTerminalRenderer {
 
     let paintedRows = 0;
     if (this.inline) {
-      this.renderRowsInline(nextLines, previous, { rows, columns, forceRedraw }, () => {
+      this.renderRowsInline(nextLines, previous, { rows, columns, forceRedraw, staleFrames }, () => {
         paintedRows += 1;
       });
     } else {
-      paintedRows = this.renderRowsAlternate(nextLines, previous, { rows, columns, forceRedraw });
+      paintedRows = this.renderRowsAlternate(nextLines, previous, { rows, columns, forceRedraw, staleFrames });
     }
 
     this.previousLines = [...nextLines];
@@ -279,14 +331,19 @@ export class IncrementalTerminalRenderer {
   private renderRowsAlternate(
     nextLines: readonly string[],
     previous: readonly string[],
-    view: { rows: number; columns: number; forceRedraw: boolean },
+    view: { rows: number; columns: number; forceRedraw: boolean; staleFrames: readonly RowRange[] },
   ): number {
-    const { rows, columns, forceRedraw } = view;
+    const { rows, columns, forceRedraw, staleFrames } = view;
     // Rows beyond the physical viewport cannot be addressed; keep them in
     // logical state (Ink still diffs against them) but never paint them.
     const paintFrom = Math.max(0, nextLines.length - rows);
     let output = "";
     let paintedRows = 0;
+    // Resize: erase the old frame at its OLD coordinates first. The previous
+    // frame may have occupied rows beyond the new viewport (40 -> 30 rows);
+    // those rows still hold text in terminals that keep the old grid, and the
+    // post-paint cleanup below can only address the new `rows` bound.
+    for (const staleFrame of staleFrames) output += eraseRows(staleFrame);
     for (let index = 0; index < nextLines.length; index++) {
       if (!forceRedraw && nextLines[index] === previous[index]) continue;
       if (index < paintFrom) continue;
@@ -315,6 +372,13 @@ export class IncrementalTerminalRenderer {
       output = `${DISABLE_AUTOWRAP}${output}\x1b[${parkRow};1H${ENABLE_AUTOWRAP}`;
       this.target.write(output);
     }
+    if (nextPaintEnd > 0) {
+      this.lastFrameTop = 1;
+      this.lastFrameBottom = nextPaintEnd;
+    } else {
+      this.lastFrameTop = undefined;
+      this.lastFrameBottom = undefined;
+    }
     return paintedRows;
   }
 
@@ -327,13 +391,18 @@ export class IncrementalTerminalRenderer {
   private renderRowsInline(
     nextLines: readonly string[],
     previous: readonly string[],
-    view: { rows: number; columns: number; forceRedraw: boolean },
+    view: { rows: number; columns: number; forceRedraw: boolean; staleFrames: readonly RowRange[] },
     onPaint: () => void,
   ): string {
-    const { rows, columns } = view;
+    const { rows, columns, staleFrames } = view;
     let forceRedraw = view.forceRedraw;
     const paintFrom = Math.max(0, nextLines.length - rows);
     const visibleHeight = nextLines.length - paintFrom;
+    let output = "";
+    // Resize: erase the previous dynamic frame at its old absolute rows before
+    // re-anchoring. Sealed transcript rows above the frame are deliberately
+    // outside this range and stay in scrollback.
+    for (const staleFrame of staleFrames) output += eraseRows(staleFrame);
 
     if (this.frameTopRow === undefined) {
       // First paint (or post-resize): anchor the frame's last line at the
@@ -358,7 +427,7 @@ export class IncrementalTerminalRenderer {
     const overflow = this.frameTopRow + visibleHeight - 1 - rows;
     if (overflow > 0) {
       bootProbe(`anchor-scroll overflow=${overflow} top=${this.frameTopRow} visible=${visibleHeight}\n`);
-      this.target.write(`\x1b[${rows};1H${"\n".repeat(overflow)}`);
+      output += `\x1b[${rows};1H${"\n".repeat(overflow)}`;
       this.frameTopRow -= overflow;
       if (this.lastBurstBottomRow !== undefined) {
         // The scroll shifts the burst content up too; drop the marker once
@@ -385,7 +454,6 @@ export class IncrementalTerminalRenderer {
       ? (this.frameTopRow - (this.lastPaintAnchor ?? this.frameTopRow)) - (paintFrom - paintFromOld)
       : 0;
 
-    let output = "";
     for (let index = 0; index < nextLines.length; index++) {
       const baselineIndex = index + baselineOffset;
       if (
@@ -417,6 +485,13 @@ export class IncrementalTerminalRenderer {
       this.target.write(output);
     }
     this.lastPaintAnchor = this.frameTopRow;
+    if (visibleHeight > 0) {
+      this.lastFrameTop = this.frameTopRow;
+      this.lastFrameBottom = Math.min(rows, nextPaintEnd);
+    } else {
+      this.lastFrameTop = undefined;
+      this.lastFrameBottom = undefined;
+    }
     this.burstRepaintPending = false;
     return output;
   }
@@ -446,6 +521,9 @@ export class IncrementalTerminalRenderer {
     this.lastPaintAnchor = undefined;
     this.burstRepaintPending = false;
     this.lastTerminalRows = 0;
+    this.lastTerminalColumns = 0;
+    this.lastFrameTop = undefined;
+    this.lastFrameBottom = undefined;
     this.forceRedrawOnNextFrame = false;
     if (options.repaint === false) {
       // The incoming view owns the screen: repaint nothing of the old frame.
@@ -459,6 +537,9 @@ export class IncrementalTerminalRenderer {
     this.previousLines = undefined;
     this.forceRedrawOnNextFrame = false;
     this.lastTerminalRows = 0;
+    this.lastTerminalColumns = 0;
+    this.lastFrameTop = undefined;
+    this.lastFrameBottom = undefined;
     this.frameTopRow = undefined;
     this.lastBurstBottomRow = undefined;
     this.lastPaintAnchor = undefined;
@@ -473,11 +554,39 @@ export class IncrementalTerminalRenderer {
   setInitialAnchor(row: number): void {
     if (!this.inline || this.previousLines !== undefined || this.frameTopRow !== undefined) return;
     const rows = Math.max(1, this.target.rows ?? 24);
+    const columns = Math.max(1, this.target.columns ?? 80);
     // Pre-set the geometry baseline: the first paint would otherwise read
-    // lastTerminalRows=0 → "rows changed" → and wipe this anchor.
+    // lastTerminalRows/Columns=0 → "geometry changed" → and wipe this anchor.
     this.lastTerminalRows = rows;
+    this.lastTerminalColumns = columns;
     this.frameTopRow = Math.min(rows, Math.max(1, Math.floor(row)));
     bootProbe(`anchor-prime row=${this.frameTopRow}`);
+  }
+
+  /**
+   * Physical rows to erase after a geometry change.
+   *
+   * The last frame is erased at its old coordinates, plus — when the terminal
+   * lost rows — at the coordinates it occupies after the top lines were
+   * clipped into scrollback. Terminals differ here: some keep the old grid
+   * until every row is rewritten, some shift the surviving rows up, and
+   * xterm-style emulators reflow. Erasing both mappings covers all three
+   * without a full-screen clear.
+   */
+  private staleFrameRanges(nextRows: number): RowRange[] {
+    if (this.lastFrameTop === undefined || this.lastFrameBottom === undefined) return [];
+    const top = Math.max(1, this.lastFrameTop);
+    const bottom = Math.max(top, this.lastFrameBottom);
+    const ranges: RowRange[] = [{ top, bottom }];
+    const clipped = this.lastTerminalRows - nextRows;
+    if (clipped > 0) {
+      const shiftedTop = top - clipped;
+      const shiftedBottom = bottom - clipped;
+      if (shiftedBottom >= 1 && shiftedTop <= nextRows) {
+        ranges.push({ top: Math.max(1, shiftedTop), bottom: Math.min(nextRows, shiftedBottom) });
+      }
+    }
+    return ranges;
   }
 
   /**

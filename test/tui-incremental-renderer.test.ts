@@ -406,6 +406,59 @@ describe("incremental renderer flow mode (inline/document)", () => {
     assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
   });
 
+  it("erases the old flow frame at its old rows when the width shrinks", () => {
+    const output = sizedSink(10, 40);
+    const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "document" });
+    renderer.write("a\nb\nc");
+    // 3-row frame on a 10-row screen anchors at rows 8-10.
+    output.writes.length = 0;
+
+    output.target.columns = 20;
+    renderer.write("a\nb\nc");
+
+    const painted = output.writes.join("");
+    for (const row of [8, 9, 10]) {
+      assert.match(painted, new RegExp(`\\x1b\\[${row};1H\\x1b\\[2K`), `old row ${row} is erased`);
+    }
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
+  });
+
+  it("does not erase sealed transcript rows above the flow frame on resize", () => {
+    const output = sizedSink(10, 40);
+    const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
+    renderer.write("a\nb\nc");
+    renderer.emitStaticBurst("sealed\n");
+    // The burst advanced the anchor; the frame now occupies rows 9-11 (the
+    // 10-row viewport clips the last row).
+    output.writes.length = 0;
+
+    output.target.rows = 8;
+    output.target.columns = 30;
+    renderer.write("a\nb\nc");
+
+    const painted = output.writes.join("");
+    assert.match(painted, /\x1b\[9;1H\x1b\[2K/, "the frame's old top row is erased");
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
+  });
+
+  it("erases a burst-shifted frame from its post-burst rows on resize", () => {
+    const output = sizedSink(10, 40);
+    const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "document" });
+    renderer.setPinnedRows(2);
+    renderer.write("L1\nL2\nC1\nC2");
+    renderer.emitStaticBurst("S1\n");
+    output.writes.length = 0;
+
+    output.target.columns = 20;
+    renderer.write("L3\nC1\nC2");
+
+    const painted = output.writes.join("");
+    // Frame rows moved down by the burst; the erase must cover the shifted
+    // region (rows 7-10), not the pre-burst one.
+    assert.match(painted, /\x1b\[10;1H\x1b\[2K/, "the bottom frame row is erased");
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
+  });
+
   it("clearScreen wipes the screen and repaints the frame at a fresh anchor", () => {
     const output = sizedSink(10);
     const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "inline" });
@@ -449,6 +502,49 @@ describe("incremental renderer alternate mode", () => {
     const painted = output.writes.join("");
     assert.match(painted, /\x1b\[1;1H\x1b\[2Kone/, "alternate mode top-anchors rows");
     assert.match(painted, /\x1b\[2;1H\x1b\[2Ktwo/);
+  });
+
+  it("erases the old frame rows when only the column width changes", () => {
+    const output = sizedSink(10, 40);
+    const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "alternate" });
+    renderer.write("one\ntwo\nthree");
+    output.writes.length = 0;
+
+    // Same row count, narrower columns: every row re-wraps, so the old frame
+    // is stale even though no row was added or removed.
+    output.target.columns = 20;
+    renderer.write("one\ntwo\nthree");
+
+    const painted = output.writes.join("");
+    for (const row of [1, 2, 3]) {
+      assert.match(painted, new RegExp(`\\x1b\\[${row};1H\\x1b\\[2K`), `row ${row} is erased before the repaint`);
+    }
+    assert.doesNotMatch(painted, /\x1b\[2J/, "a resize must not issue a full-screen clear");
+  });
+
+  it("erases the old frame rows that fall outside the new viewport", () => {
+    const output = sizedSink(40, 120);
+    const renderer = new IncrementalTerminalRenderer(output.target as never, { mode: "alternate" });
+    // Alternate frames are top-anchored; a full-height frame occupies rows
+    // 1-40.
+    const fullFrame = Array.from({ length: 40 }, (_, index) => `row-${index + 1}`).join("\n");
+    renderer.write(fullFrame);
+    output.writes.length = 0;
+
+    output.target.rows = 30;
+    output.target.columns = 80;
+    renderer.write(fullFrame);
+
+    const painted = output.writes.join("");
+    // The old frame's rows 31-40 are beyond the new 30-row viewport; they can
+    // only be addressed at their OLD coordinates.
+    for (const row of [31, 35, 40]) {
+      assert.match(painted, new RegExp(`\\x1b\\[${row};1H\\x1b\\[2K`), `stale row ${row} is erased`);
+    }
+    // The 40-line frame clips to the new 30-row viewport, so its last 30
+    // lines (row-11..row-40) are what repaint from screen row 1.
+    assert.match(painted, /\x1b\[1;1H\x1b\[2Krow-11\b/, "the clipped frame repaints from row 1");
+    assert.doesNotMatch(painted, /\x1b\[2J/, "no full-screen clear");
   });
 });
 
