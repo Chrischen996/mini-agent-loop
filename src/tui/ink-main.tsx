@@ -16,7 +16,11 @@ import { createMcpRuntimeFromEnv } from "../mcp/runtime.ts";
 import { createCodebaseRuntimeFromEnv } from "../codebase/runtime.ts";
 import { createIncrementalStdoutHandle } from "./incremental-renderer.ts";
 import { createTerminalStdin } from "./terminal-stdin.ts";
-import { disableMouseTracking, enableMouseTracking } from "./mouse-tracking.ts";
+import {
+  enterAlternateScreen,
+  installTerminalRestoreGuards,
+  restoreTerminal,
+} from "./terminal-restore.ts";
 import { resolveTuiLayout } from "./layout-mode.ts";
 import { queryCursorRow, resolveCursorProbeTimeoutFromEnv } from "./cursor-probe.ts";
 import { initTheme } from "./theme.ts";
@@ -65,12 +69,6 @@ const disposeRenderStatsReport = installRenderStatsReporting();
 function bootTrace(step: string): void {
   bootProbe(step, ` rows=${process.stdout.rows} cols=${process.stdout.columns}`);
 }
-
-// Keep Ink's frequent redraws isolated from the shell's main screen. This is
-// also what prevents a completed TUI session from leaving its frame in the
-// user's scrollback buffer.
-const ALTERNATE_SCREEN = "\x1b[?1049h";
-const MAIN_SCREEN = "\x1b[?1049l";
 
 // Parse command line arguments. Debugger flags are owned by `main()`; the
 // session parser must never see them, so it gets the stripped list.
@@ -156,6 +154,9 @@ async function runMain(): Promise<void> {
   // with "connecting" statuses while they settle in the background.
   void mcpRuntime.whenReady();
 
+  // Assigned at the alternate-screen entry so the guards only exist while the
+  // alternate buffer is actually in use.
+  let disposeTerminalGuards: () => void = () => undefined;
   try {
     let bgTaskDispose: (() => void) | undefined;
     const bgToolsByCwd = new Map<string, import("../tools/types.ts").Tool[]>();
@@ -208,9 +209,14 @@ async function runMain(): Promise<void> {
     // Alternate screen + mouse tracking only apply to the alternate layout.
     // Inline mode keeps mouse tracking off so the wheel scrolls the terminal's
     // native scrollback (where the sealed transcript lives).
+    //
+    // Teardown has to survive paths that never reach `finally` (external
+    // signals, crashes), so the guards are installed with the entry. They only
+    // restore the terminal; the disposer below still owns the normal path so
+    // the listeners do not outlive the UI.
     if (layoutMode === "alternate") {
-      process.stdout.write(ALTERNATE_SCREEN);
-      enableMouseTracking(process.stdout);
+      disposeTerminalGuards = installTerminalRestoreGuards(process.stdout, { alternate: true });
+      enterAlternateScreen(process.stdout);
     }
     const { facade: incrementalStdout, renderer: incrementalRenderer } =
       createIncrementalStdoutHandle(process.stdout, { mode: layoutMode });
@@ -283,10 +289,10 @@ async function runMain(): Promise<void> {
     bgTaskDispose?.();
     for (const manager of childBgManagers.values()) manager.dispose();
   } finally {
-    if (layoutMode === "alternate") {
-      disableMouseTracking(process.stdout);
-      process.stdout.write(MAIN_SCREEN);
-    }
+    // Restore first, then drop the guards: a signal arriving in between is
+    // still covered by the (idempotent) guard path.
+    restoreTerminal(process.stdout, { alternate: layoutMode === "alternate" });
+    disposeTerminalGuards();
     disposeRenderStatsReport();
     await Promise.all([mcpRuntime.close(), codebaseRuntime.close(), sandboxRunner?.cleanup() ?? Promise.resolve()]);
   }

@@ -219,9 +219,12 @@ export class BgTaskManager extends EventEmitter {
     this.cleanupHandler = () => {
       this.dispose();
     };
+    // Only `exit` is safe to observe for a long time. A persistent SIGINT /
+    // SIGTERM listener makes libraries that install a signal-exit fallback
+    // (Ink, via `signal-exit`) believe another handler owns the signal, so
+    // they stop restoring terminal state and the process can survive a
+    // SIGTERM. The TUI owns the signal path and calls `dispose()` explicitly.
     process.once("exit", this.cleanupHandler);
-    process.once("SIGINT", this.cleanupHandler);
-    process.once("SIGTERM", this.cleanupHandler);
   }
 
   async initialize(): Promise<void> {
@@ -849,8 +852,6 @@ export class BgTaskManager extends EventEmitter {
     this.disposed = true;
     if (this.cleanupHandler) {
       process.removeListener("exit", this.cleanupHandler);
-      process.removeListener("SIGINT", this.cleanupHandler);
-      process.removeListener("SIGTERM", this.cleanupHandler);
       this.cleanupHandler = undefined;
     }
     if (this.reconciliationTimer) clearInterval(this.reconciliationTimer);

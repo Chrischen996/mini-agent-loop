@@ -300,3 +300,23 @@ describe("BgTaskManager tool surface", () => {
     });
   });
 });
+
+describe("BgTaskManager process signal ownership", () => {
+  it("does not keep persistent SIGINT/SIGTERM listeners", async () => {
+    await withTempDir(async (cwd) => {
+      const before = {
+        SIGINT: process.listenerCount("SIGINT"),
+        SIGTERM: process.listenerCount("SIGTERM"),
+      };
+      const manager = new BgTaskManager(cwd, "signal-ownership-test", undefined, { backend: "process" });
+      try {
+        // A persistent SIGINT/SIGTERM listener makes signal-exit (used by Ink)
+        // stop restoring terminal state and can keep the process alive.
+        assert.equal(process.listenerCount("SIGINT"), before.SIGINT);
+        assert.equal(process.listenerCount("SIGTERM"), before.SIGTERM);
+      } finally {
+        manager.dispose();
+      }
+    });
+  });
+});

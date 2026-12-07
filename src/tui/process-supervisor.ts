@@ -17,6 +17,7 @@ import path from "node:path";
 import process from "node:process";
 
 import { RELAUNCH_EXIT_CODE } from "./relaunch-constants.ts";
+import { writeTerminalRestore } from "./terminal-restore.ts";
 
 /** Re-export for callers that import from the supervisor module. */
 export { RELAUNCH_EXIT_CODE };
@@ -124,6 +125,27 @@ export function setupSignalForwarding(
   };
 }
 
+/**
+ * Restore the shared pty after the child was killed by a signal.
+ *
+ * The child's own guards handle signals it can observe, but `SIGKILL` cannot
+ * be caught — the parent is the only process left that can return the terminal
+ * to the main screen. The child and supervisor share one pty (`stdio:
+ * inherit`), so writing the restore sequence here reaches the same terminal.
+ *
+ * Only signal-terminated children need this: a normal exit already restored
+ * the screen, and writing the sequence again would be redundant.
+ */
+export function restoreTerminalAfterSignal(
+  signal: NodeJS.Signals | null | undefined,
+  target: { write(value: string): unknown } = process.stdout,
+): void {
+  if (!signal) return;
+  // Do not use the child-process idempotence flag: this supervisor can outlive
+  // several children (relaunch loop), and each one needs its own restore.
+  writeTerminalRestore(target);
+}
+
 // ---------------------------------------------------------------------------
 // Main supervisor loop
 // ---------------------------------------------------------------------------
@@ -165,6 +187,7 @@ async function run(): Promise<void> {
       child.on("close", (code, signal) => {
         removeForwarders();
         // Propagate exit code, or exit(1) if killed by signal.
+        restoreTerminalAfterSignal(signal);
         process.exit(signal ? 1 : (code ?? 0));
       });
     });
@@ -200,6 +223,7 @@ async function run(): Promise<void> {
         process.stdin.resume();
         if (signal) {
           // Terminated by external signal — exit, don't relaunch.
+          restoreTerminalAfterSignal(signal);
           process.exitCode = 1;
           resolve(1);
           return;

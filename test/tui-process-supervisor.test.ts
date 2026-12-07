@@ -5,7 +5,9 @@ import {
   getSpawnConfig,
   needsTsxLoader,
   resolveChildEntry,
+  restoreTerminalAfterSignal,
 } from "../src/tui/process-supervisor.ts";
+import { MAIN_SCREEN } from "../src/tui/terminal-restore.ts";
 
 /**
  * Regression coverage for the supervisor's child-entry resolution.
@@ -83,5 +85,20 @@ describe("TUI process supervisor child entry", () => {
       getSpawnConfig([], ["--inspect-brk=9011", "--resume", "s-1"]),
     );
     assert.deepEqual(spawnArgs.slice(-3), ["--inspect-brk=9011", "--resume", "s-1"]);
+  });
+});
+
+describe("TUI process supervisor terminal restore", () => {
+  it("restores the shared pty when the child exits by signal", () => {
+    const writes: string[] = [];
+    restoreTerminalAfterSignal("SIGKILL", { write: (value) => { writes.push(value); } });
+    assert.equal(writes.length, 1);
+    assert.ok(writes[0]!.endsWith(MAIN_SCREEN), "returns to the main screen");
+  });
+
+  it("does not write when the child exits normally", () => {
+    const writes: string[] = [];
+    restoreTerminalAfterSignal(null, { write: (value) => { writes.push(value); } });
+    assert.deepEqual(writes, []);
   });
 });

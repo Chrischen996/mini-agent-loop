@@ -5,7 +5,6 @@ import {
   createIncrementalStdout,
   IncrementalTerminalRenderer,
 } from "../src/tui/incremental-renderer.ts";
-import { disableMouseTracking, enableMouseTracking } from "../src/tui/mouse-tracking.ts";
 import { isSgrMouseEvent, parseSgrMouseWheel } from "../src/tui/mouse-events.ts";
 
 function sink(): { writes: string[]; target: EventEmitter & { write(value: string): boolean } } {
@@ -43,16 +42,6 @@ describe("incremental terminal renderer", () => {
     assert.doesNotMatch(painted, /\x1b\[3;1H/, "the prime does not move the anchor");
   });
 
-
-  it("uses reversible terminal mouse-tracking sequences for alternate-screen scrolling", () => {
-    const writes: string[] = [];
-    const target = { write(value: string) { writes.push(value); return true; } };
-
-    enableMouseTracking(target);
-    disableMouseTracking(target);
-
-    assert.deepEqual(writes, ["\x1b[?1000h\x1b[?1006h", "\x1b[?1006l\x1b[?1000l"]);
-  });
 
   it("recognizes SGR mouse reports in both raw and ESC-stripped form", () => {
     assert.equal(parseSgrMouseWheel("\x1b[<64;20;8M"), "up");
