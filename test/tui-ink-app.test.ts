@@ -561,6 +561,163 @@ describe("the single Ink terminal", () => {
     }
   });
 
+  /**
+   * Hold a turn inside a tool call until the test releases it, so the
+   * "is the turn still busy?" precondition is deterministic instead of racy.
+   */
+  function createHoldTool(): { tool: Tool; started: Promise<void>; release: () => void } {
+    let toolStarted!: () => void;
+    let releaseTool!: () => void;
+    const started = new Promise<void>((resolve) => { toolStarted = resolve; });
+    const released = new Promise<void>((resolve) => { releaseTool = resolve; });
+    const tool: Tool = {
+      name: "hold_tool",
+      description: "Hold the turn until the test releases it.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      execute: async () => {
+        toolStarted();
+        await released;
+        return { content: "held result" };
+      },
+    };
+    return { tool, started, release: () => releaseTool() };
+  }
+
+  /** Mock that calls the hold tool once, then answers with `marker`. */
+  function installToolThenAnswerFetch(
+    requests: Array<{ messages?: Array<{ role: string; content?: string }> }>,
+    marker: string,
+  ): () => void {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input, init) => {
+      const request = JSON.parse(String(init?.body)) as {
+        messages?: Array<{ role: string; content?: string }>;
+        tool_calls?: unknown;
+      };
+      requests.push(request);
+      const messages = request.messages ?? [];
+      const isOurWork = messages.some((m) => m.role === "user" && String(m.content).startsWith("Start steering work"));
+      // Once the hold tool has run, its result message is in the history: that
+      // is the second (answering) call. A tool result already present also
+      // distinguishes the calls without counting requests, which a prior test's
+      // unwinding turn could pollute.
+      const toolAlreadyRan = messages.some((m) => m.role === "tool");
+      let payload: string;
+      if (!isOurWork) {
+        // A leaked/foreign turn: settle it immediately so it cannot block.
+        payload = ["data: [DONE]", ""].join("\n\n");
+      } else if (!toolAlreadyRan) {
+        payload = [
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_hold", type: "function", function: { name: "hold_tool", arguments: "{}" } }] }, finish_reason: null }] })}`,
+          `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
+          "data: [DONE]",
+          "",
+        ].join("\n\n");
+      } else {
+        payload = [
+          `data: ${JSON.stringify({ choices: [{ delta: { content: marker }, finish_reason: null }] })}`,
+          `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}`,
+          "data: [DONE]",
+          "",
+        ].join("\n\n");
+      }
+      return new Response(payload, { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    return () => { globalThis.fetch = originalFetch; };
+  }
+
+  it("steers a mid-turn message with Ctrl+Enter without cancelling the turn", async () => {
+    const requests: Array<{ messages?: Array<{ role: string; content?: string }> }> = [];
+    const hold = createHoldTool();
+    const restoreFetch = installToolThenAnswerFetch(requests, "steered-response");
+    const view = open({}, undefined, { agentTools: [hold.tool] });
+
+    try {
+      await waitForRender();
+      await submit(view, "Start steering work");
+      await hold.started;
+      for (let attempt = 0; attempt < 60 && !(view.lastFrame() ?? "").includes("Working; Enter queues"); attempt += 1) {
+        await waitForRender();
+      }
+
+      view.stdin.write("Steer mid turn");
+      await waitForRender();
+      // Kitty keyboard protocol reports Ctrl+Enter as CSI 13;5u.
+      view.stdin.write("\x1b[13;5u");
+      await waitForRender();
+      // The draft left the prompt box, proving the chord consumed it, and the
+      // turn is still running: steering never aborts the in-flight tool call.
+      assert.doesNotMatch(view.lastFrame() ?? "", /Steer mid turn$/m, "the draft should have been taken");
+      assert.match(view.lastFrame() ?? "", /Steering 1/);
+
+      hold.release();
+      for (let attempt = 0; attempt < 60 && !(view.lastFrame() ?? "").includes("steered-response"); attempt += 1) {
+        await waitForRender();
+      }
+
+      assert.match(view.lastFrame() ?? "", /steered-response/);
+      const ours = requests.filter((request) =>
+        (request.messages ?? []).some((m) => m.role === "user" && String(m.content).startsWith("Start steering work")),
+      );
+      // Two model calls: the tool call and the answer. The steered text rides
+      // along in the second one, injected before the model was asked again.
+      assert.equal(ours.length, 2, `expected two model calls, saw ${ours.length}`);
+      assert.ok(
+        ours[1]?.messages?.some((m) => m.role === "user" && m.content === "Steer mid turn"),
+        "the steered message should reach the model in the same turn",
+      );
+      // The tool completed normally: no abort, so its result is in history.
+      assert.ok(ours[1]?.messages?.some((m) => m.role === "tool"), "the held tool result should be kept");
+    } finally {
+      hold.release();
+      view.cleanup();
+      restoreFetch();
+    }
+  });
+
+  it("steers with /now in terminals that cannot report Ctrl+Enter", async () => {
+    const requests: Array<{ messages?: Array<{ role: string; content?: string }> }> = [];
+    const hold = createHoldTool();
+    const restoreFetch = installToolThenAnswerFetch(requests, "slash-steered-response");
+    const view = open({}, undefined, { agentTools: [hold.tool] });
+
+    try {
+      await waitForRender();
+      await submit(view, "Start steering work");
+      await hold.started;
+      for (let attempt = 0; attempt < 60 && !(view.lastFrame() ?? "").includes("Working; Enter queues"); attempt += 1) {
+        await waitForRender();
+      }
+
+      // Plain Enter: the same bytes a non-Kitty terminal sends for Ctrl+Enter.
+      await submit(view, "/now also check tests");
+      assert.match(view.lastFrame() ?? "", /Steering 1/);
+      assert.doesNotMatch(view.lastFrame() ?? "", /Queue 1/, "/now must not fall into the queue");
+
+      hold.release();
+      for (let attempt = 0; attempt < 60 && !(view.lastFrame() ?? "").includes("slash-steered-response"); attempt += 1) {
+        await waitForRender();
+      }
+
+      const ours = requests.filter((request) =>
+        (request.messages ?? []).some((m) => m.role === "user" && String(m.content).startsWith("Start steering work")),
+      );
+      assert.equal(ours.length, 2, `expected two model calls, saw ${ours.length}`);
+      assert.ok(
+        ours[1]?.messages?.some((m) => m.role === "user" && m.content === "also check tests"),
+        "the /now payload should reach the model with the prefix stripped",
+      );
+      assert.ok(
+        !ours[1]?.messages?.some((m) => m.role === "user" && String(m.content).startsWith("/now")),
+        "the /now prefix itself must not be sent to the model",
+      );
+    } finally {
+      hold.release();
+      view.cleanup();
+      restoreFetch();
+    }
+  });
+
   it("sends immediately while bg_wait is blocked and leaves its task running", async () => {
     const originalFetch = globalThis.fetch;
     const requests: Array<{ messages?: Array<{ role: string; content?: string }> }> = [];

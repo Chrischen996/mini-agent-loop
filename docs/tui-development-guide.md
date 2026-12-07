@@ -595,7 +595,9 @@ export function buildTerminalRenderLines(
 | `Home` / `End` | 跳转行首/行尾 |
 | `Enter` | 空闲时提交；忙碌时排队，等待任务结果时可立即发送 |
 | 忙碌时再次按空 `Enter` | 立即发送队首消息并取消当前轮次 |
-| `Ctrl+Enter` | 忙碌时立即发送当前输入并取消当前轮次；空闲时换行 |
+| `Ctrl+Enter` | 忙碌时将当前输入注入正在进行的轮次（不打断正在执行的工具调用）；空闲时换行 |
+| `/now <message>` | 与 `Ctrl+Enter` 等效的文本入口，适用于无法区分 `Ctrl+Enter` 的终端；空闲时按普通消息发送 |
+| `ESC` | 取消当前轮次 |
 | `Ctrl+J` | 换行 |
 | `Backspace` | 删除前字符 |
 | `Delete` | 删除后字符 |

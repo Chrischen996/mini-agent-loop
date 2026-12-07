@@ -95,6 +95,7 @@ import { BgTaskLivePanel } from "./components/BgTaskLivePanel.tsx";
 import { TasksPane } from "./components/TasksPane.tsx";
 import { TodoRunPanel } from "./components/TodoRunPanel.tsx";
 import { useKeyboardHandler } from "./hooks/useKeyboardHandler.ts";
+import { useSteering } from "./hooks/useSteering.ts";
 import { SmoothScrollController } from "./smooth-scroll.ts";
 import { TerminalInputHistory } from "./terminal-input-history.ts";
 import { createTuiAgentHistory } from "./system-prompt.ts";
@@ -391,6 +392,16 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   // (PromptArea, Overlays) and by useAutocomplete's trigger snapshot, so a
   // single character never re-runs this view.
   const setInput = useCallback((value: string) => inputStore.set(value), [inputStore]);
+  // Mid-turn follow-ups ("Send Immediately"): Ctrl+Enter or `/now <message>`
+  // injects into the running turn instead of waiting for it to end. Declared
+  // after `setInput` because the steering buffer clears the prompt box.
+  const steering = useSteering({
+    promptQueueRef,
+    setQueuedCount,
+    busy: state.busy,
+    dispatch,
+    setInput,
+  });
   // Bump to remount the text input so ink-text-input resets cursorOffset to value.length
   // after programmatic completions (Tab @file / slash commands).
   const [inputEpoch, setInputEpoch] = useState(0);
@@ -1267,6 +1278,17 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     const allowEmptyApiKey =
       acModeRef.current === "model-setup" && modelSetupRef.current?.field === "apiKey";
     const hasPendingImages = pendingImagesRef.current.length > 0;
+    // `/now <message>` is the text entry point for mid-turn steering, so the
+    // capability survives terminals that cannot tell Ctrl+Enter from Enter.
+    // Resolved before the busy branch below, which returns early and would
+    // otherwise enqueue the literal "/now ..." text for the model.
+    const steerSubmit = steering.actions.submitSteerCommand(trimmed);
+    if (steerSubmit.kind === "handled") return;
+    if (steerSubmit.kind === "start-turn") {
+      // Idle: the prefix is only a hint, so run it as an ordinary turn. The
+      // payload shrinks each pass, so repeated `/now` prefixes terminate.
+      return handleSubmitRef.current(steerSubmit.text);
+    }
     if (state.busy && !trimmed && promptQueueRef.current.length > 0) {
       sendNowWhileBusy();
       return;
@@ -1538,6 +1560,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       defaultImagePrompt: DEFAULT_IMAGE_PROMPT,
       getSubagentTools,
       sessionSnapshotFields,
+      takeSteeringMessages: steering.actions.takeSteeringMessages,
     });
   }, [state, llm, vision, resolveAtRefsRef, clearAc, getPermissionManager, conversationId, cwd, projectCwd, globalTokenBudget, refreshBgTaskCount, sessionSnapshotFields, getSessionManager, persistSessionSnapshot, jumpToBottom, onOpenDashboard, foregroundCommandWaiting, sendableWaitWaiting, sendNowWhileBusy]);
 
@@ -1844,10 +1867,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
               onScrollContext={handleScrollContext}
               onControlKey={(_keyInput, key) => {
                 if (state.busy && key.ctrl && key.return) {
-                  // Live store read: send the current draft even though the
+                  // Live store read: steer the current draft even though the
                   // top view has not re-rendered since the last keystroke.
-                  sendNowWhileBusy(inputStore.get());
-                  return true;
+                  // Steering, not abort: the running turn keeps its progress
+                  // and sees this message at its next checkpoint.
+                  return steering.actions.steerDraft(inputStore.get());
                 }
                 return false;
               }}
@@ -1917,6 +1941,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
               placeholder={promptPlaceholder}
             />
             {state.busy && queuedCount > 0 && <Text color={C.running}>Queue {queuedCount}</Text>}
+            {state.busy && steering.steerCount > 0 && <Text color={C.running}>Steering {steering.steerCount}</Text>}
           </Box>
         </Box>
         <StatusBar

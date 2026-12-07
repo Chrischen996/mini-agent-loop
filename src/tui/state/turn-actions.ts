@@ -15,6 +15,7 @@ import {
 } from "../state.ts";
 
 type UserMessageAction = Extract<TuiAction, { type: "USER_MESSAGE" }>;
+type SteerMessageAction = Extract<TuiAction, { type: "STEER_MESSAGE" }>;
 type AutoContinueAction = Extract<TuiAction, { type: "AUTO_CONTINUE" }>;
 
 export function reduceUserMessage(state: TuiState, action: UserMessageAction): TuiState {
@@ -49,6 +50,29 @@ export function reduceUserMessage(state: TuiState, action: UserMessageAction): T
     scrollOffset: 0,
   };
   return pruneTranscriptAndDictionaries(baseNext);
+}
+
+/**
+ * Project a mid-turn steering message onto the transcript.
+ *
+ * Deliberately NOT `reduceUserMessage`: that reducer clears the streaming
+ * buffer, re-pins the feed and re-stamps the task clock, which would visually
+ * restart a turn that is still running. Steering only appends the user row.
+ */
+export function reduceSteerMessage(state: TuiState, action: SteerMessageAction): TuiState {
+  const appendedMsg: ChatMessage = {
+    kind: "user",
+    text: action.text,
+    ...(action.displayText !== undefined ? { displayText: action.displayText } : {}),
+  };
+  return pruneTranscriptAndDictionaries({
+    ...state,
+    messages: [...state.messages, appendedMsg],
+    // Deliberately not touching `goal`/`taskTitle`: a follow-up refines the
+    // running task, it does not rename it, and the workflow panel shows the
+    // task identity from those fields.
+    scrollOffset: 0,
+  });
 }
 
 export function reduceContinueTurn(state: TuiState): TuiState {

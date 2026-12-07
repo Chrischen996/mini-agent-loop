@@ -20,6 +20,7 @@ import {
   reduceAutoContinue,
   reduceCancelGeneration,
   reduceContinueTurn,
+  reduceSteerMessage,
   reduceUserMessage
 } from "./state/turn-actions.ts";
 import { compactText } from "./text-utils.ts";
@@ -230,6 +231,9 @@ export type TuiState = {
 
 export type TuiAction =
   | { type: "USER_MESSAGE"; text: string; displayText?: string; images?: ImageAttachment[] }
+  /** A follow-up injected into the running turn; unlike USER_MESSAGE it must not
+   *  reset streaming state, because the turn is still mid-flight. */
+  | { type: "STEER_MESSAGE"; text: string; displayText?: string }
   | {
       type: "RESTORE_SESSION";
       history: AgentMessage[];
@@ -719,6 +723,9 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
   switch (action.type) {
     case "USER_MESSAGE":
       return reduceUserMessage(state, action);
+
+    case "STEER_MESSAGE":
+      return reduceSteerMessage(state, action);
 
     case "RESTORE_SESSION": {
       const messages = chatMessagesFromAgentHistory(action.history);

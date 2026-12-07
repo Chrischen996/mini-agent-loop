@@ -357,7 +357,7 @@ describe("shared TUI presentation", () => {
     // The ANSI prompt used to print a bare cursor: no hint for the idle prompt,
     // the model search field, or the API-key field.
     assert.equal(promptPlaceholder({}), "Message, /command, or @file reference");
-    assert.equal(promptPlaceholder({ busy: true }), "Working; type a message to queue");
+    assert.equal(promptPlaceholder({ busy: true }), "Working; Enter queues · Ctrl+Enter or /now steers");
     assert.equal(promptPlaceholder({ acMode: "model-picker" }), "Search models");
     assert.equal(promptPlaceholder({ acMode: "model-setup", modelSetupField: "baseUrl" }), "Enter Base URL");
     assert.equal(promptPlaceholder({ acMode: "model-setup", modelSetupField: "apiKey" }), "Enter API key (or leave blank for env)");
@@ -365,7 +365,7 @@ describe("shared TUI presentation", () => {
     assert.equal(promptPlaceholder({ acMode: "profile-name" }), "Enter a profile name (for example coding-fast)");
     assert.equal(promptPlaceholder({ acMode: "profile-list" }), "↑↓ select profile, Enter activate");
     // Busy outranks every overlay, matching Ink's cascade.
-    assert.equal(promptPlaceholder({ busy: true, acMode: "model-picker" }), "Working; type a message to queue");
+    assert.equal(promptPlaceholder({ busy: true, acMode: "model-picker" }), "Working; Enter queues · Ctrl+Enter or /now steers");
 
     const state = createInitialState("gpt-4o-mini");
     const promptRow = (options: Record<string, unknown>) => {

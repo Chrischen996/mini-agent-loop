@@ -826,7 +826,12 @@ message with Enter during that wait promotes the command and sends the message
 immediately. Enter also sends immediately while waiting on `bg_wait` or a
 subagent when no earlier message is queued. During other busy phases, Enter
 queues a message; pressing Enter again with an empty input sends the next queued
-message, and `Ctrl+Enter` cancels the current turn and sends the draft. Set
+message, and `Ctrl+Enter` steers the running turn: the draft is injected into
+the current turn at its next checkpoint without cancelling any in-flight tool
+call. `/now <message>` does the same on terminals that cannot report
+`Ctrl+Enter` separately from `Enter` (macOS Terminal.app, plain `ssh`), and also
+works while idle, where it simply submits the message. `ESC` still cancels the
+current turn. Set
 `MINI_AGENT_BG_FOREGROUND_MS` to change the wait budget (`0` waits until the
 Bash `timeout` value). Background completion displays the final 4 kB of
 output in the TUI and sends an unconsumed completion result to the agent; a

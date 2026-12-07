@@ -101,7 +101,7 @@ export type PromptPlaceholderContext = {
  * the idle composer, so each empty field shows a useful hint.
  */
 export function promptPlaceholder(context: PromptPlaceholderContext = {}): string {
-  if (context.busy) return "Working; type a message to queue";
+  if (context.busy) return "Working; Enter queues \u00b7 Ctrl+Enter or /now steers";
   switch (context.acMode) {
     case "model-picker":
       return "Search models";

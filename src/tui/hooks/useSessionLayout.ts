@@ -76,8 +76,8 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
 >): string {
   const { state, acMode, modelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting } = input;
   if (state.busy && queuedCount > 0) return "Working; Enter sends the next queued message";
-  if (state.busy && (foregroundCommandWaiting || sendableWaitWaiting)) return "Waiting; Enter sends now · Ctrl+Enter interrupts";
-  if (state.busy) return "Working; Enter queues · Ctrl+Enter sends now";
+  if (state.busy && (foregroundCommandWaiting || sendableWaitWaiting)) return "Waiting; Enter sends now · Ctrl+Enter steers";
+  if (state.busy) return "Working; Enter queues · Ctrl+Enter steers";
   if (acMode === "model-picker") return "Search models";
   if (acMode === "model-setup" && modelSetup?.field === "baseUrl") return "Enter Base URL";
   if (acMode === "model-setup" && modelSetup?.field === "deleteConfirm") return "y to delete this model, n to cancel";

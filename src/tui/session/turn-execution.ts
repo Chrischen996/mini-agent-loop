@@ -36,6 +36,7 @@ import {
 } from "../../permissions.ts";
 import { isBackgroundGoalActive, type GoalSessionContext } from "../../goal/index.ts";
 import { isTuiFeatureEnabled } from "../execution-policy.ts";
+import { steeringDisplayText } from "../steering-queue.ts";
 import { finalizeExecCapture, finalizePlanCapture, type PlanOverrideResult } from "../plan-commands.ts";
 import { imageAttachmentToPart } from "../image-attachments.ts";
 import { defaultSkillRegistry } from "../../skills/index.ts";
@@ -110,6 +111,12 @@ export type TurnExecutionContext = {
   getSubagentTools: (parentLlm: LlmConfig) => import("../../tools/types.ts").Tool[];
   /** Session snapshot fields written to disk at turn start. */
   sessionSnapshotFields: () => Record<string, unknown>;
+  /**
+   * Drain the mid-turn steering buffer ("Send Immediately" follow-ups).
+   * Polled by the core loop before each model request; returning messages here
+   * both injects them into the running turn and mirrors them onto the feed.
+   */
+  takeSteeringMessages?: () => string[];
 };
 
 /** Result of one submission, used by tests and callers that need the history. */
@@ -166,6 +173,7 @@ export async function runSessionTurn(
     defaultImagePrompt,
     getSubagentTools,
     sessionSnapshotFields,
+    takeSteeringMessages,
   } = ctx;
 
   const pendingImgs = planTurnOverride ? [] : [...pendingImagesRef.current];
@@ -357,6 +365,27 @@ export async function runSessionTurn(
           preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
           signal: abortRef.current.signal,
           userContent: currentUserContent,
+          // Follow-ups typed with Ctrl+Enter (or `/now`) are injected here: the
+          // loop appends them as user messages at the next checkpoint and fires
+          // a `user_input` checkpoint, which the existing onCheckpoint handler
+          // already persists. Mirror them onto the feed as the loop consumes
+          // them, so the transcript shows the steering row where the model
+          // actually sees it.
+          ...(takeSteeringMessages
+            ? {
+                getPendingUserMessages: async () => {
+                  const messages = takeSteeringMessages();
+                  for (const message of messages) {
+                    dispatch({
+                      type: "STEER_MESSAGE",
+                      text: message,
+                      displayText: steeringDisplayText(message),
+                    });
+                  }
+                  return messages;
+                },
+              }
+            : {}),
           permissionTurn,
           sessionPhase: stateRef.current.currentPlan ? stateRef.current.phase : undefined,
           runtimeContext: {
