@@ -141,9 +141,15 @@ import type { AgentSessionAppProps, DashboardAgentSnapshot } from "./session/pro
 
 const DEFAULT_IMAGE_PROMPT = "Analyze the attached image";
 
-export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}, startupSessionRequest, agentTools, allTools, agentToolsForCwd, allToolsForCwd, bgManagerForCwd, mcpStatuses, mcpTools, mcpFailure, layoutMode, writeStaticBurst, requestClearScreen, setPinnedRows, agentId, initialSessionId, initialPrompt, active, dashboardOpen, screenEpoch, sessionLabel, onOpenDashboard, onCloseDashboard, onSnapshot, onWorkspaceChange }: AgentSessionAppProps): React.ReactElement | null {
+export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}, startupSessionRequest, agentTools, allTools, agentToolsForCwd, allToolsForCwd, bgManagerForCwd, mcpStatuses, mcpTools, mcpFailure, layoutMode, layoutFallback, writeStaticBurst, requestClearScreen, setPinnedRows, agentId, initialSessionId, initialPrompt, active, dashboardOpen, screenEpoch, sessionLabel, onOpenDashboard, onCloseDashboard, onSnapshot, onWorkspaceChange }: AgentSessionAppProps): React.ReactElement | null {
   bootProbe("session-render");
   const effectiveLayoutMode = layoutMode ?? resolveTuiLayoutMode();
+  // `layoutMode` is always supplied by the real entry (`ink-main`), which
+  // resolves it through `resolveTuiLayout` so the TERM-based automatic
+  // fallback is already applied. The default below therefore only serves
+  // direct component renders (tests), and it deliberately uses the
+  // env-only resolver: pulling the TERM heuristic in here would make those
+  // renders depend on the ambient TERM and flip them on `TERM=dumb` CI.
   // Document layout shares the inline burst pipeline; only its frame policy,
   // live-text projection and paragraph-level streaming commits differ.
   const isDocumentLayout = effectiveLayoutMode === "document";
@@ -744,6 +750,20 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   // Required-MCP failure notice also lives in the feature module.
   useMcpFailureNotice(mcpFailure, dispatch, exit);
+
+  // Automatic layout fallback: the UI changed shape, so say why once. Only the
+  // active session may print (they share one terminal), and the notice is a
+  // transcript row, so it is emitted exactly once per session mount.
+  const layoutFallbackShownRef = useRef(false);
+  useEffect(() => {
+    if (!layoutFallback || !active || layoutFallbackShownRef.current) return;
+    layoutFallbackShownRef.current = true;
+    dispatch({
+      type: "ADD_NOTICE",
+      title: "Terminal layout",
+      text: layoutFallback.reason,
+    });
+  }, [layoutFallback, active, dispatch]);
 
   const handleModelPickerDeleteConfigured = useModelPickerDeleteConfigured({
     llmRef, historyRef, setLlm, dispatch, persistSession: persistSessionSnapshot,

@@ -17,7 +17,7 @@ import { createCodebaseRuntimeFromEnv } from "../codebase/runtime.ts";
 import { createIncrementalStdoutHandle } from "./incremental-renderer.ts";
 import { createTerminalStdin } from "./terminal-stdin.ts";
 import { disableMouseTracking, enableMouseTracking } from "./mouse-tracking.ts";
-import { resolveTuiLayoutMode } from "./layout-mode.ts";
+import { resolveTuiLayout } from "./layout-mode.ts";
 import { queryCursorRow, resolveCursorProbeTimeoutFromEnv } from "./cursor-probe.ts";
 import { initTheme } from "./theme.ts";
 import { bootProbe } from "./boot-trace.ts";
@@ -48,11 +48,14 @@ function createMcpFailureNotice(
   return { promise };
 }
 
-// Layout selection: `inline` runs the UI on the main screen buffer with sealed
-// transcript history flowing into the terminal's native scrollback via Ink's
-// `<Static>`; `alternate` (default) keeps everything in the alternate screen
-// buffer so the user's shell history stays untouched.
-const layoutMode = resolveTuiLayoutMode();
+// Layout selection: `document` (default) streams finished transcript rows into
+// the terminal's native scrollback; `inline` does the same at message
+// granularity; `alternate` keeps everything in the alternate screen buffer.
+// `resolveTuiLayout` also reports when a terminal without usable scrollback
+// forced the alternate layout, so the session can explain the switch instead of
+// silently changing the UI.
+const resolvedLayout = resolveTuiLayout();
+const layoutMode = resolvedLayout.mode;
 
 // Slow-frame threshold + optional at-exit render report (MINI_AGENT_RENDER_STATS).
 setSlowFrameThreshold(resolveSlowFrameThresholdFromEnv());
@@ -255,6 +258,7 @@ async function runMain(): Promise<void> {
         mcpTools={() => mcpRuntime.snapshot()}
         mcpFailure={mcpFailureNotice}
         layoutMode={layoutMode}
+        layoutFallback={resolvedLayout.fallback}
         writeStaticBurst={layoutMode === "inline" || layoutMode === "document" ? (text: string) => incrementalRenderer.emitStaticBurst(text) : undefined}
         // Pass the options through ({ repaint: false } from the dashboard
         // path): without it the renderer restores the outgoing session frame

@@ -540,6 +540,8 @@ export function buildTerminalRenderLines(
 - **`inline`（消息级，`MINI_AGENT_TUI_LAYOUT=inline`）**：UI 运行在主屏幕缓冲。已"定型"的会话前缀（user / assistant / notice / error / 已完成的 tool_call；subagent 卡片永远保持动态）通过渲染器的 `emitStaticBurst()` 直接写入终端**原生 scrollback**——滚轮/搜索/复制走终端原生能力，退出后历史保留。鼠标跟踪关闭以让滚轮自然滚动 scrollback。流式中的消息暂存于动态帧窗口。
 - **`alternate`（备选/回退）**：整 UI 运行在备用屏幕缓冲（`ESC[?1049h`），退出后不污染 shell 滚屏历史；鼠标跟踪开启，滚轮/PageUp 在应用内滚动历史。用 `MINI_AGENT_TUI_LAYOUT=alternate` 一键回退。
 
+**自动兜底（`resolveTuiLayout`，`src/tui/layout-mode.ts`）**：flow 布局只有在终端**保留滚动历史**时才正确——已定型行被 deficit scroll 推出屏幕，靠终端自己留存。`TERM` 属于 `NO_SCROLLBACK_TERMS`（`dumb` / `unknown` / `linux` / `sun` / `sun-color` / `cons25`）时自动降级到 `alternate`，并在会话里打一条 `Terminal layout` notice 说明原因和 `MINI_AGENT_TUI_LAYOUT=document` 覆盖方式，**不会静默改变 UI 形态**。两条边界：①`MINI_AGENT_TUI_LAYOUT` 的**任何合法取值都是显式选择**，永远不被兜底推翻（用户在 wrapper 里补了 scrollback 的情况要尊重）；②`tmux` / `screen` **不触发**兜底——它们确实有 scrollback，只是需要用户自己配 `history-limit`/滚轮，属于文档问题而非布局问题。解析器只有一份（`parseLayoutValue`），避免"显式白名单"和"识别白名单"漂移。
+
 静态分流与 burst 通道强绑定：宿主未提供 `writeStaticBurst`（如测试直接渲染 `App`）时自动退回“全部动态渲染”，不会丢行。
 
 关键机制：

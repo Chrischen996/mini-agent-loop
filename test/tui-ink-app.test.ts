@@ -28,6 +28,13 @@ try {
 
 const waitForRender = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
 
+/** Strip SGR/OSC styling so assertions compare visible text. */
+function visibleText(text: string): string {
+  return text
+    .replace(/\x1b\[[0-9;:]*m/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "");
+}
+
 // Keep this suite offline and separate from a developer's saved profiles or
 // sessions. The fake key is never sent to a provider: these are local commands.
 const overrides = {
@@ -90,7 +97,8 @@ describe("the single Ink terminal", () => {
   ) {
     // The suite asserts the pinned-frame (alternate) layout: the document
     // layout streams sealed rows out of the frame, so lastFrame() would only
-    // ever contain the prompt and status chrome.
+    // ever contain the prompt and status chrome. Document-layout cases use
+    // `openFlow` below, which captures the burst channel too.
     const result = render!(React.createElement(App, { cwd, agentTools: [], allTools: [], startupSessionRequest, worktreeIsolation: false, layoutMode: "alternate", ...appOverrides }), dimensions);
     // ink-testing-library's cleanup() only drops the Ink instance from its
     // registry; it does not unmount the tree. Unmount first so every
@@ -102,6 +110,33 @@ describe("the single Ink terminal", () => {
         result.unmount();
         result.cleanup();
       },
+    };
+  }
+
+  /**
+   * Open the DEFAULT (document) layout with the static-burst channel captured.
+   *
+   * Document mode deliberately moves finished transcript rows out of the Ink
+   * frame and into the terminal's native scrollback, so `lastFrame()` alone
+   * cannot see them. `stream()` returns everything the user has actually been
+   * shown: the burst channel plus the live frame.
+   */
+  function openFlow(
+    dimensions: { columns?: number; rows?: number } = {},
+    appOverrides: Partial<React.ComponentProps<typeof App>> = {},
+  ) {
+    const bursts: string[] = [];
+    const view = open(dimensions, undefined, {
+      layoutMode: "document",
+      writeStaticBurst: (text: string) => { bursts.push(text); },
+      requestClearScreen: () => {},
+      ...appOverrides,
+    });
+    return {
+      ...view,
+      bursts,
+      /** Everything the user has been shown, ANSI stripped. */
+      stream: () => visibleText(bursts.join("") + (view.lastFrame() ?? "")),
     };
   }
 
@@ -824,6 +859,70 @@ describe("the single Ink terminal", () => {
       const conversation = view.lastFrame() ?? "";
       assert.doesNotMatch(conversation, /Agent dashboard/);
       assert.match(conversation, /❯/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("streams the answer into scrollback and keeps only the tail in the default document frame", async () => {
+    // The default layout is `document` (see layout-mode.ts), but every other
+    // case in this suite runs the pinned `alternate` frame so `lastFrame()`
+    // can see the transcript. That left the DEFAULT layout without integration
+    // coverage: nothing asserted that an answer actually reaches the terminal
+    // stream, nor that the frame stays a tail. This is the guard for both.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const payload = [
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "document-stream-answer" }, finish_reason: null }] })}`,
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}`,
+        "data: [DONE]",
+        "",
+      ].join("\n\n");
+      return new Response(payload, { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+
+    const view = openFlow({ columns: 80, rows: 24 });
+    try {
+      await submit(view, "Explain the document layout");
+      for (let attempt = 0; attempt < 60 && !view.stream().includes("document-stream-answer"); attempt += 1) {
+        await waitForRender();
+      }
+
+      // 1. The answer reaches the user through the burst channel (scrollback),
+      //    not only through the live frame.
+      assert.match(view.stream(), /document-stream-answer/);
+      assert.ok(view.bursts.length > 0, "sealed rows are emitted through writeStaticBurst");
+
+      // 2. The frame stays a tail: the composer is present and the whole frame
+      //    still fits the viewport (Ink clears the screen on overflow).
+      const frame = view.lastFrame() ?? "";
+      assert.match(frame, /Message, \/command, or @file reference/);
+      const frameLines = frame.split("\n");
+      if (frameLines.at(-1) === "") frameLines.pop();
+      assert.ok(frameLines.length <= 23, `document frame stays inside 24 rows (got ${frameLines.length})`);
+    } finally {
+      view.cleanup();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("surfaces the automatic layout fallback as a notice instead of switching silently", async () => {
+    // A terminal without usable scrollback downgrades the flow layout to the
+    // alternate screen. The user must be told why: the UI changed shape.
+    const view = openFlow({ columns: 100, rows: 30 }, {
+      layoutFallback: {
+        requested: "document",
+        selected: "alternate",
+        reason: "TERM=dumb has no usable scrollback, so the document flow layout would drop finished messages off screen. Using the alternate screen buffer instead (scrolling stays inside the app). Set MINI_AGENT_TUI_LAYOUT=document to override.",
+      },
+    });
+    try {
+      for (let attempt = 0; attempt < 20 && !view.stream().includes("Terminal layout"); attempt += 1) {
+        await waitForRender();
+      }
+      assert.match(view.stream(), /Terminal layout/, "the notice is rendered");
+      assert.match(view.stream(), /TERM=dumb/, "the notice names the offending terminal");
+      assert.match(view.stream(), /MINI_AGENT_TUI_LAYOUT=document/, "the notice tells the user how to override");
     } finally {
       view.cleanup();
     }

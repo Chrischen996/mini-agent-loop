@@ -41,7 +41,7 @@ import {
   type ProbeStdout,
 } from "./cursor-probe.ts";
 import { TerminalInputFilter } from "./mouse-events.ts";
-import { resolveTuiLayoutMode } from "./layout-mode.ts";
+import { resolveTuiLayout } from "./layout-mode.ts";
 
 /** Env switch that force-disables the early capture. */
 export const EARLY_INPUT_DISABLED_ENV = "MINI_AGENT_EARLY_INPUT";
@@ -211,8 +211,11 @@ export function startEarlyInputCapture(): EarlyInputCapture | undefined {
   if (process.env.NODE_TEST_CONTEXT) return undefined;
   if ((process.env[EARLY_INPUT_DISABLED_ENV] ?? "") === "0") return undefined;
   // The alternate layout owns the whole alternate screen buffer, so there is no
-  // shared shell prompt to echo; no early capture is needed.
-  if (resolveTuiLayoutMode() === "alternate") return undefined;
+  // shared shell prompt to echo; no early capture is needed. Resolve through
+  // `resolveTuiLayout` so an automatic fallback (a terminal without usable
+  // scrollback) counts as alternate here too — otherwise the capture would
+  // grab raw mode and issue a DSR query the alternate layout never uses.
+  if (resolveTuiLayout().mode === "alternate") return undefined;
 
   const timeoutMs = resolveCursorProbeTimeoutFromEnv();
   const capture = new EarlyInputCapture(process.stdin as ProbeStdin, process.stdout as ProbeStdout, timeoutMs);

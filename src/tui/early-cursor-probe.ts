@@ -18,7 +18,7 @@ import {
   resolveCursorProbeTimeoutFromEnv,
   type CursorProbeResult,
 } from "./cursor-probe.ts";
-import { resolveTuiLayoutMode } from "./layout-mode.ts";
+import { resolveTuiLayout } from "./layout-mode.ts";
 
 function startProbe(): Promise<CursorProbeResult> | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
@@ -28,7 +28,10 @@ function startProbe(): Promise<CursorProbeResult> | undefined {
   // the stream and the DSR query; starting a second probe would write the
   // report twice and fight it for raw mode.
   if (earlyInputOwner.active) return undefined;
-  const layoutMode = resolveTuiLayoutMode();
+  // Resolve through `resolveTuiLayout`: an automatic fallback to the alternate
+  // screen (terminal without usable scrollback) must skip the probe here too,
+  // or it would take stdin over and wait for a report the layout never uses.
+  const layoutMode = resolveTuiLayout().mode;
   if (layoutMode === "alternate") return undefined;
   const timeoutMs = resolveCursorProbeTimeoutFromEnv();
   if (timeoutMs <= 0) return undefined;

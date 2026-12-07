@@ -7,7 +7,7 @@
 import type { ToolProvider, Tool } from "../../tools/types.ts";
 import type { BgTaskManager } from "../../bg-tasks/manager.js";
 import type { McpServerStatus } from "../../mcp/types.ts";
-import type { TuiLayoutMode } from "../layout-mode.ts";
+import type { TuiLayoutFallback, TuiLayoutMode } from "../layout-mode.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import type { StartupSessionRequest } from "../session-serialization.ts";
 import type { DashboardAgent } from "../components/AgentDashboard.tsx";
@@ -42,6 +42,12 @@ export type AppProps = {
    * `MINI_AGENT_TUI_LAYOUT` when omitted.
    */
   layoutMode?: TuiLayoutMode;
+  /**
+   * Set when the automatic fallback overrode the requested layout (see
+   * `resolveTuiLayout`). The session that owns the initial screen surfaces it
+   * as a one-time notice so the UI never changes shape without saying why.
+   */
+  layoutFallback?: TuiLayoutFallback;
   /**
    * Inline layout only: direct channel to the incremental renderer's static
    * burst emitter. Sealed transcript blocks are written to the terminal's
