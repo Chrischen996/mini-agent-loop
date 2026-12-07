@@ -33,7 +33,7 @@ export type ViewportSliceInfo = {
 
 type HistoryBlock = { item: RawViewportItem; height: number; rows: PhysicalRow[] };
 
-type PerMessageEntry = { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; rows: PhysicalRow[] };
+type PerMessageEntry = { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; focused: boolean; rows: PhysicalRow[] };
 
 /** One cached walk of a specific messages array — the "window" layer. */
 type DynamicChange = { id: string; index: number; revision: number; kind?: "subagent" | "tool" };
@@ -44,6 +44,8 @@ type ArrayBlocksEntry = {
   thinkingMode: ThinkingDisplayMode;
   expandedKey: string;
   maxMessages: number;
+  /** Focused transcript index (or -1); part of the block cache identity. */
+  focusedMessageIndex: number;
   /** First transcript index owned by the dynamic frame (sealed prefix excluded). */
   historyStartIndex: number;
   subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
@@ -152,15 +154,22 @@ export class MessageHeightCache {
   get(
     message: ChatMessage,
     index: number,
-    options: { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean },
+    options: { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; focused?: boolean },
   ): { height: number; rows: PhysicalRow[] } {
     const { width, thinkingMode, expanded } = options;
+    const focused = options.focused === true;
     const hit = this.entries.get(message);
-    if (hit && hit.width === width && hit.thinkingMode === thinkingMode && hit.expanded === expanded) {
+    if (
+      hit &&
+      hit.width === width &&
+      hit.thinkingMode === thinkingMode &&
+      hit.expanded === expanded &&
+      hit.focused === focused
+    ) {
       return { height: hit.rows.length, rows: hit.rows };
     }
-    const rows = messagePhysicalRows(message, index, { width, thinkingMode, expanded, focused: false });
-    this.entries.set(message, { width, thinkingMode, expanded, rows });
+    const rows = messagePhysicalRows(message, index, { width, thinkingMode, expanded, focused });
+    this.entries.set(message, { width, thinkingMode, expanded, focused, rows });
     return { height: rows.length, rows };
   }
 
@@ -171,9 +180,10 @@ export class MessageHeightCache {
    */
   getHistoryEntry(
     messages: ChatMessage[],
-    options: { width: number; thinkingMode: ThinkingDisplayMode; expandedThinking: number[]; maxMessages: number; historyStartIndex?: number; subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>; toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>; subagentRevision?: number; toolRevision?: number; subagentChange?: DynamicChange; toolChange?: DynamicChange },
+    options: { width: number; thinkingMode: ThinkingDisplayMode; expandedThinking: number[]; maxMessages: number; focusedMessageIndex?: number; historyStartIndex?: number; subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>; toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>; subagentRevision?: number; toolRevision?: number; subagentChange?: DynamicChange; toolChange?: DynamicChange },
   ): ArrayBlocksEntry {
     const expandedKey = options.expandedThinking.join(",");
+    const focusedMessageIndex = options.focusedMessageIndex ?? -1;
     const historyStartIndex = Math.max(0, options.historyStartIndex ?? 0);
     const currentSubagentRevision = options.subagentRevision ?? options.subagentChange?.revision ?? 0;
     const currentToolRevision = options.toolRevision ?? options.toolChange?.revision ?? 0;
@@ -184,6 +194,7 @@ export class MessageHeightCache {
         entry.thinkingMode !== options.thinkingMode ||
         entry.expandedKey !== expandedKey ||
         entry.maxMessages !== options.maxMessages ||
+        entry.focusedMessageIndex !== focusedMessageIndex ||
         entry.historyStartIndex !== historyStartIndex
       ) continue;
       if (
@@ -215,6 +226,7 @@ export class MessageHeightCache {
           width: options.width,
           thinkingMode: options.thinkingMode,
           expanded: options.expandedThinking.includes(change.index),
+          focused: change.index === focusedMessageIndex,
         });
         const next: HistoryBlock = { item: { kind: "message", index: change.index, message }, height: block.height, rows: block.rows };
         if (previous) {
@@ -238,7 +250,12 @@ export class MessageHeightCache {
     const blocks: HistoryBlock[] = [];
     for (let index = blockStart; index < messages.length; index++) {
       const message = resolveTranscriptMessage(messages[index]!, options.subagentById ?? {}, options.toolById ?? {});
-      const block = this.get(message, index, { width: options.width, thinkingMode: options.thinkingMode, expanded: expanded.has(index) });
+      const block = this.get(message, index, {
+        width: options.width,
+        thinkingMode: options.thinkingMode,
+        expanded: expanded.has(index),
+        focused: index === focusedMessageIndex,
+      });
       blocks.push({ item: { kind: "message", index, message }, height: block.height, rows: block.rows });
     }
     const prefixHeights: number[] = [];
@@ -253,6 +270,7 @@ export class MessageHeightCache {
       thinkingMode: options.thinkingMode,
       expandedKey,
       maxMessages: options.maxMessages,
+      focusedMessageIndex,
       historyStartIndex,
       subagentById: options.subagentById,
       toolById: options.toolById,
@@ -557,6 +575,8 @@ export function estimateMessageHeight(
     thinkingMode: ThinkingDisplayMode;
     expandedThinking: ReadonlySet<number>;
     index: number;
+    /** Must match the render path: focus can change wrapped row counts. */
+    focused?: boolean;
   },
 ): number {
   // The projection is the single source of truth; reuse it so estimates and
@@ -566,7 +586,7 @@ export function estimateMessageHeight(
     width,
     thinkingMode,
     expanded: expandedThinking.has(index),
-    focused: false,
+    focused: options.focused ?? false,
   }).length;
 }
 
@@ -631,6 +651,8 @@ function buildBlocks(options: {
   expandedThinking: number[];
   width: number;
   maxMessages: number;
+  /** Focused transcript index for the dynamic frame (see TuiState.focusedMessageIndex). */
+  focusedMessageIndex?: number;
   /** First transcript index owned by the dynamic frame; earlier rows are sealed. */
   historyStartIndex?: number;
   /** Document layout: live text renders the committed-prefix projection minus streamed rows. */
@@ -657,6 +679,7 @@ function buildBlocks(options: {
       thinkingMode: options.thinkingMode,
       expandedThinking: options.expandedThinking,
       maxMessages: options.maxMessages,
+      focusedMessageIndex: options.focusedMessageIndex,
       historyStartIndex: options.historyStartIndex,
       subagentById: options.subagentById,
       toolById: options.toolById,
@@ -760,6 +783,7 @@ function busyRow(): PhysicalRow {
 function fallbackHistoryEntry(options: Parameters<typeof buildBlocks>[0]): ArrayBlocksEntry {
   const blockStart = Math.max(0, options.messages.length - options.maxMessages, options.historyStartIndex ?? 0);
   const expanded = new Set(options.expandedThinking);
+  const focusedMessageIndex = options.focusedMessageIndex ?? -1;
   const blocks: HistoryBlock[] = [];
   const prefixHeights: number[] = [];
   let totalHeight = 0;
@@ -769,7 +793,7 @@ function fallbackHistoryEntry(options: Parameters<typeof buildBlocks>[0]): Array
       width: options.width,
       thinkingMode: options.thinkingMode,
       expanded: expanded.has(index),
-      focused: false,
+      focused: index === focusedMessageIndex,
     });
     blocks.push({ item: { kind: "message", index, message }, height: rows.length, rows });
     totalHeight += rows.length;
@@ -781,6 +805,7 @@ function fallbackHistoryEntry(options: Parameters<typeof buildBlocks>[0]): Array
     thinkingMode: options.thinkingMode,
     expandedKey: options.expandedThinking.join(","),
     maxMessages: options.maxMessages,
+    focusedMessageIndex,
     historyStartIndex: blockStart,
     subagentById: options.subagentById,
     toolById: options.toolById,
@@ -820,6 +845,12 @@ export function selectMessageViewport(options: {
   width: number;
   maxMessages?: number;
   /**
+   * Focused transcript index, used by the Ink feed's reasoning focus
+   * (Alt+Up/Down). Sealed rows are already written and never re-render, so
+   * focus only applies inside the dynamic frame.
+   */
+  focusedMessageIndex?: number;
+  /**
    * First transcript index owned by the dynamic frame. Sealed rows (already
    * emitted into the terminal's native scrollback via `<Static>`) are excluded
    * from scroll accounting, hints, and the rendered frame.
@@ -853,17 +884,12 @@ export function selectMessageViewport(options: {
   const maxScrollOffset = Math.max(0, totalHeight - Math.max(1, heightBudget - 1));
   const scrollOffset = Math.max(0, Math.min(options.scrollOffset, maxScrollOffset));
 
-  let dataHeight = heightBudget;
-  let startRow = 0;
-  let endRow = totalHeight;
-  for (let pass = 0; pass < 3; pass++) {
-    endRow = Math.max(0, totalHeight - scrollOffset);
-    startRow = Math.max(0, endRow - dataHeight);
-    const hints = showHistoryHints
-      ? (startRow > 0 ? 1 : 0) + (endRow < totalHeight ? 1 : 0)
-      : 0;
-    dataHeight = Math.max(1, heightBudget - hints);
-  }
+  const { dataHeight, startRow, endRow } = resolveViewportWindow({
+    heightBudget,
+    totalHeight,
+    scrollOffset,
+    showHistoryHints,
+  });
 
   const items: ViewportItem[] = [];
   if (showHistoryHints && startRow > 0) items.push({ kind: "history_hint", direction: "above", hiddenRows: startRow });
@@ -914,4 +940,41 @@ export function selectMessageViewport(options: {
 
 export function clampScrollOffset(scrollOffset: number, maxScrollOffset: number): number {
   return Math.max(0, Math.min(scrollOffset, Math.max(0, maxScrollOffset)));
+}
+
+/**
+ * Resolve the visible row window for a scroll offset.
+ *
+ * The history hints ("N lines above/below") consume rows from the same budget
+ * as content, and whether each hint appears depends on the window the previous
+ * pass produced — hence the fixed-point iteration. Callers that need to know
+ * how many *content* rows fit (transcript search computing a jump) must use
+ * this helper rather than assuming a constant hint count, or a mid-transcript
+ * target lands a row off.
+ */
+export function resolveViewportWindow(options: {
+  heightBudget: number;
+  totalHeight: number;
+  scrollOffset: number;
+  showHistoryHints?: boolean;
+}): { dataHeight: number; startRow: number; endRow: number } {
+  const heightBudget = Math.max(3, options.heightBudget);
+  const showHistoryHints = options.showHistoryHints ?? true;
+  const totalHeight = options.totalHeight;
+  // Match `selectMessageViewport`: the window is bottom-anchored, so the
+  // largest usable offset keeps one content row on screen.
+  const maxScrollOffset = Math.max(0, totalHeight - Math.max(1, heightBudget - 1));
+  const scrollOffset = Math.max(0, Math.min(options.scrollOffset, maxScrollOffset));
+  let dataHeight = heightBudget;
+  let startRow = 0;
+  let endRow = totalHeight;
+  for (let pass = 0; pass < 3; pass++) {
+    endRow = Math.max(0, totalHeight - scrollOffset);
+    startRow = Math.max(0, endRow - dataHeight);
+    const hints = showHistoryHints
+      ? (startRow > 0 ? 1 : 0) + (endRow < totalHeight ? 1 : 0)
+      : 0;
+    dataHeight = Math.max(1, heightBudget - hints);
+  }
+  return { dataHeight, startRow, endRow };
 }

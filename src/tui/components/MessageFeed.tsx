@@ -251,6 +251,7 @@ function MessageFeedInner({
     availableHeight,
     width,
     maxMessages,
+    focusedMessageIndex,
     historyStartIndex,
     documentMode,
     committedStreamingRows,

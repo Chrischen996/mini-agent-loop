@@ -990,6 +990,38 @@ describe("TUI sidebar state", () => {
     if (last?.kind === "notice") assert.equal(last.text, "history-499");
   });
 
+  it("carries an explicit scroll intent only until the jump is applied", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 7, intent: "explicit" });
+    assert.equal(state.scrollOffset, 7);
+    assert.equal(state.explicitScrollIntent, true);
+
+    // The measurement that follows the jump keeps the intent alive even when
+    // the max offset is unchanged; dropping it here would re-enable the growth
+    // compensation and shift the target.
+    state = tuiReducer(state, { type: "SET_MAX_SCROLL_OFFSET", offset: 40, explicitIntent: true });
+    assert.equal(state.explicitScrollIntent, true);
+    assert.equal(state.maxScrollOffset, 40);
+
+    state = tuiReducer(state, { type: "CLEAR_EXPLICIT_SCROLL_INTENT" });
+    assert.equal(state.explicitScrollIntent, undefined);
+
+    // A manual scroll also clears it and clamps against the measured range.
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 9, intent: "explicit" });
+    state = tuiReducer(state, { type: "SCROLL_BY", delta: 1 });
+    assert.equal(state.explicitScrollIntent, undefined);
+    assert.equal(state.scrollOffset, 10);
+
+    // A plain jump is not explicit, and returning to the bottom clears any
+    // leftover intent.
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 3 });
+    assert.equal(state.explicitScrollIntent, undefined);
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 5, intent: "explicit" });
+    state = tuiReducer(state, { type: "SCROLL_TO_BOTTOM" });
+    assert.equal(state.scrollOffset, 0);
+    assert.equal(state.explicitScrollIntent, undefined);
+  });
+
   it("keeps the earliest user message reachable in a very long session", () => {
     let state = createInitialState("test-model");
     // Simulate a long session: many user/assistant turn pairs. The offload

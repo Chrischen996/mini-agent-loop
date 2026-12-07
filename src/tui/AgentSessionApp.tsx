@@ -504,6 +504,12 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     scrollTo: (offset) => dispatchRef.current({ type: "SCROLL_TO", offset }),
   }));
   const heightCacheRef = useLazyRef(() => new MessageHeightCache());
+  /**
+   * Latest sealed-transcript boundary, read by the `/search` command when it
+   * plans a scroll target. `useStreamBursts` computes it later in this render,
+   * so the cascade context reads this ref instead of capturing a stale value.
+   */
+  const sealedStaticCountRef = useRef(0);
   const scrollBackhintShownRef = useRef(false);
   const scrollBy = useCallback((delta: number) => {
     // Inline layout: deep history lives in the terminal's native scrollback,
@@ -1621,6 +1627,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     heightCache: heightCacheRef.current,
     resizeRefreshRef,
   });
+  sealedStaticCountRef.current = sealedStatic.sealedCount;
 
   const viewportContentHeight = estimateViewportContentHeight({
     messages: state.messages,
@@ -1642,6 +1649,10 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     // offset/scrollback math covers the entire history the user can page back
     // through, matching Antigravity-style scrolling.
     maxMessages: Number.MAX_SAFE_INTEGER,
+    // Must match the feed's focused index: the shared height cache keys on it,
+    // so a mismatch would make estimate and render invalidate each other on
+    // every focus change.
+    focusedMessageIndex: state.focusedMessageIndex,
     cache: heightCacheRef.current,
   });
   const handleScrollContext = useCallback((direction: "up" | "down") => {
@@ -1653,18 +1664,29 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     dispatch({
       type: "SET_MAX_SCROLL_OFFSET",
       offset: Math.max(0, viewportContentHeight - Math.max(1, Math.max(3, feedHeight) - 1)),
+      // A `/search` jump is already expressed in the post-update geometry:
+      // carry the intent through this measurement so the growth compensation
+      // below does not shift it a second time.
+      ...(state.explicitScrollIntent ? { explicitIntent: true } : {}),
     });
-  }, [dispatch, viewportContentHeight, feedHeight]);
+  }, [dispatch, viewportContentHeight, feedHeight, state.explicitScrollIntent]);
   const previousViewportHeightRef = useRef(viewportContentHeight);
   useLayoutEffect(() => {
     const previous = previousViewportHeightRef.current;
     previousViewportHeightRef.current = viewportContentHeight;
+    // The jump was planned against this height, so it is not "content grew
+    // under the user" — compensating would push the target out of view. The
+    // intent is one-shot: the next manual scroll clears it.
+    if (state.explicitScrollIntent) {
+      dispatch({ type: "CLEAR_EXPLICIT_SCROLL_INTENT" });
+      return;
+    }
     // The max-offset effect above runs first, so this compensation is not
     // clamped against the previous (smaller) scrollback range.
     if (state.scrollOffset > 0 && viewportContentHeight > previous) {
       dispatch({ type: "SCROLL_BY", delta: viewportContentHeight - previous });
     }
-  }, [dispatch, viewportContentHeight, state.scrollOffset]);
+  }, [dispatch, viewportContentHeight, state.scrollOffset, state.explicitScrollIntent]);
 
   // Dashboard snapshot fan-out. The dashboard only renders the fields below,
   // so compare them and skip the update when nothing visible changed —

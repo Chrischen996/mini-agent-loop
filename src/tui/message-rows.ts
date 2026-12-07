@@ -40,6 +40,21 @@ function bodyWidth(width: number): number {
   return Math.max(10, width - 4);
 }
 
+/**
+ * Focus chrome for the selected reasoning message.
+ *
+ * The headless renderer (`terminal-render-model.ts`) draws a dedicated `◆ `
+ * marker row plus a `│ ` gutter on the thinking block. The Ink projection
+ * cannot add a marker row without changing the viewport height, so focus is
+ * expressed as a two-column prefix that the projection reserves *before*
+ * wrapping. Height is then whatever the projection reports — the cache and
+ * `selectMessageViewport` are keyed by the focused index, so measured and
+ * rendered rows always agree.
+ */
+const FOCUS_ASSISTANT_MARKER = "◆ ";
+const FOCUS_CONTINUATION = "  ";
+const FOCUS_THINKING_GUTTER = "│ ";
+
 function blankRow(key: string): PhysicalRow {
   return { key, text: "", style: "assistant" };
 }
@@ -68,15 +83,22 @@ function assistantBodyRows(
 ): PhysicalRow[] {
   const rows: PhysicalRow[] = [];
   const budget = bodyWidth(options.width);
+  const focused = options.focused;
+  // Thinking rows always get a gutter when focused; unfocused keeps the
+  // historical first-row/no-prefix + continuation-indent shape byte-for-byte.
+  const thinkingPrefix = focused ? FOCUS_THINKING_GUTTER : "";
+  const thinkingContinuation = focused ? FOCUS_THINKING_GUTTER : "  ";
+  const focusTone = focused ? { tone: "running" as const } : {};
   if (message.reasoning) {
     const visible = thinkingVisibleLines(message.reasoning, { mode: options.thinkingMode, forceExpanded: options.expanded });
     if (visible.expanded) {
       rows.push({
         key: `message-${index}-thinking-header`,
-        text: "∴ Thinking…",
+        text: `${thinkingPrefix}∴ Thinking…`,
         style: "thinking",
         italic: true,
         dim: true,
+        ...focusTone,
       });
       for (const line of thinkingRenderLines(message.reasoning, { mode: options.thinkingMode, forceExpanded: options.expanded })) {
         // ThinkingBlock wraps each line inside paddingLeft={2}; the shared
@@ -86,24 +108,45 @@ function assistantBodyRows(
         physical.forEach((text, rowIndex) => {
           rows.push({
             key: `message-${index}-think-${line.key}-${rowIndex}`,
-            text: rowIndex === 0 ? text : `  ${text}`,
+            text: rowIndex === 0 ? `${thinkingPrefix}${text}` : `${thinkingContinuation}${text}`,
             style: line.style,
             dim: true,
+            ...focusTone,
           });
         });
       }
     } else if (options.thinkingMode !== "hidden") {
       rows.push({
         key: `message-${index}-thinking-hint`,
-        text: "∴ Thinking ▸",
+        text: `${thinkingPrefix}∴ Thinking ▸`,
         style: "thinking",
         italic: true,
         dim: true,
+        ...focusTone,
       });
     }
   }
   if (message.text) {
-    rows.push(...projectAssistantBodyRows(message.text, { keyPrefix: `message-${index}`, width: options.width }).rows);
+    // Focus reserves its two columns *inside* the projection instead of
+    // prefixing afterwards: headings, rules and tables already fill the body
+    // budget, so a post-hoc prefix would overflow them to `width` columns and
+    // let Ink re-wrap a row the viewport counted as one.
+    const { rows: bodyRows } = projectAssistantBodyRows(message.text, {
+      keyPrefix: `message-${index}`,
+      width: options.width,
+      ...(focused ? { rowPrefix: FOCUS_ASSISTANT_MARKER, continuationPrefix: FOCUS_CONTINUATION } : {}),
+    });
+    if (!focused) {
+      rows.push(...bodyRows);
+    } else {
+      bodyRows.forEach((row, rowIndex) => {
+        rows.push({
+          ...row,
+          tone: "running",
+          ...(rowIndex === 0 ? { bold: true } : {}),
+        });
+      });
+    }
   }
   return rows;
 }
@@ -116,6 +159,10 @@ function assistantBodyRows(
  * tail of a longer document. The returned `fence` is the state at the
  * fragment's end so callers can carry it into the next fragment (streaming
  * projection cache).
+ *
+ * `rowPrefix` / `continuationPrefix` reserve focus chrome: every line kind
+ * wraps against `bodyWidth - prefix` and the prefix is applied by this
+ * function, so no caller has to re-measure or re-wrap a finished row.
  */
 export function projectAssistantBodyRows(
   text: string,
@@ -124,10 +171,35 @@ export function projectAssistantBodyRows(
     width: number;
     initialFence?: { open: boolean; lang: string };
     lineIndexOffset?: number;
+    /** Prefix for the first row of each wrapped line (focus marker). */
+    rowPrefix?: string;
+    /** Prefix for the remaining rows of a wrapped line (focus gutter). */
+    continuationPrefix?: string;
   },
 ): { rows: PhysicalRow[]; fence: { open: boolean; lang: string } } {
   const rows: PhysicalRow[] = [];
-  const budget = bodyWidth(options.width);
+  const rowPrefix = options.rowPrefix ?? "";
+  const continuationPrefix = options.continuationPrefix ?? rowPrefix;
+  // Widest prefix a row can carry; every wrap budget below subtracts it so a
+  // prefixed row never exceeds the body column budget.
+  const prefixWidth = Math.max(
+    terminalStringWidth(rowPrefix),
+    terminalStringWidth(continuationPrefix),
+  );
+  const budget = Math.max(1, bodyWidth(options.width) - prefixWidth);
+  /** Apply focus chrome, turning it into a gutter span on highlighted rows. */
+  const emit = (row: PhysicalRow, first: boolean): PhysicalRow => {
+    if (!prefixWidth) return row;
+    const prefix = first ? rowPrefix : continuationPrefix;
+    if (row.spans?.length) {
+      return {
+        ...row,
+        text: `${prefix}${row.text}`,
+        spans: [{ text: prefix, kind: "gutter" }, ...row.spans],
+      };
+    }
+    return { ...row, text: `${prefix}${row.text}` };
+  };
   const lineIndexOffset = options.lineIndexOffset ?? 0;
   const fence = { open: options.initialFence?.open ?? false, lang: options.initialFence?.lang ?? "" };
   parseMarkdownLines(text, fence.open ? { fenceOpen: true } : undefined).forEach((line, lineIndex) => {
@@ -139,52 +211,60 @@ export function projectAssistantBodyRows(
         const fenceText = markdownRowText(line);
         fence.open = line.opening;
         fence.lang = line.opening ? line.lang : "";
-        rows.push({
+        rows.push(emit({
           key: `${key}-0`,
           text: fenceText,
           style: "thinking",
           dim: true,
           spans: [{ text: fenceText, kind: "gutter" }],
-        });
+        }, true));
         break;
       }
       case "code": {
         const body = line.text;
         const spans: CodeSpan[] = [{ text: `${CODE_GUTTER} `, kind: "gutter" }, ...highlightCodeLine(body, fence.lang)];
-        rows.push({ key: `${key}-0`, text: `${CODE_GUTTER} ${body}`, style: "thinking", spans });
+        rows.push(emit({ key: `${key}-0`, text: `${CODE_GUTTER} ${body}`, style: "thinking", spans }, true));
         break;
       }
       case "heading":
         wrapTerminalLine(stripInlineMarkdown(line.text), budget).forEach((text, rowIndex) => {
-          rows.push({
+          rows.push(emit({
             key: `${key}-${rowIndex}`,
             text: `${line.level <= 2 ? "▸" : "·"} ${text}`,
             style: "assistant",
             bold: true,
-          });
+          }, rowIndex === 0));
         });
         break;
       case "rule":
-        rows.push({ key: `${key}-0`, text: markdownRuleText(options.width), style: "border", dim: true });
+        // `markdownRuleText` already returns `width - 2` glyphs, so hand it the
+        // budget with the focus prefix removed to keep the final row at
+        // `bodyWidth + 2` columns.
+        rows.push(emit({
+          key: `${key}-0`,
+          text: markdownRuleText(Math.max(3, options.width - prefixWidth)),
+          style: "border",
+          dim: true,
+        }, true));
         break;
       case "quote":
         wrapTerminalLine(stripInlineMarkdown(line.text), Math.max(1, budget - 2)).forEach((text, rowIndex) => {
-          rows.push({ key: `${key}-${rowIndex}`, text: `│ ${text}`, style: "assistant", dim: true });
+          rows.push(emit({ key: `${key}-${rowIndex}`, text: `│ ${text}`, style: "assistant", dim: true }, rowIndex === 0));
         });
         break;
       case "table":
-        rows.push({ key: `${key}-0`, text: line.text, style: "assistant", dim: line.role === "rule" });
+        rows.push(emit({ key: `${key}-0`, text: line.text, style: "assistant", dim: line.role === "rule" }, true));
         break;
       case "list": {
         const marker = line.ordered ? line.marker : "•";
         const gutter = `${" ".repeat(line.indent * 2)}${marker} `;
         const available = Math.max(1, budget - terminalStringWidth(gutter));
         wrapTerminalLine(stripInlineMarkdown(line.text), available).forEach((text, rowIndex) => {
-          rows.push({
+          rows.push(emit({
             key: `${key}-${rowIndex}`,
             text: rowIndex === 0 ? `${gutter}${text}` : `${" ".repeat(terminalStringWidth(gutter))}${text}`,
             style: "assistant",
-          });
+          }, rowIndex === 0));
         });
         break;
       }
@@ -194,7 +274,7 @@ export function projectAssistantBodyRows(
         // consistent so blank markdown lines cost nothing.
         if (!plain) return;
         wrapTerminalLine(plain, budget).forEach((text, rowIndex) => {
-          rows.push({ key: `${key}-${rowIndex}`, text, style: "assistant" });
+          rows.push(emit({ key: `${key}-${rowIndex}`, text, style: "assistant" }, rowIndex === 0));
         });
       }
     }

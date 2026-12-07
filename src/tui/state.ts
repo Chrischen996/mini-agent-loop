@@ -316,9 +316,27 @@ export type TuiAction =
   | { type: "ATTACHMENT_ERROR"; message: string }
   | { type: "ADD_NOTICE"; title?: string; text: string }
   | { type: "SCROLL_BY"; delta: number }
-  | { type: "SCROLL_TO"; offset: number }
+  /**
+   * Jump the viewport to an absolute offset.
+   *
+   * `intent: "explicit"` marks a caller-computed target (transcript search)
+   * that already accounts for the content height after the same update. It
+   * suppresses the one-shot growth compensation, which would otherwise shift
+   * the jump a second time. Ordinary keyboard/wheel scrolls leave it unset.
+   */
+  | { type: "SCROLL_TO"; offset: number; intent?: "explicit" }
   | { type: "SCROLL_TO_BOTTOM" }
-  | { type: "SET_MAX_SCROLL_OFFSET"; offset: number }
+  /**
+   * Publish the measured scroll range.
+   *
+   * `explicitIntent` carries the `SCROLL_TO` intent through the same render:
+   * the max offset is measured from the new content, while the jump was
+   * computed against it, so the compensation must stay off until this update
+   * has been applied.
+   */
+  | { type: "SET_MAX_SCROLL_OFFSET"; offset: number; explicitIntent?: boolean }
+  /** A deliberate jump has been applied; the one-shot compensation is done. */
+  | { type: "CLEAR_EXPLICIT_SCROLL_INTENT" }
   | { type: "CLEAR_STREAM_RETRY_BASELINE" };
 
 function toolTarget(args: Record<string, unknown>): string | undefined {
@@ -429,6 +447,7 @@ export function createInitialState(modelName: string, layoutMode: TuiLayoutMode 
     pendingImages: [],
     contextCompactions: [],
     scrollOffset: 0,
+    explicitScrollIntent: undefined,
     // maxScrollOffset is intentionally absent (undefined) until AgentSessionApp.tsx
     // measures the viewport and dispatches SET_MAX_SCROLL_OFFSET. The
     // reducer falls back to no clamp when it is unset.
@@ -1277,29 +1296,52 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
       const next = max === undefined
         ? Math.max(0, state.scrollOffset + action.delta)
         : Math.max(0, Math.min(max, state.scrollOffset + action.delta));
-      if (next === state.scrollOffset) return state;
-      return { ...state, scrollOffset: next };
+      if (next === state.scrollOffset && !state.explicitScrollIntent) return state;
+      return { ...state, scrollOffset: next, explicitScrollIntent: undefined };
     }
 
     case "SCROLL_TO": {
-      const max = state.maxScrollOffset;
+      const explicit = action.intent === "explicit";
+      // An explicit target was computed against the post-update content height,
+      // which can exceed the still-stale `maxScrollOffset` (the notice that
+      // triggered the jump has not been measured yet). Clamping against that
+      // old range would stop short of the target; the measurement that follows
+      // clamps against the real maximum instead.
+      const max = explicit ? undefined : state.maxScrollOffset;
       const next = max === undefined
         ? Math.max(0, action.offset)
         : Math.max(0, Math.min(max, action.offset));
-      return next === state.scrollOffset ? state : { ...state, scrollOffset: next };
+      if (next === state.scrollOffset && !explicit) return state;
+      return {
+        ...state,
+        scrollOffset: next,
+        explicitScrollIntent: explicit ? true : undefined,
+      };
     }
 
     case "SCROLL_TO_BOTTOM":
-      return state.scrollOffset === 0 ? state : { ...state, scrollOffset: 0 };
+      if (state.scrollOffset === 0 && !state.explicitScrollIntent) return state;
+      return { ...state, scrollOffset: 0, explicitScrollIntent: undefined };
 
     case "SET_MAX_SCROLL_OFFSET": {
-      if (state.maxScrollOffset === action.offset) return state;
+      // The explicit intent must survive until the measurement that follows the
+      // jump has been applied; a plain early return here would drop it and let
+      // the growth compensation shift the target.
+      if (state.maxScrollOffset === action.offset && action.explicitIntent === undefined) return state;
       const clamped =
         action.offset == null
           ? state.scrollOffset
           : Math.max(0, Math.min(action.offset, state.scrollOffset));
-      return { ...state, maxScrollOffset: action.offset, scrollOffset: clamped };
+      return {
+        ...state,
+        maxScrollOffset: action.offset,
+        scrollOffset: clamped,
+        ...(action.explicitIntent === undefined ? {} : { explicitScrollIntent: action.explicitIntent }),
+      };
     }
+
+    case "CLEAR_EXPLICIT_SCROLL_INTENT":
+      return state.explicitScrollIntent ? { ...state, explicitScrollIntent: undefined } : state;
 
     case "CLEAR_STREAM_RETRY_BASELINE":
       return state.streamRetryCommittedText === undefined

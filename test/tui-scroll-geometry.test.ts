@@ -181,5 +181,112 @@ describe("physical row projection", () => {
     const wider = cache.get(message, 0, { width: 120, thinkingMode: "summary", expanded: false });
     assert.ok(wider.rows.length <= first.rows.length);
   });
+
+  it("draws focus chrome without changing the physical row count", () => {
+    const message: ChatMessage = {
+      kind: "assistant",
+      text: "answer body " + "word ".repeat(20),
+      reasoning: "reasoning one\nreasoning two\nreasoning three\nreasoning four",
+    };
+    const options = { width, thinkingMode: "summary" as const, expanded: true };
+    const plain = messagePhysicalRows(message, 0, { ...options, focused: false });
+    const focused = messagePhysicalRows(message, 0, { ...options, focused: true });
+
+    // This body has no structural gutter rows, so focus only restyles it:
+    // same rows, same wrap. (Rows that carry their own gutter, like quotes,
+    // do reflow — the cache is keyed by focus, so that stays consistent.)
+    assert.equal(focused.length, plain.length);
+    assert.ok(focused.some((row) => row.text.startsWith("│ ")), "thinking gutter");
+    assert.ok(focused.some((row) => row.text.startsWith("◆ ")), "assistant marker");
+    assert.ok(!plain.some((row) => row.text.startsWith("◆ ")), "unfocused stays unmarked");
+    assert.ok(focused.every((row, index) => terminalStringWidth(row.text) <= width - 2));
+    assert.notDeepEqual(focused, plain);
+  });
+
+  it("applies the focus marker to syntax-highlighted body rows via spans", () => {
+    const message: ChatMessage = { kind: "assistant", text: "```ts\nconst answer = 42;\n```" };
+    const options = { width, thinkingMode: "summary" as const, expanded: false };
+    const plain = messagePhysicalRows(message, 0, { ...options, focused: false });
+    const focused = messagePhysicalRows(message, 0, { ...options, focused: true });
+    assert.equal(focused.length, plain.length);
+
+    const codeRow = focused.find((row) => row.spans?.length);
+    assert.ok(codeRow, "code row keeps its token spans");
+    assert.equal(codeRow.spans?.[0]?.text, "◆ ", "focus prefix becomes a leading gutter span");
+    assert.ok(codeRow.text.startsWith("◆ "), "plain-text mirror includes the prefix");
+    assert.equal(
+      terminalStringWidth(codeRow.text),
+      codeRow.spans?.reduce((sum, span) => sum + terminalStringWidth(span.text), 0),
+      "text mirror and spans agree on width",
+    );
+  });
+
+  it("keeps focused markdown structure rows inside the body budget", () => {
+    // Headings and rules fill the body width on their own, so a post-hoc focus
+    // prefix used to overflow them to `width` columns and let Ink re-wrap a row
+    // the viewport had counted as one. Every row kind must stay within the
+    // budget the feed owns. Row count may change where the gutter itself
+    // narrows the wrap, so this asserts width, not count.
+    const cases: Array<[string, string]> = [
+      ["heading", "## " + "word ".repeat(20)],
+      ["rule", "text\n\n---\n\nmore"],
+      ["quote", "> " + "word ".repeat(20)],
+      ["list", "- " + "word ".repeat(20)],
+      ["paragraph", "word ".repeat(20)],
+    ];
+    for (const [name, text] of cases) {
+      const message: ChatMessage = { kind: "assistant", text };
+      const options = { width, thinkingMode: "summary" as const, expanded: false };
+      const focused = messagePhysicalRows(message, 0, { ...options, focused: true });
+      assert.ok(
+        focused.every((row) => terminalStringWidth(row.text) <= width - 2),
+        `${name}: focused rows must stay within the body budget`,
+      );
+      // The projection must still agree with the height cache / viewport.
+      assert.equal(
+        focused.length,
+        estimateMessageHeight(message, { ...options, expandedThinking: new Set<number>(), index: 0, focused: true }),
+        `${name}: estimate must match the focused projection`,
+      );
+    }
+  });
+
+  it("invalidates the height cache when focus moves", () => {
+    const cache = new MessageHeightCache();
+    const message: ChatMessage = { kind: "assistant", text: "answer", reasoning: "why" };
+    const plain = cache.get(message, 0, { width, thinkingMode: "summary", expanded: true });
+    const focused = cache.get(message, 0, { width, thinkingMode: "summary", expanded: true, focused: true });
+    assert.notEqual(plain.rows, focused.rows);
+    assert.ok(focused.rows.some((row) => row.text.startsWith("│ ")));
+    assert.ok(!plain.rows.some((row) => row.text.startsWith("│ ")));
+  });
+
+  it("threads the focused index through the viewport", () => {
+    const messages: ChatMessage[] = [
+      { kind: "user", text: "question" },
+      { kind: "assistant", text: "first", reasoning: "first reason" },
+      { kind: "assistant", text: "second", reasoning: "second reason" },
+    ];
+    const base = {
+      messages,
+      streamingText: "",
+      streamingReasoning: "",
+      busy: false,
+      thinkingMode: "summary" as const,
+      expandedThinking: [],
+      scrollOffset: 0,
+      availableHeight: 40,
+      width,
+      cache: new MessageHeightCache(),
+    };
+    const selection = selectMessageViewport({ ...base, focusedMessageIndex: 2 });
+    const focusedBlock = selection.items.find((item) => item.kind === "message" && item.index === 2);
+    assert.ok(focusedBlock && "rows" in focusedBlock);
+    assert.ok(focusedBlock.rows.some((row) => row.text.startsWith("│ ")));
+
+    const unfocusedBlock = selection.items.find((item) => item.kind === "message" && item.index === 1);
+    assert.ok(unfocusedBlock && "rows" in unfocusedBlock);
+    assert.ok(!unfocusedBlock.rows.some((row) => row.text.startsWith("│ ")));
+  });
 });
 
