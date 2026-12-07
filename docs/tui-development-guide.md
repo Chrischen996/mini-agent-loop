@@ -56,7 +56,7 @@ src/tui/
 ├── hooks/
 │   ├── useKeyboardHandler.ts        # 键盘快捷键钩子
 │   └── useAutocomplete.ts           # 自动补全钩子
-├── terminal-input-controller.ts     # 原始输入控制器
+├── kitty-scroll.ts                  # Kitty 键盘协议滚动映射
 ├── terminal-autocomplete-controller.ts # 自动补全控制器
 └── theme.ts                         # 颜色主题
 ```
@@ -339,23 +339,26 @@ export function tuiReducer(state: TuiState, action: TuiAction): TuiState {
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                    TerminalInputController               │
+│              PromptInput (useInput + raw listener)       │
 ├─────────────────────────────────────────────────────────┤
-│  解析原始 stdin 数据                                      │
-│  ├─ 普通字符 → insert                                    │
-│  ├─ Ctrl+C → exit                                        │
-│  ├─ Enter → submit                                       │
-│  ├─ Arrow keys → cursor/navigation                      │
-│  ├─ ESC → cancel                                         │
-│  └─ SGR 鼠标序列 → scroll                               │
+│  编辑态：普通字符 / 方向键 / 词级导航 → 输入框光标        │
+│  滚轮：internal_eventEmitter 的 raw listener → scroll    │
+│  PgUp/PgDn、Ctrl+Up/Down、Ctrl+G → useKeyboardHandler    │
+│  Kitty 协议键 → kitty-scroll.ts 映射为 SCROLL_BY         │
 └─────────────────────────────────────────────────────────┘
                            │
-                           ▼ emit(action)
+                           ▼ dispatch / onScrollContext
 ┌─────────────────────────────────────────────────────────┐
-│                    useInput Hook                         │
-│  Ink 框架的键盘事件处理器                                 │
+│      useKeyboardHandler / AgentSessionApp 滚动状态        │
+│  scrollOffset + selectMessageViewport 的视口切片          │
 └─────────────────────────────────────────────────────────┘
 ```
+
+> 输入解析只有这一条生产路径。早期曾有一个与 Ink 并行的
+> `terminal-input-controller.ts`（headless raw-stdin 控制器），但它没有任何
+> 生产消费者，只被自己的测试引用，且其快捷键语义已被 `PromptInput` /
+> `useKeyboardHandler` / `kitty-scroll.ts` 完整覆盖，因此已删除，避免两套
+> 滚轮/编辑语义随时间漂移。
 
 ### 5.2 图符安全处理
 

@@ -223,6 +223,21 @@ describe("TUI input utils", () => {
     );
   });
 
+  it("extracts a single @ref from surrounding prose", () => {
+    assert.deepEqual(parseAtRefs("read @src/tui/App.tsx please"), ["src/tui/App.tsx"]);
+  });
+
+  it("extracts multiple @refs in order", () => {
+    assert.deepEqual(
+      parseAtRefs("look at @foo/bar and @baz/qux"),
+      ["foo/bar", "baz/qux"],
+    );
+  });
+
+  it("returns nothing when the input has no @ref", () => {
+    assert.deepEqual(parseAtRefs("no refs here"), []);
+  });
+
   it("skips email-like tokens when collecting @refs", () => {
     assert.deepEqual(parseAtRefs("email me@host.com and @src/a.ts"), ["src/a.ts"]);
   });

@@ -1,8 +1,15 @@
+// File-candidate completion for the `@` / slash-command pickers.
+//
+// These cases lived in `tui-file-refs.test.ts` until `src/tui/file-refs.ts`
+// (a byte-for-byte duplicate of this module) was removed. The production
+// autocomplete paths import `file-completion.ts`, so the coverage now lives
+// with the implementation it actually exercises.
+
 import { test } from "node:test";
 import { deepStrictEqual, ok } from "node:assert";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import * as nodePath from "node:path";
-import { listCandidates, parseAtRefs } from "../src/tui/file-refs.ts";
+import { listCandidates } from "../src/tui/file-completion.ts";
 
 function makeFixtures(base: string) {
   return {
@@ -21,19 +28,8 @@ function makeFixtures(base: string) {
   };
 }
 
-test("parseAtRefs extracts @ references", async () => {
-  deepStrictEqual(parseAtRefs("read @src/tui/App.tsx please"), ["src/tui/App.tsx"]);
-  deepStrictEqual(
-    parseAtRefs("look at @foo/bar and @baz/qux"),
-    ["foo/bar", "baz/qux"],
-  );
-  deepStrictEqual(parseAtRefs("no refs here"), []);
-  // Email-like strings must not match (no path chars after @)
-  deepStrictEqual(parseAtRefs("user@gmail.com"), []);
-});
-
 test("listCandidates returns files in cwd root", async () => {
-  const f = makeFixtures(nodePath.resolve("test/fixtures/file-refs-a"));
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-a"));
   await f.setup();
   try {
     const result = await listCandidates(f.base, "");
@@ -45,7 +41,7 @@ test("listCandidates returns files in cwd root", async () => {
 });
 
 test("listCandidates filters by prefix", async () => {
-  const f = makeFixtures(nodePath.resolve("test/fixtures/file-refs-b"));
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-b"));
   await f.setup();
   try {
     const result = await listCandidates(f.base, "s");
@@ -57,7 +53,7 @@ test("listCandidates filters by prefix", async () => {
 });
 
 test("listCandidates lists directory contents", async () => {
-  const f = makeFixtures(nodePath.resolve("test/fixtures/file-refs-c"));
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-c"));
   await f.setup();
   try {
     const result = await listCandidates(f.base, "src/");
@@ -69,7 +65,7 @@ test("listCandidates lists directory contents", async () => {
 });
 
 test("listCandidates recursive match: @App hits src/tui/App.tsx", async () => {
-  const f = makeFixtures(nodePath.resolve("test/fixtures/file-refs-d"));
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-d"));
   await f.setup();
   try {
     const result = await listCandidates(f.base, "App");
@@ -80,11 +76,40 @@ test("listCandidates recursive match: @App hits src/tui/App.tsx", async () => {
 });
 
 test("listCandidates on non-existent dir returns empty", async () => {
-  const f = makeFixtures(nodePath.resolve("test/fixtures/file-refs-e"));
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-e"));
   await f.setup();
   try {
     const result = await listCandidates(f.base, "nonexistent/");
     deepStrictEqual(result, []);
+  } finally {
+    await f.teardown();
+  }
+});
+
+test("listCandidates hides dotfiles unless the fragment opts in", async () => {
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-f"));
+  await f.setup();
+  try {
+    await writeFile(nodePath.join(f.base, ".env"), "");
+    const hidden = await listCandidates(f.base, "");
+    ok(!hidden.includes(".env"), "dotfile hidden for an empty fragment");
+    const explicit = await listCandidates(f.base, ".e");
+    ok(explicit.includes(".env"), "dotfile visible when the fragment starts with a dot");
+  } finally {
+    await f.teardown();
+  }
+});
+
+test("listCandidates caps a directory listing at 20 entries", async () => {
+  const f = makeFixtures(nodePath.resolve("test/fixtures/file-completion-g"));
+  await f.setup();
+  try {
+    for (let index = 0; index < 25; index += 1) {
+      await writeFile(nodePath.join(f.base, `entry-${String(index).padStart(2, "0")}.txt`), "");
+    }
+    const result = await listCandidates(f.base, "entry-");
+    ok(result.length <= 20, `expected at most 20 candidates, got ${result.length}`);
+    ok(result.length > 0, "expected some candidates");
   } finally {
     await f.teardown();
   }

@@ -62,7 +62,7 @@ App.tsx
 | 行首/行尾 | 当前未实现当前行级别 Home/End。 | 加入 `moveToLineStart` / `moveToLineEnd` 纯函数。 |
 | Esc 双击清空 | 不存在。 | 默认不迁移，避免覆盖 busy 状态下的取消生成。 |
 | 原生终端光标声明 | 不存在。 | 作为 IME 兼容性调研项，不能在未验证 Ink API 前承诺实现。 |
-| 全屏模式 | 没有独立的 alternate-screen 输入布局。 | 不在本期范围。 |
+| 全屏模式 | 已有 `alternate` 整屏布局（`MINI_AGENT_TUI_LAYOUT=alternate`，见 `docs/tui-development-guide.md` §7.3），但没有独立的 alternate-screen 输入布局。 | 不在本期范围。 |
 
 ### 2.4 需要纠正的假设
 
@@ -230,8 +230,8 @@ App.tsx
 
 不同终端可能将修饰箭头编码为不同 CSI 序列；kitty keyboard protocol 还可能使用 Unicode key protocol。实现前需要：
 
-- 在 `terminal-input-controller.ts` 的协议解析中，为 xterm 风格和 kitty 风格序列添加明确映射。
-- 在 Ink 的 `Key` 对象可同时表达 `ctrl` 与 arrow 时优先走 Ink 路径；原始 stdin controller 仅作为无头/协议覆盖路径。
+- 在 `PromptInput.tsx` / `useKeyboardHandler.ts` / `kitty-scroll.ts` 的协议解析中，为 xterm 风格和 kitty 风格序列添加明确映射。
+- 在 Ink 的 `Key` 对象可同时表达 `ctrl` 与 arrow 时优先走 Ink 路径；不再保留并行的原始 stdin controller（已确认无生产消费者并删除）。
 - 对未识别序列保守处理：不插入转义文本、不移动到错误位置、不吞掉普通字符。
 - 记录实际终端和收到的序列，新增协议时以测试用例固定行为。
 
@@ -305,7 +305,7 @@ const useClaudeStyleInput = process.env.TUI_CLAUDE_STYLE_INPUT !== "0";
 | `src/tui/App.tsx` | 在输入提示符与 PromptInput 的共同父容器上接入开关控制的边框。 | 3 |
 | `src/tui/theme.ts` | 仅在现有语义色不足时新增明确的 input 主题 token。 | 3 |
 | `src/tui/hooks/useKeyboardHandler.ts` | 仅在路由需要时传递/保护输入所有权；保留 Esc、分页、权限等全局语义。 | 2 |
-| `src/tui/terminal-input-controller.ts` | 仅为确认需要的 xterm/kitty 修饰箭头协议添加解析和测试。 | 2、5 |
+| `src/tui/components/PromptInput.tsx` / `src/tui/kitty-scroll.ts` | 仅为确认需要的 xterm/kitty 修饰箭头协议添加解析和测试（原 `terminal-input-controller.ts` 已删除）。 | 2、5 |
 | `src/tui/terminal-render-model.ts` | 仅当决定 headless 与 Ink 同步呈现边框时修改。 | 4 |
 | `test/tui-input.test.ts` | 新增纯 helper、输入路由和协议解析测试。 | 1-2 |
 | `test/tui-consistency.test.ts` | 仅在改变 headless RenderLine 规范时更新。 | 4 |
