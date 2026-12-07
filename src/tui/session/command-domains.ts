@@ -30,6 +30,12 @@ import { parseBackgroundTaskCommand, parseSlashCommand, parseUnknownSlashCommand
 import { parseInitCommand } from "../init-command.ts";
 import { parseTodoCommand, todoViewModeForCommand } from "../todo-commands.ts";
 import { parseCopyCommand } from "../copy-text.ts";
+import {
+  isBareTranscriptSearchCommand,
+  parseTranscriptSearchCommand,
+  planTranscriptSearch,
+  TRANSCRIPT_SEARCH_NOTICE_TITLE,
+} from "../transcript-search.ts";
 import { loadImageAttachment } from "../image-attachments.ts";
 import { parseForeignResumeCommand, parseResumeCommand } from "../session-serialization.ts";
 import { createTuiAgentHistory } from "../system-prompt.ts";
@@ -183,6 +189,9 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
     state,
     dispatch,
     setInput,
+    termWidth,
+    feedHeight,
+    getSealedStaticCount,
     llm,
     historyRef,
     activeTodosRef,
@@ -327,6 +336,47 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
   if (copyTarget) {
     setInput("");
     await copyResolvedText(copyTarget);
+    return { handled: true };
+  }
+
+  const searchCommand = parseTranscriptSearchCommand(trimmed);
+  if (searchCommand) {
+    setInput("");
+    // Plan against the transcript this command is about to publish: the notice
+    // adds rows and may trigger the alternate layout's one-time prune, so an
+    // offset derived from the pre-notice messages lands on the wrong rows.
+    const plan = planTranscriptSearch({
+      state,
+      query: searchCommand.query,
+      width: termWidth,
+      availableHeight: feedHeight,
+      // Flow layouts keep sealed history in the terminal's scrollback; the
+      // offset math below only describes the dynamic frame.
+      historyStartIndex: getSealedStaticCount(),
+      thinkingMode: state.thinkingMode,
+      expandedThinking: state.expandedThinking,
+      streamingText: state.streamingText,
+      streamingReasoning: state.streamingReasoning,
+      busy: state.busy,
+    });
+    dispatch({
+      type: "ADD_NOTICE",
+      title: TRANSCRIPT_SEARCH_NOTICE_TITLE,
+      text: plan.noticeText,
+    });
+    // Only a single unambiguous match is scrolled to: with several hits the
+    // user needs the notice list first, and jumping to an arbitrary one would
+    // hide the others.
+    if (plan.offset !== undefined) dispatch({ type: "SCROLL_TO", offset: plan.offset, intent: "explicit" });
+    return { handled: true };
+  }
+  if (isBareTranscriptSearchCommand(trimmed)) {
+    setInput("");
+    dispatch({
+      type: "ADD_NOTICE",
+      title: TRANSCRIPT_SEARCH_NOTICE_TITLE,
+      text: "Usage: /search <text>",
+    });
     return { handled: true };
   }
 

@@ -91,6 +91,7 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: "plan-history", usage: "/plan-history", description: "List plan history" },
   { name: "plan-archive", usage: "/plan-archive", description: "Archive the current plan" },
   { name: "copy", usage: "/copy [last|assistant|input|tool|thinking|user|all]", description: "Copy a message or transcript to the clipboard" },
+  { name: "search", usage: "/search <text>", description: "Search the in-memory transcript" },
   { name: "skill", usage: "/skill [on|off|list|clear] [name]", description: "Alias of /skills", alias: true },
   { name: "skills", usage: "/skills [on|off|list|clear] [name]", description: "Manage session skills" },
   { name: "init", usage: "/init [--force] [--print]", description: "Agent turn: LLM surveys the repo and writes AGENT.MD; --force may overwrite; --print previews the template without the model" },

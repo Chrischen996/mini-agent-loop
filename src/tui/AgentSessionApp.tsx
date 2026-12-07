@@ -1216,6 +1216,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     state,
     dispatch,
     setInput,
+    termWidth,
+    feedHeight,
+    // The sealed boundary is produced by `useStreamBursts` below; read it at
+    // submit time through a ref so this context never holds a stale count.
+    getSealedStaticCount: () => sealedStaticCountRef.current,
     llm,
     llmRef,
     historyRef,

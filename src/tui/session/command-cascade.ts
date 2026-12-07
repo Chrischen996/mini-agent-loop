@@ -48,6 +48,19 @@ export type CommandCascadeContext = {
   state: TuiState;
   dispatch: Dispatch<TuiAction>;
   setInput: (value: string) => void;
+  /** Terminal geometry for transcript search scroll targeting. */
+  termWidth: number;
+  feedHeight: number;
+  /**
+   * First transcript index still owned by the dynamic frame. Flow layouts
+   * (document / inline) have already written everything before it into the
+   * terminal's scrollback, so transcript search must not try to scroll there.
+   *
+   * A getter (not a snapshot) because the sealed boundary is computed by
+   * `useStreamBursts` after this context object is created; the command reads
+   * it at submit time, when the latest value is the correct one.
+   */
+  getSealedStaticCount: () => number;
   llm: LlmConfig;
   llmRef: MutableRefObject<LlmConfig>;
   historyRef: MutableRefObject<AgentMessage[]>;

@@ -45,6 +45,9 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
     state: createInitialState(llm.model),
     dispatch,
     setInput: (value) => { input = value; },
+    termWidth: 100,
+    feedHeight: 30,
+    getSealedStaticCount: () => 0,
     llm,
     llmRef: { current: llm } as { current: LlmConfig },
     historyRef: { current: createTuiAgentHistory("plan", {}) },
@@ -329,6 +332,47 @@ describe("runCommandCascade", () => {
       const result = await runCommandCascade(ctx, "/copy last");
       assert.equal(result.handled, true);
       assert.deepEqual(targets, ["last"]);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("searches the in-memory transcript through /search and scrolls a unique hit", async () => {
+    const h = await makeHarness();
+    try {
+      const messages = [
+        { kind: "user" as const, text: "first question" },
+        { kind: "assistant" as const, text: "an answer about widgets" },
+        { kind: "assistant" as const, text: "a closing note" },
+      ];
+      const ctx = { ...h.ctx, state: { ...h.ctx.state, messages } };
+      const result = await runCommandCascade(ctx, "/search widgets");
+      assert.equal(result.handled, true);
+      const notice = h.notices().find((entry) => entry.title === "Transcript search");
+      assert.ok(notice);
+      assert.match(notice.text, /1 match for "widgets"/);
+      assert.match(notice.text, /#1 \[assistant\]/);
+      assert.ok(h.actions.some((action) => action.type === "SCROLL_TO"));
+      assert.equal(h.input(), "");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("does not scroll when /search has several hits, and reports none when empty", async () => {
+    const h = await makeHarness();
+    try {
+      const messages = [
+        { kind: "user" as const, text: "widgets here" },
+        { kind: "assistant" as const, text: "more widgets" },
+      ];
+      const ctx = { ...h.ctx, state: { ...h.ctx.state, messages } };
+      await runCommandCascade(ctx, "/search widgets");
+      assert.ok(!h.actions.some((action) => action.type === "SCROLL_TO"), "ambiguous hits must not jump");
+
+      await runCommandCascade(ctx, "/search absent-term");
+      const notice = h.notices().find((entry) => entry.text.includes("No matches"));
+      assert.ok(notice);
     } finally {
       await h.cleanup();
     }
