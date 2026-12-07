@@ -29,6 +29,7 @@ import {
 import { getStartupSessionRequest } from "./session-serialization.ts";
 import { loadTuiSystemPromptContext } from "./system-prompt.ts";
 import { RELAUNCH_EXIT_CODE } from "./relaunch-constants.ts";
+import { openInspectorForStartup, stripInspectArgs } from "./inspect.ts";
 
 const cwd = process.cwd();
 
@@ -71,9 +72,10 @@ function bootTrace(step: string): void {
 const ALTERNATE_SCREEN = "\x1b[?1049h";
 const MAIN_SCREEN = "\x1b[?1049l";
 
-// Parse command line arguments for debugging/inspection
-const args = process.argv.slice(2);
-const startupSessionRequest = getStartupSessionRequest(args);
+// Parse command line arguments. Debugger flags are owned by `main()`; the
+// session parser must never see them, so it gets the stripped list.
+const rawArgs = process.argv.slice(2);
+const startupSessionRequest = getStartupSessionRequest(stripInspectArgs(rawArgs));
 
 async function runMain(): Promise<void> {
   bootTrace("runMain-enter");
@@ -295,6 +297,10 @@ async function runMain(): Promise<void> {
  * directly when running as the child process (MINI_AGENT_CHILD=1).
  */
 export async function main(): Promise<void> {
+  // Debugger flags are handled first so `--inspect-brk` pauses on real work.
+  // The helper reports to stderr and swallows failures, so a broken port never
+  // keeps the user out of the TUI.
+  await openInspectorForStartup(rawArgs);
   initTheme(); // MINI_AGENT_THEME / persisted selection before the first frame
   await runMain();
 }

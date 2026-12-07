@@ -74,4 +74,14 @@ describe("TUI process supervisor child entry", () => {
     assert.deepEqual(spawnArgs.slice(0, 2), ["--import", "tsx"]);
     assert.equal(spawnArgs.at(-1), "/repo/src/tui/ink-main.tsx");
   });
+
+  it("forwards inspect flags to the child instead of consuming them", () => {
+    // The supervisor only relays argv; the child entry owns `--inspect`.
+    // Dropping the flag here would make `npm run tui -- --inspect` silently
+    // stop working.
+    const { spawnArgs } = withEntry("/repo/src/tui/ink-main.tsx", () =>
+      getSpawnConfig([], ["--inspect-brk=9011", "--resume", "s-1"]),
+    );
+    assert.deepEqual(spawnArgs.slice(-3), ["--inspect-brk=9011", "--resume", "s-1"]);
+  });
 });
