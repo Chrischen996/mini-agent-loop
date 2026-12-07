@@ -17,6 +17,7 @@ import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
 import { createSandboxRunner } from "../sandbox/index.ts";
 import { createMcpRuntimeFromEnv } from "../mcp/runtime.ts";
 import { createCodebaseRuntimeFromEnv } from "../codebase/runtime.ts";
+import { runExitCleanup } from "./exit-cleanup.ts";
 import { createIncrementalStdoutHandle } from "./incremental-renderer.ts";
 import { createTerminalStdin } from "./terminal-stdin.ts";
 import {
@@ -40,6 +41,18 @@ import { RELAUNCH_EXIT_CODE } from "./relaunch-constants.ts";
 import { openInspectorForStartup, stripInspectArgs } from "./inspect.ts";
 
 const cwd = process.cwd();
+
+/**
+ * Hard ceiling for asynchronous teardown after the UI has exited. The screen
+ * is already restored by then; this only prevents a stuck MCP/sandbox child
+ * from leaving the shell waiting. Override with
+ * `MINI_AGENT_EXIT_CLEANUP_TIMEOUT_MS` (0 disables the cap).
+ */
+function resolveExitCleanupTimeoutMs(): number {
+  const raw = process.env.MINI_AGENT_EXIT_CLEANUP_TIMEOUT_MS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return 3_000;
+  return Number(raw);
+}
 
 /**
  * Observe the deferred MCP handshake result for the in-app failure notice.
@@ -305,7 +318,28 @@ async function runMain(): Promise<void> {
     });
     disposeTerminalGuards();
     disposeRenderStatsReport();
-    await Promise.all([mcpRuntime.close(), codebaseRuntime.close(), sandboxRunner?.cleanup() ?? Promise.resolve()]);
+    await runExitCleanup(
+      [
+        { name: "mcp", run: () => mcpRuntime.close() },
+        { name: "codebase", run: () => codebaseRuntime.close() },
+        { name: "sandbox", run: () => sandboxRunner?.cleanup() ?? Promise.resolve() },
+      ],
+      {
+        timeoutMs: resolveExitCleanupTimeoutMs(),
+        // The restore above already ran; repeat it defensively because the
+        // timeout path exits without unwinding the rest of the event loop.
+        beforeForceExit: () => restoreTerminal(process.stdout, {
+          alternate: layoutMode === "alternate",
+          bracketedPaste: true,
+        }),
+        onTimeout: (pending, timeoutMs) => {
+          process.stderr.write(
+            `Exit cleanup timed out after ${timeoutMs}ms (pending: ${pending.join(", ")}); forcing exit.\n`,
+          );
+        },
+        exit: (code) => process.exit(code),
+      },
+    );
   }
 }
 

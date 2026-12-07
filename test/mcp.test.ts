@@ -698,4 +698,36 @@ describe("MCP runtime", () => {
     await runtime.whenReady();
     await runtime.close();
   });
+
+  it("close aborts a catalog request stalled during the handshake", async () => {
+    // A server that answers listTools but never answers prompts/list used to
+    // keep close() waiting for the full handshake timeout. The catalog
+    // request now observes the connect abort, so teardown settles immediately.
+    let catalogStarted = false;
+    let catalogAborted = false;
+    const runtime = await McpRuntime.create({
+      path: "inline",
+      servers: [fixtureServer({ required: false, reconnect: false })],
+    }, {
+      clientFactory: async () => ({
+        listTools: async () => [{ name: "ping", inputSchema: { type: "object" } }],
+        listPrompts: (signal?: AbortSignal) => new Promise((_, reject) => {
+          catalogStarted = true;
+          signal?.addEventListener("abort", () => {
+            catalogAborted = true;
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          }, { once: true });
+        }),
+        listResources: async () => [],
+        callTool: async () => ({ content: [] }),
+        close: async () => undefined,
+      }),
+      deferConnect: true,
+    });
+    await waitFor(() => catalogStarted);
+    const startedAt = Date.now();
+    await runtime.close();
+    assert.ok(catalogAborted, "the stalled catalog request should observe the abort");
+    assert.ok(Date.now() - startedAt < 1_000, "close must not wait for the handshake timeout");
+  });
 });

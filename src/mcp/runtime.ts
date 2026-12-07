@@ -292,15 +292,19 @@ export class McpRuntime {
     }
   }
 
-  private async loadCatalog(server: ServerRuntime, client: McpClientConnection | undefined): Promise<void> {
+  private async loadCatalog(
+    server: ServerRuntime,
+    client: McpClientConnection | undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (!client) {
       server.prompts = [];
       server.resources = [];
       return;
     }
     const [prompts, resources] = await Promise.all([
-      client.listPrompts?.().catch(() => []),
-      client.listResources?.().catch(() => []),
+      client.listPrompts?.(signal).catch(() => []),
+      client.listResources?.(signal).catch(() => []),
     ]);
     if (server.client !== client) return;
     server.prompts = (prompts ?? []).map((prompt) => ({ ...prompt, serverId: server.config.id }));
@@ -338,7 +342,10 @@ export class McpRuntime {
         await client.close().catch(() => undefined);
         throw Object.assign(new Error("Operation aborted"), { name: "AbortError" });
       }
-      await this.loadCatalog(server, client);
+      // Catalog requests must observe the connect abort: `close()` aborts the
+      // handshake, and without the signal a server that stalls on
+      // `prompts/list` would keep teardown waiting for the full timeout.
+      await this.loadCatalog(server, client, connectAbort.signal);
       if (this.closed) {
         await client.close().catch(() => undefined);
         return;

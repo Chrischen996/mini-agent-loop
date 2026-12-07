@@ -239,6 +239,7 @@ settings are optional; a live run needs a credential for the selected provider.
 | `MINI_AGENT_TUI_NO_PROGRESS_LIMIT` | no | `6` turns |
 | `MINI_AGENT_TUI_EMERGENCY_ITERATION_CAP` | no | `2000` (safety fallback) |
 | `MINI_AGENT_TUI_LAYOUT` | no | `document`; also `inline` or `alternate` |
+| `MINI_AGENT_EXIT_CLEANUP_TIMEOUT_MS` | no | `3000`; force-exit cap for TUI teardown (`0` disables) |
 | `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` | no | `0` for `document`/`inline`; `2000` for `alternate` |
 | `MINI_AGENT_GLOBAL_TOKEN_BUDGET` | no | unlimited; shared by parent and nested subagents |
 | `MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` | no | unlimited; applies across overlapping batches |
