@@ -61,10 +61,10 @@ inline 模式下动态区高度封顶 `terminalHeight - 1` + `flex-end`，输入
 | 行级 diff 渲染 | ✅ `IncrementalTerminalRenderer`：只画变化行、物理视口内绝对定位、流式不清屏（`ESC[2J` 不变式） |
 | 定型块布局缓存 | ✅ `message-viewport.ts` 两层 `PhysicalRow[]` 缓存（WeakMap + 前缀和） |
 | 定型消息免每帧 diff | ❌ 完成消息仍参与每帧全视口行 diff，成本 O(视口行数) |
-| 深历史可见性 | ⚠️ 超出视口被裁剪为 "N 行隐藏" 提示，无原生 scrollback 深度 |
+| 深历史可见性 | ⚠️ `document`/`inline` 已把定型行写入原生 scrollback；`alternate` 仍是视口切片 + "N 行隐藏" 提示，无原生 scrollback 深度 |
 | 宽度计算 | ❌ 每帧现算 `graphemeWidth`（CJK/emoji 场景最贵） |
 | 渲染监控 | ❌ 无慢帧/闪烁检测 |
-| 全屏虚拟列表 | ❌ 无 alt buffer 模式 |
+| 全屏虚拟列表 | ⚠️ 已有 `alternate`（`ESC[?1049h`）布局，但它是"前缀和 + 二分 + 可见块切片"的视口，不是 gemini-cli 的 `VirtualizedList`/`ScrollableList`，也没有滚动条 |
 | headless 分叉 | ✅ `src/cli.ts` 天然独立入口 |
 
 ## 3. 各项加入后的收益评估
@@ -79,8 +79,8 @@ inline 模式下动态区高度封顶 `terminalHeight - 1` + `flex-end`，输入
 
 主要工作：stdout adapter 分流——定型帧一次性放行主屏，动态区继续行级 diff。
 
-> ⚠️ **前置依赖（现状补齐）**：原生 scrollback 深历史只在 **inline（非 alt screen）** 模式下成立——alt screen（`\x1b[?1049h`，当前 `ink-main.tsx` 全量启用）本身不保留滚动历史。因此 §3.1 要真正受益，必须先让 `<Static>` 分支脱离 alt screen 走 inline 布局，这会牵动现有"alt screen 内绝对定位不清屏"的整个渲染路径，风险高于"stdout 分流"一句话所述的量级。
-> 由此 §4 的优先级应修正为：**先做布局模式开关（inline 为 `<Static>` 默认路径），alt screen 降级为不依赖终端 scrollback 的备选模式**——两者从"1 优先 / 4 后置"的关系变成"可选布局决定走哪套"，且最终目标架构需要 __inline+Static__ 与 __alt+VirtualList__ 双路径并存。
+> ⚠️ **前置依赖（已落地，状态更新）**：原生 scrollback 深历史只在 **flow 布局（非 alt screen）** 下成立——alt screen 本身不保留滚动历史。该前置项已落地：默认布局是 `document`，`inline` 可选，`alternate` 仅在显式设置或 `TERM` 无可用 scrollback 时启用（`src/tui/layout-mode.ts:46-114`、`src/tui/ink-main.tsx:209-211`）。`<Static>`/burst 分流已经存在（`emitStaticBurst` + `useStreamBursts`），不再需要"先让分支脱离 alt screen"。
+> 仍未落地的是 **alt + VirtualList 这一半**：当前 `alternate` 用前缀和 + 二分做可见块切片（`src/tui/message-viewport.ts:886-896`），不是 gemini-cli 的 `ScrollableList`/`VirtualizedList`，也没有滚动条；全量 transcript 仍常驻内存。若要把 alternate 打磨成与 flow 布局同等能力，仍需按 §3.4 单独投入。
 
 ### 3.2 字符串宽度缓存（小投入）
 
@@ -116,7 +116,9 @@ inline 模式下动态区高度封顶 `terminalHeight - 1` + `flex-end`，输入
 | 5 | alt buffer 虚拟列表（备选模式） | 不依赖终端 scrollback 时的全场景滚动一致 | 大 |
 | 6 | backbuffer / 同步输出 | 跟随第 5 项 | 中 |
 
-**结论**：最值得加的是 `<Static>` 分治——现有实现已解决"重复布局"，未解决"定型历史仍参与每帧 diff"与"历史深于视口即不可见"。但要真正拿到原生 scrollback 深度，必须先解决前置的布局模式选择（inline vs alt screen）；宽度缓存与监控是顺手小钱；alt buffer 虚拟列表大投入可作为不依赖终端能力的备选模式后置。
+**状态（2026-12）**：第 1 项（布局模式开关）与第 2 项（`<Static>` 定型分治）已落地，对应 `document`/`inline`；`alternate` 已存在但仍是视口切片，**第 5 项（alt buffer 虚拟列表）未落地**，也没有应用内 transcript 搜索/滚动条。第 3、4 项已落地（宽度缓存、慢帧监控）。
+
+**结论（2026-12 复核）**：`<Static>` 分治与布局模式开关已经落地，flow 布局拿到了原生 scrollback 深度；宽度缓存与慢帧监控也已落地。当前真正的缺口集中在 `alternate`：它仍依赖"全量投影 + 视口切片"，没有 `VirtualizedList`/滚动条，也没有应用内搜索，且退出即失历史。若要把它做成不依赖终端 scrollback 的等价选项，仍需要 §3.4 那笔大投入。
 
 ## 5. main 分支源码复核（2026-11，codeload tarball 实测）
 

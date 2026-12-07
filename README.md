@@ -20,7 +20,7 @@ model control:
 - **Gemini-style themes & highlighting** — a first-run theme dialog, 19 ported
   palettes, a `/theme` command, startup-dialog policy, and theme-driven syntax
   highlighting for fenced code with zero dependencies.
-- **Richer terminal controls** — an Effort slider, inline/document layout modes,
+- **Richer terminal controls** — an Effort slider, document/inline/alternate layout modes,
   a performance monitor, resize refresh, and `Ctrl+L` clear in the Ink TUI.
 - **Per-role subagent models** — pin a different model for each subagent role in
   a single conversation with `/model-role`, with full connections persisted in
@@ -238,6 +238,8 @@ settings are optional; a live run needs a credential for the selected provider.
 | `MINI_AGENT_TUI_SAME_ACTION_LIMIT` | no | `3` repetitions |
 | `MINI_AGENT_TUI_NO_PROGRESS_LIMIT` | no | `6` turns |
 | `MINI_AGENT_TUI_EMERGENCY_ITERATION_CAP` | no | `2000` (safety fallback) |
+| `MINI_AGENT_TUI_LAYOUT` | no | `document`; also `inline` or `alternate` |
+| `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` | no | `0` for `document`/`inline`; `2000` for `alternate` |
 | `MINI_AGENT_GLOBAL_TOKEN_BUDGET` | no | unlimited; shared by parent and nested subagents |
 | `MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` | no | unlimited; applies across overlapping batches |
 | `MINI_AGENT_GOAL_WORKER_LIMIT` | no | unlimited; maximum detached persistent-goal workers (`0` disables the cap) |
@@ -1119,9 +1121,27 @@ session persistence.
 
 Recent terminal additions include a first-run `/theme` dialog with 19 ported
 palettes and live highlight preview, theme-driven syntax highlighting for
-fenced code (zero dependencies), an Effort slider (`/effort`), inline and
-document scrollback layouts, a performance monitor, resize refresh, and `Ctrl+L`
-clear. The startup dialog policy is controlled by `MINI_AGENT_THEME_PROMPT`
+fenced code (zero dependencies), an Effort slider (`/effort`), document/inline/
+alternate layouts, a performance monitor, resize refresh, and `Ctrl+L` clear.
+The layout is selected once at startup with `MINI_AGENT_TUI_LAYOUT`:
+
+- `document` (default) streams finished rows into the terminal's native
+  scrollback and keeps the whole conversation scrollable after exit.
+- `inline` does the same at message granularity, with the live tail in a
+  bottom-anchored frame.
+- `alternate` runs the whole UI in the alternate screen buffer. It keeps the
+  shell's scrollback clean, but **nothing from the session survives exit** —
+  the terminal cannot scroll, search, or copy it afterwards. Scrolling is
+  in-app (mouse wheel / `PgUp`/`PgDn`), and `/search <text>` finds text in the
+  in-memory transcript (older turns moved out of the window are not searchable).
+  Because it cannot lean on the terminal's scrollback, the in-memory
+  transcript keeps a window of about 2000 messages by default (plus the
+  session's first prompt)
+  (`MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` overrides this; `0` disables the cap).
+  Use it only when the terminal has no usable scrollback; it is also the
+  automatic fallback for `TERM` values such as `dumb` or `linux`.
+
+The startup dialog policy is controlled by `MINI_AGENT_THEME_PROMPT`
 (`always` / `first-run` / `never`); the selected palette and effort level persist
 across restarts. On a first run, the theme picker owns keyboard input until you
 commit with `Enter` or dismiss it with `Esc`: ordinary typing is intentionally
@@ -1141,12 +1161,13 @@ overrides. Sessions are persisted under the shared `AGENT_DATA_DIR` root and
 restore history, tool results, Todo/Plan state, permission mode, and model
 settings on the next start. The Ink interface follows the Claude Code-style
 conversation layout.
-The fullscreen transcript retains the complete conversation and scrolls it
-without dropping older messages. `↑/↓` scroll by a few rows, `PgUp`/`PgDn`
-scroll by a page, `Ctrl+↑/↓` scroll by one row, the mouse wheel scrolls, and
-`Ctrl+G` returns to the latest message. In a multiline draft, `↑/↓` first move
-the text cursor and scroll the transcript only after reaching the first or last
-line.
+In the `alternate` layout the in-app transcript keeps the conversation within
+the in-memory cap (about 2000 messages plus the session origin by default) and scrolls it without re-rendering
+dropped rows, but that history lives only in the alternate screen buffer and
+disappears on exit. `↑/↓` scroll by a few rows, `PgUp`/`PgDn` scroll by a page,
+`Ctrl+↑/↓` scroll by one row, the mouse wheel scrolls, and `Ctrl+G` returns to
+the latest message. In a multiline draft, `↑/↓` first move the text cursor and
+scroll the transcript only after reaching the first or last line.
 TUI runs use `AgentRunPolicy` by default. Token, time, tool and write budgets,
 context compaction, repeated-action detection, and no-progress detection can
 pause a run while preserving its partial history. The task summary reports the
