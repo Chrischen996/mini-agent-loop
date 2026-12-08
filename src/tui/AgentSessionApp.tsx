@@ -29,7 +29,8 @@ import { useSessionLayout } from "./hooks/useSessionLayout.ts";
 import { SubagentEventRouter } from "./subagent-event-router.ts";
 import { launchBackgroundResearchTask } from "./background-task-launch.ts";
 import { usePromptQueue } from "./hooks/usePromptQueue.ts";
-import { buildTodosRunExecutors } from "./todos-run-executors.ts";
+import { useBgManager } from "./hooks/useBgManager.ts";
+import { useTodosRunExecutors } from "./hooks/useTodosRunExecutors.ts";
 import { buildSubagentToolsDeps } from "./subagent-tools-deps.ts";
 import { buildTodosRunContext, resolveTodosRunArgs } from "./todos-run-context.ts";
 import { MessageFeed } from "./components/MessageFeed.tsx";
@@ -60,7 +61,7 @@ import { loadVisionConfigFromEnv } from "../preprocessors/index.ts";
 import { createAllTools, createTools } from "../tools/index.ts";
 import { type Tool } from "../tools/types.ts";
 import type { AgentMessage, MessageContent } from "../types.ts";
-import type { ImageAttachment } from "./state.ts";
+import type { ImageAttachment, PendingTodoRunPlan } from "./state.ts";
 import { loadAutoSubagentOptionsFromEnv } from "../subagent/index.ts";
 import { SubagentTaskRegistry } from "../subagent/task-registry.ts";
 import type { SubagentEvent } from "../subagent/types.ts";
@@ -94,7 +95,6 @@ import { useTodoRunConfirmation } from "./features/todo-run-confirm/index.ts";
 import { useBgTaskBadge } from "./features/bg-task-badge/index.ts";
 import { useModelPickerDeleteConfigured } from "./features/model-profile/index.ts";
 import { useDiagnosticsNoticeSink } from "./features/diagnostics/index.ts";
-import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
 import { GitWorkflow } from "../git/workflow.ts";
 import { BgTaskLivePanel } from "./components/BgTaskLivePanel.tsx";
 import { TasksPane } from "./components/TasksPane.tsx";
@@ -113,7 +113,7 @@ import { consumeEarlyInput } from "./early-input.ts";
 import { PromptArea } from "./components/PromptArea.tsx";
 import { sanitizeInput, shouldAcceptAutocompleteOnEnter, type AcMode } from "./input-utils.ts";
 import { loadPlanDocument } from "../plan/index.ts";
-import { runTodos, todosRunExecutors, type TodosRunExecutors } from "./tui-core/command-runners.ts";
+import { runTodos, todosRunExecutors } from "./tui-core/command-runners.ts";
 import { discoverWorkspaceSkills, loadSkillNamesFromEnv } from "../skills/index.ts";
 
 import { Overlays } from "./components/Overlays.tsx";
@@ -198,44 +198,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     if (agentToolsForCwd) agentToolsRef.current = agentToolsForCwd(cwd);
   }, [cwd, allToolsForCwd, agentToolsForCwd]);
 
-  // Lazy background-task manager for the /bg-tasks slash command. Created on
-  // first use so TUI startup is not blocked when tmux is unavailable.
-  const bgManagerRef = useRef<BgTaskManager | null | "unavailable">(null);
-  const bgManagerOwnedRef = useRef(false);
-  useEffect(() => {
-    const manager = bgManagerRef.current;
-    if (manager && manager !== "unavailable" && bgManagerOwnedRef.current) manager.dispose();
-    bgManagerRef.current = null;
-    bgManagerOwnedRef.current = false;
-  }, [cwd, bgManagerForCwd]);
-  const getBgManager = useCallback((): BgTaskManager | null => {
-    if (bgManagerRef.current === "unavailable") return null;
-    if (bgManagerRef.current) return bgManagerRef.current;
-    if (bgManagerForCwd) {
-      const manager = bgManagerForCwd(cwd);
-      bgManagerRef.current = manager ?? "unavailable";
-      return manager ?? null;
-    }
-    const bgEnabled = process.env.MINI_AGENT_BG_TASKS !== "0" && process.env.MINI_AGENT_BG_TASKS !== "false";
-    if (!bgEnabled) {
-      bgManagerRef.current = "unavailable";
-      return null;
-    }
-    try {
-      const instanceId = stableBgTaskInstanceId(cwd);
-      bgManagerRef.current = new BgTaskManager(cwd, instanceId);
-      bgManagerOwnedRef.current = true;
-      return bgManagerRef.current;
-    } catch {
-      bgManagerRef.current = "unavailable";
-      return null;
-    }
-  }, [cwd, bgManagerForCwd]);
+  // Lazy manager: creation is deferred so startup is not blocked when tmux is unavailable.
+  const { get: getBgManager, dispose: disposeBgManager } = useBgManager({ cwd, bgManagerForCwd });
   // Badge polling lives in its feature module (see src/tui/features/).
   const { count: bgTaskCount, refresh: refreshBgTaskCount } = useBgTaskBadge(getBgManager);
   const [bgPanelOpen, setBgPanelOpen] = useState(false);
-  const [pendingTodoRunPlan, setPendingTodoRunPlan] = useState<import("./state.ts").PendingTodoRunPlan | undefined>(undefined);
-  const confirmedTodoRunRef = useRef<import("./state.ts").PendingTodoRunPlan | undefined>(undefined);
+  const [pendingTodoRunPlan, setPendingTodoRunPlan] = useState<PendingTodoRunPlan | undefined>(undefined);
+  const confirmedTodoRunRef = useRef<PendingTodoRunPlan | undefined>(undefined);
   // Create the subagent tool — dispatches SubagentEvents to the TUI reducer
   const subagentFactory = useLazyRef(() => new SubagentToolsFactory()).current;
   const subagentTaskRegistry = useLazyRef(() => new SubagentTaskRegistry(projectCwd)).current;
@@ -272,20 +241,12 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   }, [llm, vision, subagentTaskRegistry, projectCwd, sessionConcurrencyLimit]);
 
   // Executors for `/tasks run --parallel` (subagent + background tasks).
-  const todosExecutorsRef = useRef<TodosRunExecutors | null>(null);
-  const getTodosRunExecutors = useCallback((): TodosRunExecutors => {
-    if (todosExecutorsRef.current) return todosExecutorsRef.current;
-    todosExecutorsRef.current = buildTodosRunExecutors(
-      {
-        getBgManager,
-        getSessionId: () => conversationIdRef.current,
-        subagentFactory,
-        getTools: () => getSubagentTools(llmRef.current),
-      },
-      todosRunExecutors,
-    );
-    return todosExecutorsRef.current;
-  }, [getBgManager, getSubagentTools, subagentFactory]);
+  const getTodosRunExecutors = useTodosRunExecutors({
+    getBgManager,
+    getSessionId: () => conversationIdRef.current,
+    subagentFactory,
+    getTools: () => getSubagentTools(llmRef.current),
+  });
 
   // The transcript offload cap is a per-session policy: alternate has no
   // native scrollback, so it keeps a bounded in-memory window by default.
@@ -453,10 +414,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   useEffect(() => () => {
     abortControllerRef.current.abort("session_unmounted");
     // The background-task manager owns fs watchers and child-process pipes.
-    // Only the cwd-change effect above disposed it, so a plain unmount left
-    // them open and kept the process alive.
-    const manager = bgManagerRef.current;
-    if (manager && manager !== "unavailable" && bgManagerOwnedRef.current) manager.dispose();
+    // The hook disposes on cwd change; a plain unmount needs the same cleanup.
+    disposeBgManager();
   }, []);
   const historyRef = useRef<AgentMessage[]>(createTuiAgentHistory("plan", systemPromptContext));
   const activeTodosRef = useRef(state.todoItems);

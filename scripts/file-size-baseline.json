@@ -7,7 +7,7 @@
     },
     {
       "path": "src/tui/AgentSessionApp.tsx",
-      "lines": 2007
+      "lines": 2005
     },
     {
       "path": "src/subagent/tool.ts",
@@ -38,16 +38,12 @@
       "lines": 1214
     },
     {
-      "path": "src/tui/state.ts",
-      "lines": 1124
-    },
-    {
       "path": "src/pi-ai/api/bedrock-converse-stream.ts",
       "lines": 1109
     },
     {
       "path": "src/bg-tasks/manager.ts",
-      "lines": 1058
+      "lines": 1004
     }
   ]
 }

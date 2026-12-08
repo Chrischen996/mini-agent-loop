@@ -15,53 +15,35 @@ export function stableBgTaskInstanceId(projectCwd: string): string {
   return `project_${createHash("sha256").update(projectCwd).digest("hex").slice(0, 20)}`;
 }
 
-export interface BgTaskSummary {
-  taskId: string;
-  name: string;
-  command: string;
-  cwd: string;
-  status: string;
-  createdAt: string;
-  startedAt?: string;
-  endedAt?: string;
-  durationMs?: number;
-  exitCode?: number | null;
-  signal?: string | null;
-  ownedByCurrentInstance: boolean;
-  sessionName: string;
-  socketName: string;
-  logPath: string;
-  backend: BgBackendKind;
-  pid?: number;
-  attachCommand?: string;
-  reason?: string;
-  tags?: string[];
-  ownerSessionId?: string;
-}
+// Public shapes live in ./types.ts; re-exported for existing imports.
+export type {
+  BgTaskSummary,
+  LogChunk,
+  LogSearchOptions,
+  LogSearchResult,
+  ReplayInput,
+  SendTaskInput,
+  SnapshotInput,
+  StartTaskInput,
+  WaitResult,
+} from "./types.js";
+import type {
+  BgTaskSummary,
+  LogChunk,
+  LogSearchOptions,
+  LogSearchResult,
+  ReplayInput,
+  SendTaskInput,
+  SnapshotInput,
+  StartTaskInput,
+  WaitResult,
+} from "./types.js";
 
-export interface LogChunk {
-  taskId: string;
-  text: string;
-  offset: number;
-  nextOffset: number;
-  endOfLog: boolean;
-}
-
-export interface LogSearchOptions {
-  search?: string;
-  context?: number;
-  level?: "debug" | "info" | "warn" | "error";
-  reverse?: boolean;
-  /** Maximum number of matches returned before `truncated` becomes true. */
-  maxMatches?: number;
-}
-
-export interface LogSearchResult {
-  taskId: string;
-  matches: string[];
-  matchCount: number;
-  truncated: boolean;
-}
+type CompletionSubscription = {
+  listener: (task: BgTaskSummary) => void;
+  sessionId?: string;
+  isActive: () => boolean;
+};
 
 const MAX_SEARCH_MATCHES = 200;
 
@@ -92,51 +74,6 @@ function taskListCacheMs(): number {
   const raw = Number(process.env.MINI_AGENT_BG_LIST_CACHE_MS);
   return Number.isSafeInteger(raw) && raw >= 0 ? raw : DEFAULT_TASK_LIST_CACHE_MS;
 }
-
-export interface StartTaskInput {
-  command?: string;
-  template?: string;
-  cwd?: string;
-  name?: string;
-  timeoutSeconds?: number;
-  depends_on?: string[];
-  strategy?: "all" | "any";
-  tags?: string[];
-  priority?: "high" | "normal" | "low";
-  maxConcurrent?: number;
-  cpuLimit?: number;
-  memoryLimit?: string;
-  notifyOnCompletion?: boolean;
-  ownerSessionId?: string;
-}
-
-export interface SnapshotInput {
-  taskId: string;
-  include?: string[];
-}
-
-export interface ReplayInput {
-  snapshot: string;
-}
-
-export interface SendTaskInput {
-  text?: string;
-  enter?: boolean;
-  key?: "ctrl_c" | "ctrl_d" | "ctrl_z" | "up" | "down" | "left" | "right";
-}
-
-export interface WaitResult {
-  mode: "any" | "all";
-  completed: BgTaskSummary[];
-  pending: string[];
-  timedOut: boolean;
-}
-
-type CompletionSubscription = {
-  listener: (task: BgTaskSummary) => void;
-  sessionId?: string;
-  isActive: () => boolean;
-};
 
 function isTerminalStatus(status: string): boolean {
   return !["starting", "running", "unknown"].includes(status);
