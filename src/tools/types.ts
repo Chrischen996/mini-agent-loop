@@ -7,6 +7,8 @@ export type ToolResult = {
   /** Text and/or image parts (string still allowed). */
   content: MessageContent;
   isError?: boolean;
+  /** Machine-readable outcome for tool consumers; content remains the model-facing explanation. */
+  structuredContent?: Record<string, unknown>;
   /** Present when the tool completed but the result is incomplete or truncated. */
   partial?: boolean;
   files?: FileArtifact[];

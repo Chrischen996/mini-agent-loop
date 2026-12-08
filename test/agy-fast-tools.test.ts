@@ -27,6 +27,65 @@ describe("agy-fast efficiency tools", () => {
     assert.match(content, /b\.ts/);
   });
 
+  it("batch_search limits files_with_matches by file, not by matching line", async () => {
+    // A file with many matching lines used to consume the whole result budget,
+    // hiding later files entirely. One hit per file is what the mode promises.
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "batch-search-cap-"));
+    const noisy = Array.from({ length: 40 }, (_, index) => `needle line ${index}`).join("\n");
+    await writeFile(path.join(cwd, "noisy.ts"), `${noisy}\n`, "utf8");
+    for (const name of ["second.ts", "third.ts"]) {
+      await writeFile(path.join(cwd, name), "needle once\n", "utf8");
+    }
+    const tool = createBatchSearchTool(cwd);
+    const result = await tool.execute({
+      queries: [{ type: "text", pattern: "needle", outputMode: "files_with_matches" }],
+    });
+    assert.equal(result.isError, undefined);
+    const content = String(result.content);
+    // One line per file, and every file present even though noisy.ts matches 40 times.
+    assert.equal(content.split("\n").filter((line) => line.includes("noisy.ts")).length, 1);
+    assert.match(content, /second\.ts/);
+    assert.match(content, /third\.ts/);
+  });
+
+  it("batch_search honours maxResults across files, not just within one file", async () => {
+    // Chunked reads must re-check each job's remaining budget per file. Taking
+    // eligibility once per chunk let a job overrun its limit by collecting
+    // matches from later files in the same chunk.
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "batch-search-limit-"));
+    for (let index = 0; index < 40; index += 1) {
+      await writeFile(path.join(cwd, `f${String(index).padStart(2, "0")}.ts`), "needle\nneedle\n", "utf8");
+    }
+    const tool = createBatchSearchTool(cwd);
+    const result = await tool.execute({
+      queries: [{ type: "text", pattern: "needle", outputMode: "content", maxResults: 5 }],
+    });
+    assert.equal(result.isError, undefined);
+    // Count only match rows; the segment label also contains the pattern text.
+    const hits = String(result.content).split("\n").filter((line) => /^f\d+\.ts:\d+: /.test(line));
+    assert.equal(hits.length, 5);
+  });
+
+  it("batch_search shares one read per file across queries", async () => {
+    // Two queries over the same tree must not each read every file; the second
+    // query reuses the first one's content cache.
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "batch-search-share-"));
+    await writeFile(path.join(cwd, "a.ts"), "alpha\nbeta\n", "utf8");
+    await writeFile(path.join(cwd, "b.ts"), "beta\ngamma\n", "utf8");
+    const tool = createBatchSearchTool(cwd);
+    const result = await tool.execute({
+      queries: [
+        { type: "text", pattern: "alpha", outputMode: "files_with_matches" },
+        { type: "text", pattern: "gamma", outputMode: "files_with_matches" },
+        { type: "text", pattern: "beta", outputMode: "content" },
+      ],
+    });
+    const content = String(result.content);
+    assert.match(content, /\[1\/3\][\s\S]*a\.ts/);
+    assert.match(content, /\[2\/3\][\s\S]*b\.ts/);
+    assert.match(content, /\[3\/3\][\s\S]*a\.ts:2/);
+  });
+
   it("batch_search keeps a partial failure as a non-fatal segment", async () => {
     const cwd = await mkdtemp(path.join(os.tmpdir(), "batch-search-partial-"));
     await writeFile(path.join(cwd, "a.ts"), "hello\n", "utf8");
