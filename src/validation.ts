@@ -19,6 +19,13 @@ export type ValidationStep = {
   startedAt: number;
   finishedAt: number;
   ok: boolean;
+  /**
+   * Set when the step was skipped only because the workspace has no such
+   * script. The legacy `steps` path omits these from the report entirely and
+   * leaves `ok` true; recording the reason here lets the task path agree
+   * instead of reporting a healthy project as broken.
+   */
+  notConfigured?: boolean;
   exitCode?: number;
   output: string;
 };
@@ -40,10 +47,16 @@ export type ValidationOptions = {
   signal?: AbortSignal;
 };
 
-function packageManager(workspace: string): string {
-  // npm is available with Node installations and can run the package scripts
-  // regardless of whether the repository also keeps a pnpm/yarn lockfile.
-  return "npm";
+function packageManager(): string {
+  // `spawn` without a shell cannot resolve the `.cmd` shim on Windows, so the
+  // bare name fails with ENOENT there. This mirrors the npx handling in
+  // orchestration/pipeline/orchestrator.ts.
+  return process.platform === "win32" ? "npm.cmd" : "npm";
+}
+
+/** Exposed for tests: the binary a validation task spawns. */
+export function validationCommand(): string {
+  return packageManager();
 }
 
 async function scripts(workspace: string): Promise<Record<string, string>> {
@@ -58,7 +71,7 @@ export async function runValidation(options: ValidationOptions): Promise<Validat
   const startedAt = Date.now();
   const available = await scripts(options.workspace);
   const requested = options.steps ?? ["test", "typecheck", "build"];
-  const manager = packageManager(options.workspace);
+  const manager = packageManager();
   const steps: ValidationStep[] = [];
   for (const name of requested) {
     if (options.signal?.aborted) throw options.signal.reason ?? new Error("Validation aborted");
@@ -142,8 +155,8 @@ async function runTaskValidation(options: ValidationOptions): Promise<Validation
   const resources = new Set<string>();
   const limit = options.concurrency ?? 1;
   const maxBytes = options.maxOutputBytes ?? 256 * 1024;
-  function settle(task: ValidationTask, status: ValidationStatus, output: string, start = Date.now(), exitCode?: number): void {
-    results.set(task.id, { id: task.id, name: task.step, status, command: "npm", args: ["run", task.step, "--if-present"], startedAt: start, finishedAt: Date.now(), ok: status === "passed", exitCode, output });
+  function settle(task: ValidationTask, status: ValidationStatus, output: string, start = Date.now(), exitCode?: number, notConfigured = false): void {
+    results.set(task.id, { id: task.id, name: task.step, status, command: packageManager(), args: ["run", task.step, "--if-present"], startedAt: start, finishedAt: Date.now(), ok: status === "passed", ...(notConfigured ? { notConfigured } : {}), exitCode, output });
     pending.delete(task.id);
   }
   async function execute(task: ValidationTask): Promise<void> {
@@ -163,7 +176,7 @@ async function runTaskValidation(options: ValidationOptions): Promise<Validation
       const deps = task.dependsOn ?? [];
       if (deps.some(id => results.has(id) && !results.get(id)!.ok)) { settle(task, "skipped", "Dependency did not pass"); continue; }
       if (!deps.every(id => results.has(id))) continue;
-      if (!available[task.step]) { settle(task, "skipped", `No ${task.step} script configured`); continue; }
+      if (!available[task.step]) { settle(task, "skipped", `No ${task.step} script configured`, Date.now(), undefined, true); continue; }
       if (running.size >= limit || (task.resourceGroup && resources.has(task.resourceGroup))) continue;
       pending.delete(task.id);
       if (task.resourceGroup) resources.add(task.resourceGroup);
@@ -172,14 +185,18 @@ async function runTaskValidation(options: ValidationOptions): Promise<Validation
     if (running.size) await Promise.race(running.values());
   }
   const steps = tasks.map(task => results.get(task.id)!);
-  return { workspace: options.workspace, ok: steps.every(step => step.ok), steps, startedAt, finishedAt: Date.now() };
+  // A missing script is not a failure: the legacy `steps` path drops such steps
+  // and stays ok, and a project with only `test` configured must not look broken
+  // because `build` was also requested. A dependency-driven skip still counts
+  // against the run, since something upstream actually failed.
+  return { workspace: options.workspace, ok: steps.every(step => step.ok || step.notConfigured === true), steps, startedAt, finishedAt: Date.now() };
 }
 
 
 /** Wait for close (not just error) so locks remain held until stdio is closed. */
 function executeTaskProcess(options: ValidationOptions, step: ValidationStepName, maxBytes: number): Promise<{ status: ValidationStatus; output: string; exitCode?: number }> {
   return new Promise(resolve => {
-    const child = spawn("npm", ["run", step, "--if-present"], {
+    const child = spawn(packageManager(), ["run", step, "--if-present"], {
       cwd: options.workspace, detached: process.platform !== "win32", windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: process.env.CI ?? "1" },
     });
