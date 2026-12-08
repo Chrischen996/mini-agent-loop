@@ -319,8 +319,8 @@ describe("document layout renderer (flow pipeline)", () => {
 });
 
 describe("resolveTuiLayoutMode", () => {
-  it("accepts document aliases and keeps document the default", () => {
-    assert.equal(resolveTuiLayoutMode({}), "document");
+  it("accepts document aliases and keeps alternate the default", () => {
+    assert.equal(resolveTuiLayoutMode({}), "alternate");
     for (const raw of ["document", "doc", "flow", "INSERT"]) {
       assert.equal(resolveTuiLayoutMode({ MINI_AGENT_TUI_LAYOUT: raw }), "document");
     }

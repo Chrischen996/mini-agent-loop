@@ -1131,11 +1131,11 @@ fenced code (zero dependencies), an Effort slider (`/effort`), document/inline/
 alternate layouts, a performance monitor, resize refresh, and `Ctrl+L` clear.
 The layout is selected once at startup with `MINI_AGENT_TUI_LAYOUT`:
 
-- `document` (default) streams finished rows into the terminal's native
+- `document` streams finished rows into the terminal's native
   scrollback and keeps the whole conversation scrollable after exit.
 - `inline` does the same at message granularity, with the live tail in a
   bottom-anchored frame.
-- `alternate` runs the whole UI in the alternate screen buffer. It keeps the
+- `alternate` (default) runs the whole UI in the alternate screen buffer. It keeps the
   shell's scrollback clean, but **nothing from the session survives exit** —
   the terminal cannot scroll, search, or copy it afterwards. Scrolling is
   in-app (mouse wheel / `PgUp`/`PgDn`), and `/search <text>` finds text in the
@@ -1144,8 +1144,8 @@ The layout is selected once at startup with `MINI_AGENT_TUI_LAYOUT`:
   transcript keeps a window of about 2000 messages by default (plus the
   session's first prompt)
   (`MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` overrides this; `0` disables the cap).
-  Use it only when the terminal has no usable scrollback; it is also the
-  automatic fallback for `TERM` values such as `dumb` or `linux`.
+  It provides in-app scrolling even when the terminal has no usable scrollback
+  (`TERM` values such as `dumb` or `linux`).
 
 The startup dialog policy is controlled by `MINI_AGENT_THEME_PROMPT`
 (`always` / `first-run` / `never`); the selected palette and effort level persist

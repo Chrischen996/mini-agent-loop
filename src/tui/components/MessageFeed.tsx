@@ -58,6 +58,7 @@ const PhysicalRowText = React.memo(function PhysicalRowText({ row, marker }: { r
       </Text>
     );
   }
+  const content = marker + row.text;
   return (
     <Text
       color={rowColor(row)}
@@ -66,7 +67,7 @@ const PhysicalRowText = React.memo(function PhysicalRowText({ row, marker }: { r
       italic={row.italic}
       wrap="truncate-end"
     >
-      {marker}{row.text}
+      {content === "" ? " " : content}
     </Text>
   );
 });

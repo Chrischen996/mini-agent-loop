@@ -1,7 +1,7 @@
 /**
  * Terminal layout mode for the TUI frame.
  *
- * - `document` (default): full document-flow (aider / Codex-insert style) —
+ * - `document`: full document-flow (aider / Codex-insert style) —
  *   nothing is pinned. Completed streaming lines append into the terminal
  *   stream as their newlines arrive (only open tables wait), the dynamic
  *   frame is just the growing tail + composer, and the whole conversation —
@@ -12,7 +12,7 @@
  *   completed tool_call; subagent cards stay dynamic) is emitted via the
  *   renderer's `emitStaticBurst`; the live tail renders inside the frame.
  *   Choose with `MINI_AGENT_TUI_LAYOUT=inline`.
- * - `alternate`: the whole UI runs in the alternate screen buffer
+ * - `alternate` (default): the whole UI runs in the alternate screen buffer
  *   (`ESC[?1049h`). Nothing leaks into scrollback (clean exit), and the app
  *   owns scrolling via mouse tracking + PageUp/PageDown. Roll back to the
  *   pre-static-split behavior with `MINI_AGENT_TUI_LAYOUT=alternate`.
@@ -48,7 +48,7 @@ export type TuiLayoutMode = "inline" | "alternate" | "document";
 export const TUI_LAYOUT_ENV = "MINI_AGENT_TUI_LAYOUT";
 
 /** The layout used when the env override is absent or invalid. */
-export const DEFAULT_TUI_LAYOUT_MODE: TuiLayoutMode = "document";
+export const DEFAULT_TUI_LAYOUT_MODE: TuiLayoutMode = "alternate";
 
 /**
  * `TERM` values whose terminal cannot retain rows that scroll off screen, so
@@ -101,7 +101,7 @@ export function resolveTuiLayout(
   // is worse than a suboptimal layout.
   if (parseLayoutValue(env[TUI_LAYOUT_ENV]) !== undefined) return { mode: requested };
   const term = (env.TERM ?? "").trim().toLowerCase();
-  if (term !== "" && NO_SCROLLBACK_TERMS.has(term)) {
+  if (requested !== "alternate" && term !== "" && NO_SCROLLBACK_TERMS.has(term)) {
     return {
       mode: "alternate",
       fallback: {

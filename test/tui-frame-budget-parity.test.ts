@@ -25,6 +25,9 @@ import { TUI_BRAND_HEADER_HEIGHT } from "../src/tui/brand.ts";
 import { Header } from "../src/tui/components/Header.tsx";
 import { PromptInput } from "../src/tui/components/PromptInput.tsx";
 import { getWelcomeHeaderHeight } from "../src/tui/welcome-panel.ts";
+import { Box } from "ink";
+import { MessageFeed } from "../src/tui/components/MessageFeed.tsx";
+import type { ChatMessage } from "../src/tui/state.ts";
 
 let render: typeof import("ink-testing-library").render | undefined;
 try {
@@ -112,5 +115,52 @@ describe("frame budget parity with rendered chrome", () => {
     const height = getMessageFeedHeight({ termRows: 40, hasInputBorder: true, inputRows: 1 });
     const chrome = TUI_BRAND_HEADER_HEIGHT + 1 + 2 + STATUS_BAR_ROWS;
     assert.equal(height, 40 - 1 - chrome, "feed + header + input border + prompt + status bar == viewport");
+  });
+
+  it("gap rows in MessageFeed paint 1 row each instead of collapsing to zero", async () => {
+    // messagePhysicalRows prepends a blank gap row (text: "") before each
+    // message. Ink's measureText returns height 0 for an empty string, so
+    // <Text>{""}</Text> occupies no rows. The flexGrow spacer then absorbs
+    // the shortfall, leaving a blank band whose position shifts with scroll
+    // (top when pinned, bottom when scrolled). The fix renders a space for
+    // empty content so every gap row paints exactly 1 row.
+    const messages: ChatMessage[] = [
+      { kind: "assistant", text: "First" },
+      { kind: "assistant", text: "Second" },
+    ];
+    // 2 gap + 2 content = 4 rows. availableHeight=4, pinned → no spacer.
+    // Expected: row 1 = gap(space), row 2 = "First", row 3 = gap(space), row 4 = "Second"
+    const lines = await (async () => {
+      assert.ok(render, "ink-testing-library missing");
+      const view = render(
+        React.createElement(Box, { flexDirection: "column", height: 4, width: 80 },
+          React.createElement(MessageFeed, {
+            messages,
+            streamingText: "",
+            busy: false,
+            availableHeight: 4,
+            width: 80,
+            scrollOffset: 0,
+            showHistoryHints: false,
+          })),
+        { columns: 80, rows: 10 },
+      );
+      try {
+        await waitForRender();
+        const frame = (view.lastFrame() ?? "").split("\n");
+        if (frame.at(-1) === "") frame.pop();
+        return frame;
+      } finally {
+        view.unmount();
+        view.cleanup();
+      }
+    })();
+    const firstIdx = lines.findIndex((l) => l.includes("First"));
+    const secondIdx = lines.findIndex((l) => l.includes("Second"));
+    assert.ok(firstIdx >= 0, "\"First\" found in frame");
+    assert.ok(secondIdx >= 0, "\"Second\" found in frame");
+    // After the fix, "Second" is exactly 2 rows below "First" (gap + content).
+    // Before the fix the gap collapsed to 0 rows, so the distance was 1.
+    assert.equal(secondIdx - firstIdx, 2, "gap row between First and Second occupies 1 row");
   });
 });

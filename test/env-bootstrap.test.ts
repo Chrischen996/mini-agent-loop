@@ -26,9 +26,9 @@ describe("loadDotEnvFile", () => {
     const previous = process.env.MINI_AGENT_TUI_LAYOUT;
     delete process.env.MINI_AGENT_TUI_LAYOUT;
     try {
-      assert.equal(resolveTuiLayoutMode(), "document", "unset before the load");
-      loadDotEnvFile(writeEnvFile("MINI_AGENT_TUI_LAYOUT=alternate\n"));
-      assert.equal(resolveTuiLayoutMode(), "alternate", "visible after the load");
+      assert.equal(resolveTuiLayoutMode(), "alternate", "unset before the load");
+      loadDotEnvFile(writeEnvFile("MINI_AGENT_TUI_LAYOUT=document\n"));
+      assert.equal(resolveTuiLayoutMode(), "document", "visible after the load");
     } finally {
       if (previous === undefined) delete process.env.MINI_AGENT_TUI_LAYOUT;
       else process.env.MINI_AGENT_TUI_LAYOUT = previous;
