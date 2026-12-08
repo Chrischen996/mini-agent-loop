@@ -52,7 +52,15 @@
     "test:coverage": "c8 tsx --test --test-force-exit --test-timeout=120000 \"test/**/*.test.ts\"",
     "test:coverage:ci": "c8 --check-coverage tsx --test --test-force-exit --test-timeout=120000 \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "archive-tasks": "tsx scripts/archive-tasks.ts"
+    "archive-tasks": "tsx scripts/archive-tasks.ts",
+    "bench:tools": "tsx scripts/bench-agent-tools.ts --root .",
+    "bench:tools:json": "tsx scripts/bench-agent-tools.ts --root . --json",
+    "bench:baseline:prepare": "bash scripts/prepare-bench-baseline.sh",
+    "bench:tools:head": "tsx scripts/bench-agent-tools.ts --root .bench-head",
+    "bench:search:compare": "tsx scripts/compare-search.mts",
+    "bench:search": "tsx scripts/measure-batch.ts . 7",
+    "bench:edit": "tsx scripts/measure-edit.ts . 5",
+    "profile:tui": "tsx scripts/profile-tui-render.ts"
   },
   "engines": {
     "node": ">=22.19.0"

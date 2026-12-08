@@ -13,3 +13,6 @@ yarn.lock
 
 # Background-task runtime store (logs, pids, task state)
 .bg-tasks/
+
+# Before/after benchmark baseline (git archive of HEAD)
+.bench-head/
