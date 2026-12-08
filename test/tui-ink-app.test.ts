@@ -1566,11 +1566,20 @@ describe("the single Ink terminal", () => {
     const view = open();
     try {
       await submit(view, "/bg-tasks");
-      assert.match(view.lastFrame() ?? "", /fixture task/);
+      // The command also prints the fixture in a transcript notice, and the
+      // panel renders its instructions before its independent list read ends.
+      // Wait for the selected panel row before sending its action-menu key.
+      const selectedFixture = /▶[^\n]*bg_tui_f[^\n]*fixture task/;
+      for (let attempt = 0; attempt < 40 && !selectedFixture.test(view.lastFrame() ?? ""); attempt += 1) {
+        await waitForRender();
+      }
+      assert.match(view.lastFrame() ?? "", selectedFixture);
       assert.match(view.lastFrame() ?? "", /Select a task/);
 
       view.stdin.write("\r");
-      await waitForRender();
+      for (let attempt = 0; attempt < 40 && !(view.lastFrame() ?? "").includes("View recent logs"); attempt += 1) {
+        await waitForRender();
+      }
       const frame = view.lastFrame() ?? "";
       assert.match(frame, /View recent logs/);
       assert.match(frame, /Capture screen/);

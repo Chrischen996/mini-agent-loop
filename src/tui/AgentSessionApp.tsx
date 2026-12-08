@@ -27,6 +27,9 @@ import { useBackgroundWakeups } from "./hooks/useBackgroundWakeups.ts";
 import { useStreamBursts } from "./hooks/useStreamBursts.ts";
 import { useSessionLayout } from "./hooks/useSessionLayout.ts";
 import { SubagentEventRouter } from "./subagent-event-router.ts";
+import { launchBackgroundResearchTask } from "./background-task-launch.ts";
+import { usePromptQueue } from "./hooks/usePromptQueue.ts";
+import { buildTodosRunExecutors } from "./todos-run-executors.ts";
 import { buildSubagentToolsDeps } from "./subagent-tools-deps.ts";
 import { buildTodosRunContext, resolveTodosRunArgs } from "./todos-run-context.ts";
 import { MessageFeed } from "./components/MessageFeed.tsx";
@@ -272,16 +275,15 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   const todosExecutorsRef = useRef<TodosRunExecutors | null>(null);
   const getTodosRunExecutors = useCallback((): TodosRunExecutors => {
     if (todosExecutorsRef.current) return todosExecutorsRef.current;
-    todosExecutorsRef.current = todosRunExecutors({
-      getBgManager,
-      getSessionId: () => conversationIdRef.current,
-      subagentFactory: subagentFactory as unknown as
-        import("./subagent-tools-factory.ts").SubagentToolsFactoryDeps & {
-          getTools: (deps: import("./subagent-tools-factory.ts").SubagentToolsFactoryDeps) => Tool[];
-        },
-      getSubagentTools: () =>
-        getSubagentTools(llmRef.current).filter((t) => t.name === "subagent"),
-    });
+    todosExecutorsRef.current = buildTodosRunExecutors(
+      {
+        getBgManager,
+        getSessionId: () => conversationIdRef.current,
+        subagentFactory,
+        getTools: () => getSubagentTools(llmRef.current),
+      },
+      todosRunExecutors,
+    );
     return todosExecutorsRef.current;
   }, [getBgManager, getSubagentTools, subagentFactory]);
 
@@ -380,13 +382,14 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   const pendingImagesRef = useRef<ImageAttachment[]>([]);
   pendingImagesRef.current = state.pendingImages;
-  const promptQueueRef = useRef<string[]>([]);
+  // The prompt queue owns both its items and the "Queue n" badge count; the
+  // hook binds the badge through useSyncExternalStore.
+  const { promptQueue, queuedCount } = usePromptQueue();
   const diffFilesRef = useRef<string[]>([]);
   const [diffFileCandidates, setDiffFileCandidates] = useState<string[]>([]);
   const pendingSubagentPromptsRef = useRef(new Map<string, string[]>());
   const sendNowPendingRef = useRef(false);
   const sendNowWaitToolIdsRef = useRef(new Set<string>());
-  const [queuedCount, setQueuedCount] = useState(0);
   // The prompt text lives in an external store instead of component state:
   // a keystroke no longer re-renders the whole AgentSessionApp tree (feed,
   // status bar, overlays). The live text is subscribed *locally* by the leaf
@@ -406,8 +409,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   // injects into the running turn instead of waiting for it to end. Declared
   // after `setInput` because the steering buffer clears the prompt box.
   const steering = useSteering({
-    promptQueueRef,
-    setQueuedCount,
+    promptQueue,
     busy: state.busy,
     dispatch,
     setInput,
@@ -485,8 +487,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     dispatch,
     registry: subagentTaskRegistry,
     pendingSubagentPrompts: () => pendingSubagentPromptsRef.current,
-    promptQueue: () => promptQueueRef.current,
-    setQueuedCount,
+    promptQueue: () => promptQueue,
     submitPrompt: (text) => handleSubmitRef.current(text),
   });
   useEffect(() => {
@@ -894,9 +895,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     // independent submits would race into two overlapping turns. Unshift so
     // the resume runs before any completion prompt that arrived while the
     // card was waiting.
-    promptQueueRef.current.unshift(modeRequestContinuationPrompt(mode));
-    setQueuedCount(promptQueueRef.current.length);
-  }, [dispatch, getPermissionManager]);
+    promptQueue.unshift(modeRequestContinuationPrompt(mode));
+  }, [dispatch, getPermissionManager, promptQueue]);
 
   const resolveModeRequest = useCallback((decision: "switch" | "dismiss") => {
     const pending = stateRef.current.pendingModeRequest;
@@ -1182,15 +1182,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     if (!stateRef.current.busy) return false;
     const trimmed = text?.trim() ?? "";
     if (sendNowPendingRef.current) {
-      if (trimmed) promptQueueRef.current.push(trimmed);
-      setQueuedCount(promptQueueRef.current.length);
+      if (trimmed) promptQueue.push(trimmed);
       setInput("");
       return true;
     }
-    if (trimmed) promptQueueRef.current.unshift(trimmed);
-    else if (promptQueueRef.current.length === 0) return false;
+    if (trimmed) promptQueue.unshift(trimmed);
+    else if (promptQueue.isEmpty) return false;
 
-    setQueuedCount(promptQueueRef.current.length);
     setInput("");
     const activeController = abortRef.current;
     const manager = getBgManager();
@@ -1265,6 +1263,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     addPendingImageRef,
     handlePasteImageRef,
     runDirectToolRef,
+    // /bg <task>: the launch logic lives in background-task-launch.ts; this
+    // only binds the live model's tool set and the wake's session id.
+    launchBackgroundTask: (task: string) => launchBackgroundResearchTask(task, {
+      getTools: () => getSubagentTools(llmRef.current),
+      sessionId: () => conversationIdRef.current,
+      cwd,
+    }),
     runTodosCommand,
     selectModelRef,
     openProfileListRef,
@@ -1310,7 +1315,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       // payload shrinks each pass, so repeated `/now` prefixes terminate.
       return handleSubmitRef.current(steerSubmit.text);
     }
-    if (state.busy && !trimmed && promptQueueRef.current.length > 0) {
+    if (state.busy && !trimmed && !promptQueue.isEmpty) {
       sendNowWhileBusy();
       return;
     }
@@ -1394,20 +1399,18 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       // prompt so it executes when the current turn ends, with goal steering
       // attached, instead of aborting or overlapping the in-flight turn.
       if (goalKickoffPrompt !== undefined) {
-        promptQueueRef.current.push(goalKickoffPrompt);
-        setQueuedCount(promptQueueRef.current.length);
+        promptQueue.push(goalKickoffPrompt);
         dispatch({ type: "ADD_NOTICE", title: "Goal", text: "A turn is already running; the goal objective was queued and will start when it finishes." });
         setInput("");
         return;
       }
       if (trimmed) {
         const sendableWait = foregroundCommandWaiting || sendableWaitWaiting;
-        if (sendableWait && promptQueueRef.current.length === 0 && !sendNowPendingRef.current) {
+        if (sendableWait && promptQueue.isEmpty && !sendNowPendingRef.current) {
           sendNowWhileBusy(trimmed);
           return;
         }
-        promptQueueRef.current.push(trimmed);
-        setQueuedCount(promptQueueRef.current.length);
+        promptQueue.push(trimmed);
         setInput("");
       }
       return;
@@ -1595,9 +1598,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     getBgManager,
     refreshBgTaskCount,
     subagentTaskRegistry,
-    promptQueueRef,
+    promptQueue,
     pendingSubagentPromptsRef,
-    setQueuedCount,
     handleSubmit,
     handleSubmitRef,
     busy: state.busy,

@@ -95,6 +95,8 @@ export type CommandCascadeContext = {
   addPendingImageRef: (image: ImageAttachment) => boolean;
   handlePasteImageRef: () => Promise<boolean>;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** Launch a read-only background research sub-agent from `/bg <task>`. */
+  launchBackgroundTask?: (task: string) => Promise<{ taskId?: string; error?: string }>;
   runTodosCommand: (input: string, parsed: SlashCommand, confirmed?: boolean) => Promise<void>;
   selectModelRef: (reference: string, overrides?: ModelSwitchOverrides, options?: ModelSelectOptions) => void;
   openProfileListRef: (profileNames?: string[]) => Promise<unknown>;

@@ -26,7 +26,7 @@ import type { CommandCascadeContext, CascadeResult } from "./command-cascade.ts"
 import type { PlanOverrideResult } from "../plan-commands.ts";
 import { serializeTuiModelConfig } from "../model-isolation.ts";
 import { bgTaskStatusGlyph } from "../bg-task-status-color.ts";
-import { parseBackgroundTaskCommand, parseSlashCommand, parseUnknownSlashCommand } from "../slash-commands.ts";
+import { parseBackgroundTaskCommand, parseBackgroundSubagentCommand, parseSlashCommand, parseUnknownSlashCommand } from "../slash-commands.ts";
 import { parseInitCommand } from "../init-command.ts";
 import { parseTodoCommand, todoViewModeForCommand } from "../todo-commands.ts";
 import { parseCopyCommand } from "../copy-text.ts";
@@ -93,7 +93,35 @@ export const handleBackgroundCommands: CascadeHandler = async (ctx, trimmed) => 
     setBgPanelOpen,
     setTasksPaneOpen,
     setAcMode,
+    launchBackgroundTask,
   } = ctx;
+
+  // /bg <task> — run a read-only research sub-agent in the background. The
+  // result is delivered back into this session automatically by the existing
+  // completion auto-wake, so the foreground stays free the whole time.
+  const backgroundSubagent = parseBackgroundSubagentCommand(trimmed);
+  if (backgroundSubagent !== undefined) {
+    setInput("");
+    if (backgroundSubagent.task === null) {
+      dispatch({ type: "ADD_NOTICE", title: "Background task", text: "Usage: /bg <task> — run a read-only research task in the background; its result is delivered here when it finishes." });
+      return { handled: true };
+    }
+    if (!launchBackgroundTask) {
+      dispatch({ type: "ADD_NOTICE", title: "Background task", text: "Background sub-agents are unavailable in this session." });
+      return { handled: true };
+    }
+    const outcome = await launchBackgroundTask(backgroundSubagent.task);
+    if (outcome.error) {
+      dispatch({ type: "ADD_NOTICE", title: "Background task failed", text: outcome.error });
+    } else {
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Background task started",
+        text: `Running a read-only research task in the background; its result is delivered here automatically when it finishes. Track it in /tasks-pane, or stop it with subagent_kill.${outcome.taskId ? ` Task: ${outcome.taskId}.` : ""}`,
+      });
+    }
+    return { handled: true };
+  }
 
   const backgroundTaskCommand = parseBackgroundTaskCommand(trimmed);
   if (backgroundTaskCommand) {

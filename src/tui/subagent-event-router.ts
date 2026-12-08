@@ -19,6 +19,7 @@ import type { SubagentEvent } from "../subagent/types.ts";
 import type { SubagentTaskRegistry } from "../subagent/task-registry.ts";
 import { autoWakeEnabled } from "./subagent-prompts.ts";
 import { goalLoopActive, planSubagentCompletion, type BackgroundSubagentRecord } from "./subagent-event-route.ts";
+import { PromptQueue } from "./prompt-queue.ts";
 
 type Registry = Pick<SubagentTaskRegistry, "claimAutoWake" | "markAutoWakeDelivered">;
 
@@ -34,9 +35,7 @@ export type SubagentEventRouterDeps = {
   /** Cross-session completion-prompt queue (live read of the component's ref). */
   pendingSubagentPrompts: () => Map<string, string[]>;
   /** Local-session prompt queue (live read of the component's ref). */
-  promptQueue: () => string[];
-  /** Keep the queued-count badge in sync with the local prompt queue. */
-  setQueuedCount: (count: number) => void;
+  promptQueue: () => PromptQueue;
   /** Deliver a completion prompt into the local session now. */
   submitPrompt: (text: string) => Promise<void>;
 };
@@ -107,9 +106,7 @@ export class SubagentEventRouter {
         text: plan.notice.text,
       });
       if (plan.kind === "queue") {
-        const queue = this.deps.promptQueue();
-        queue.push(plan.prompt);
-        this.deps.setQueuedCount(queue.length);
+        this.deps.promptQueue().push(plan.prompt);
       } else {
         await registry.markAutoWakeDelivered(event.id, ownerSessionId);
         void this.deps.submitPrompt(plan.prompt);

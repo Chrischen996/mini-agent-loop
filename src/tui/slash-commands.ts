@@ -44,6 +44,20 @@ export function parseBackgroundTaskCommand(input: string): BackgroundTaskCommand
 }
 
 /**
+ * Parse `/bg <task>`: run a read-only research sub-agent in the background.
+ *
+ * `task` is `null` for a bare `/bg` (a usage hint, not an unknown command).
+ * The `(?=\s|$)` lookahead keeps `/bg-tasks …` (the tmux background-task
+ * command) from being swallowed by this prefix.
+ */
+export function parseBackgroundSubagentCommand(input: string): { task: string | null } | undefined {
+  const match = input.trim().match(/^\/bg(?=\s|$)([\s\S]*)$/i);
+  if (!match) return undefined;
+  const task = match[1]!.trim();
+  return { task: task || null };
+}
+
+/**
  * The single command catalog.
  *
  * The Ink UI and headless command helpers derive their palette, `/help`, and
@@ -81,6 +95,7 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: "context", usage: "/context", description: "Show context and token usage" },
   { name: "goal", usage: "/goal [<objective> | status | clear | pause | resume | complete]", description: "Set, inspect, or control a persistent thread goal" },
   { name: "now", usage: "/now <message>", description: "Send a follow-up into the running turn without cancelling it" },
+  { name: "bg", usage: "/bg <task>", description: "Run a read-only research task in the background; its result is delivered here when it finishes" },
   { name: "mcp", usage: "/mcp [server]", description: "Show MCP server status and tools" },
   { name: "plan", usage: "/plan [task]", description: "Generate an execution plan (plan mode)" },
   { name: "plan-show", usage: "/plan-show", description: "Show the current plan" },

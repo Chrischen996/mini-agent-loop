@@ -527,6 +527,55 @@ describe("runCommandCascade", () => {
     }
   });
 
+  it("shows a usage hint for a bare /bg", async () => {
+    const h = await makeHarness();
+    try {
+      const calls: string[] = [];
+      const ctx = { ...h.ctx, launchBackgroundTask: async (task: string) => { calls.push(task); return {}; } };
+      const result = await runCommandCascade(ctx, "/bg");
+      assert.equal(result.handled, true);
+      assert.match(h.notices()[0]?.text ?? "", /Usage: \/bg <task>/);
+      assert.equal(h.input(), "");
+      assert.deepEqual(calls, [], "a bare /bg must not start a task");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("starts a read-only background task through /bg <task>", async () => {
+    const h = await makeHarness();
+    try {
+      const calls: string[] = [];
+      const ctx = {
+        ...h.ctx,
+        launchBackgroundTask: async (task: string) => { calls.push(task); return { taskId: "sub_1234" }; },
+      };
+      const result = await runCommandCascade(ctx, "/bg explain the retry logic in src/llm");
+      assert.equal(result.handled, true);
+      assert.deepEqual(calls, ["explain the retry logic in src/llm"]);
+      const notice = h.notices()[0];
+      assert.equal(notice?.title, "Background task started");
+      assert.match(notice?.text ?? "", /sub_1234/);
+      assert.equal(h.input(), "");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("reports a failed /bg launch without starting a turn", async () => {
+    const h = await makeHarness();
+    try {
+      const ctx = { ...h.ctx, launchBackgroundTask: async () => ({ error: "The subagent tool is not available." }) };
+      const result = await runCommandCascade(ctx, "/bg do research");
+      assert.equal(result.handled, true);
+      const notice = h.notices()[0];
+      assert.equal(notice?.title, "Background task failed");
+      assert.match(notice?.text ?? "", /The subagent tool is not available/);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   it("reports ambiguous background-task references instead of guessing", async () => {
     const h = await makeHarness();
     try {

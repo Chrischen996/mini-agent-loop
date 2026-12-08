@@ -22,6 +22,7 @@ import {
   subagentWakeId,
 } from "../subagent-prompts.ts";
 import type { TuiAction, TuiState } from "../state.ts";
+import { PromptQueue } from "../prompt-queue.ts";
 
 export type BackgroundWakeupsOptions = {
   /** False for mounted-but-hidden sessions; they must not print or submit. */
@@ -33,10 +34,9 @@ export type BackgroundWakeupsOptions = {
   refreshBgTaskCount: () => Promise<void>;
   subagentTaskRegistry: SubagentTaskRegistry;
   /** Prompts waiting for the current turn to finish. */
-  promptQueueRef: MutableRefObject<string[]>;
+  promptQueue: PromptQueue;
   /** Completion prompts that belong to this session but arrived while busy. */
   pendingSubagentPromptsRef: MutableRefObject<Map<string, string[]>>;
-  setQueuedCount: (count: number) => void;
   /** Submit the next prompt (identity-stable; the component stores it in a ref). */
   handleSubmit: (text: string) => Promise<void>;
   handleSubmitRef: MutableRefObject<(text: string) => Promise<void>>;
@@ -75,9 +75,8 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
     getBgManager,
     refreshBgTaskCount,
     subagentTaskRegistry,
-    promptQueueRef,
+    promptQueue,
     pendingSubagentPromptsRef,
-    setQueuedCount,
     handleSubmit,
     handleSubmitRef,
     busy,
@@ -132,8 +131,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
           outputText,
         });
         if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion) {
-          promptQueueRef.current.push(completionPrompt);
-          setQueuedCount(promptQueueRef.current.length);
+          promptQueue.push(completionPrompt);
         } else {
           void handleSubmitRef.current(completionPrompt);
         }
@@ -147,7 +145,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
     };
     const unsubscribe = manager.onCompletion(onCompletion, conversationId, () => active);
     return unsubscribe;
-  }, [active, conversationId, dispatch, getBgManager, refreshBgTaskCount, stateRef, promptQueueRef, setQueuedCount, handleSubmitRef]);
+  }, [active, conversationId, dispatch, getBgManager, refreshBgTaskCount, stateRef, promptQueue, handleSubmitRef]);
 
   // ── 2. sub-agent completion (event + on-disk registry) ────────────────────
   useEffect(() => {
@@ -182,8 +180,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
           ].join("\n"),
         });
         if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion) {
-          promptQueueRef.current.push(prompt);
-          setQueuedCount(promptQueueRef.current.length);
+          promptQueue.push(prompt);
         } else {
           await subagentTaskRegistry.markAutoWakeDelivered(record.taskId, conversationId);
           void handleSubmitRef.current(prompt);
@@ -215,7 +212,7 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
       unsubscribe();
       if (wakeRefreshTimer !== undefined) clearTimeout(wakeRefreshTimer);
     };
-  }, [active, conversationId, dispatch, planStatus, planPhase, subagentTaskRegistry, stateRef, promptQueueRef, pendingSubagentPromptsRef, setQueuedCount, handleSubmitRef]);
+  }, [active, conversationId, dispatch, planStatus, planPhase, subagentTaskRegistry, stateRef, promptQueue, pendingSubagentPromptsRef, handleSubmitRef]);
 
   // ── 3. drain the prompt queue once the turn finishes ─────────────────────
   useEffect(() => {
@@ -224,14 +221,13 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
     if (busy || pendingPermission || pendingModeRequest || pendingQuestion) return;
     void (async () => {
       while (!stateRef.current.busy && !stateRef.current.pendingPermission && !stateRef.current.pendingModeRequest && !stateRef.current.pendingQuestion) {
-        let next = promptQueueRef.current.shift();
+        let next = promptQueue.shift();
         if (!next) {
           const pending = pendingSubagentPromptsRef.current.get(conversationId);
           next = pending?.shift();
           if (pending && pending.length === 0) pendingSubagentPromptsRef.current.delete(conversationId);
         }
         if (!next) break;
-        setQueuedCount(promptQueueRef.current.length);
         const wakeId = subagentWakeId(next);
         if (wakeId && !(await subagentTaskRegistry.markAutoWakeDelivered(wakeId, conversationId))) continue;
         void handleSubmit(next);
@@ -244,5 +240,5 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
         text: error instanceof Error ? error.message : String(error),
       });
     });
-  }, [busy, pendingPermission, pendingModeRequest, pendingQuestion, handleSubmit, conversationId, subagentTaskRegistry, stateRef, promptQueueRef, pendingSubagentPromptsRef, setQueuedCount, dispatch]);
+  }, [busy, pendingPermission, pendingModeRequest, pendingQuestion, handleSubmit, conversationId, subagentTaskRegistry, stateRef, promptQueue, pendingSubagentPromptsRef, dispatch]);
 }

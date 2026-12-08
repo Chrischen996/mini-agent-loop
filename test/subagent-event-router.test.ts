@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SubagentEventRouter, type SubagentEventRouterDeps } from "../src/tui/subagent-event-router.ts";
+import { PromptQueue } from "../src/tui/prompt-queue.ts";
 import type { LoopEvent } from "../src/loop.ts";
 import type { SubagentEvent, SubagentRuntimeInfo } from "../src/subagent/types.ts";
 import { createInitialState, type TuiAction, type TuiState } from "../src/tui/state.ts";
@@ -50,11 +51,10 @@ function makeHarness(options: {
 } = {}) {
   const actions: TuiAction[] = [];
   const submitted: string[] = [];
-  const queuedCounts: number[] = [];
   const pendingSubagentPrompts = new Map<string, string[]>();
-  const promptQueue: string[] = [];
+  const promptQueue = new PromptQueue();
   // The component hands the router live getters, so the router must follow a
-  // ref that is reassigned to a new array/map instead of writing into the old
+  // ref that is reassigned to a new queue instead of writing into the old
   // one. Tests swap these to prove the read is live.
   const pendingSubagentPromptsRef = { current: pendingSubagentPrompts };
   const promptQueueRef = { current: promptQueue };
@@ -92,7 +92,6 @@ function makeHarness(options: {
     },
     pendingSubagentPrompts: () => pendingSubagentPromptsRef.current,
     promptQueue: () => promptQueueRef.current,
-    setQueuedCount: (count) => { queuedCounts.push(count); },
     submitPrompt: async (text) => { submitted.push(text); },
   };
 
@@ -111,7 +110,6 @@ function makeHarness(options: {
     router,
     actions,
     submitted,
-    queuedCounts,
     pendingSubagentPrompts,
     promptQueue,
     pendingSubagentPromptsRef,
@@ -171,7 +169,7 @@ describe("SubagentEventRouter", () => {
     assert.equal(h.subagentEvents().length, 1);
     assert.equal(h.notices().length, 0, "no completion notice without a tracked task");
     assert.equal(h.submitted.length, 0);
-    assert.equal(h.promptQueue.length, 0);
+    assert.equal(h.promptQueue.size, 0);
   });
 
   it("does nothing when the auto-wake claim is refused", async () => {
@@ -186,7 +184,7 @@ describe("SubagentEventRouter", () => {
     await h.flush();
 
     assert.equal(h.subagentEvents().length, 1, "local card still dispatched");
-    assert.equal(h.promptQueue.length, 0);
+    assert.equal(h.promptQueue.size, 0);
     assert.equal(h.submitted.length, 0);
     assert.equal(h.delivered.length, 0);
     assert.equal(h.notices().length, 0);
@@ -206,8 +204,8 @@ describe("SubagentEventRouter", () => {
     const notice = h.notices()[0]!;
     assert.equal(notice.title, "Background sub-agent completed");
     assert.match(notice.text, /busy work: completed/);
-    assert.equal(h.promptQueue.length, 1);
-    assert.deepEqual(h.queuedCounts, [1]);
+    assert.equal(h.promptQueue.size, 1);
+    assert.equal(h.promptQueue.getSnapshot(), 1, "the queue reports one waiting prompt to the badge");
     assert.equal(h.submitted.length, 0);
     assert.equal(h.delivered.length, 0);
   });
@@ -227,7 +225,7 @@ describe("SubagentEventRouter", () => {
     assert.equal(h.submitted.length, 1);
     assert.match(h.submitted[0]!, /idle work/);
     assert.deepEqual(h.delivered, [{ taskId: "sub_d1", owner: "me" }]);
-    assert.equal(h.promptQueue.length, 0);
+    assert.equal(h.promptQueue.size, 0);
   });
 
   it("reports a failure notice when the claim throws", async () => {
@@ -261,7 +259,7 @@ describe("SubagentEventRouter", () => {
     // Synchronously, exactly one state read happened: the goalLoopActive
     // check that gates the claim itself (its argument evaluation).
     assert.deepEqual(h.stateReads, ["before-claim"]);
-    assert.equal(h.promptQueue.length, 0, "nothing queued before the claim resolves");
+    assert.equal(h.promptQueue.size, 0, "nothing queued before the claim resolves");
 
     h.releaseClaim(true);
     await h.flush();
@@ -287,7 +285,7 @@ describe("SubagentEventRouter", () => {
     h.router.handle(endEvent({ id: "sub_mode1" }));
     await h.flush();
 
-    assert.equal(h.promptQueue.length, 1, "a pending mode request queues the prompt");
+    assert.equal(h.promptQueue.size, 1, "a pending mode request queues the prompt");
     assert.equal(h.submitted.length, 0);
     assert.equal(h.delivered.length, 0);
   });
@@ -327,7 +325,7 @@ describe("SubagentEventRouter", () => {
     const h = makeHarness({ state: busyState, claimResult: true });
     // Simulate a ref reassignment (e.g. a session switch replacing the queue):
     // the router must follow the live ref, not keep pushing into the old array.
-    const replacement: string[] = [];
+    const replacement = new PromptQueue();
     h.promptQueueRef.current = replacement;
 
     h.router.handle({
@@ -339,10 +337,9 @@ describe("SubagentEventRouter", () => {
     h.router.handle(endEvent({ id: "sub_live1" }));
     await h.flush();
 
-    assert.equal(replacement.length, 1, "the current queue received the prompt");
-    assert.match(replacement[0]!, /live queue work/);
-    assert.equal(h.promptQueue.length, 0, "the stale queue captured at construction stays empty");
-    assert.deepEqual(h.queuedCounts, [1]);
+    assert.equal(replacement.size, 1, "the current queue received the prompt");
+    assert.match(replacement.peek()!, /live queue work/);
+    assert.equal(h.promptQueue.size, 0, "the stale queue captured at construction stays empty");
   });
 
   it("parks a foreign-session prompt in the map the ref points at now", async () => {

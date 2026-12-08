@@ -12,16 +12,15 @@
 // dependency; only `steerCount` is reactive, and only the badge reads it.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Dispatch, MutableRefObject } from "react";
+import type { Dispatch } from "react";
 import { SteeringQueue, parseSteerCommand } from "../steering-queue.ts";
+import { PromptQueue } from "../prompt-queue.ts";
 import { useLazyRef } from "./useLazyRef.ts";
 import type { TuiAction } from "../state.ts";
 
 export type UseSteeringOptions = {
-  /** Queue drained when the turn ends; salvage lands here so text is never lost. */
-  promptQueueRef: MutableRefObject<string[]>;
-  /** Keeps the existing `Queue n` badge accurate when steering is salvaged. */
-  setQueuedCount: (count: number) => void;
+  /** Prompt queue a turn's leftover steering salvages into, so text is never lost. */
+  promptQueue: PromptQueue;
   /** Whether a turn is in flight; steering only makes sense while one is. */
   busy: boolean;
   dispatch: Dispatch<TuiAction>;
@@ -57,8 +56,7 @@ export type SteeringActions = {
 };
 
 export function useSteering({
-  promptQueueRef,
-  setQueuedCount,
+  promptQueue,
   busy,
   dispatch,
   setInput,
@@ -124,10 +122,11 @@ export function useSteering({
     if (busy) return;
     const leftover = queueRef.current.takeAll();
     if (leftover.length === 0) return;
-    promptQueueRef.current.unshift(...leftover);
-    setQueuedCount(promptQueueRef.current.length);
+    // Salvage at the head so a follow-up that couldn't be injected mid-turn
+    // runs before completion prompts queued behind it.
+    promptQueue.unshift(...leftover);
     setSteerCount(0);
-  }, [busy, promptQueueRef, setQueuedCount]);
+  }, [busy, promptQueue]);
 
   // Every member is a stable useCallback, so this identity never changes.
   const actions = useMemo(
