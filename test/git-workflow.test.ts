@@ -211,4 +211,94 @@ describe("GitWorkflow", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("serializes index-mutating snapshots so concurrent checkpoints cannot collide on index.lock", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-git-index-lock-"));
+    try {
+      await git(root, "init", "-q");
+      await git(root, "config", "core.autocrlf", "false");
+      await writeFile(path.join(root, "tracked.txt"), "one\n", "utf8");
+      await git(root, "add", "tracked.txt");
+      await git(root, "commit", "-qm", "initial");
+      await writeFile(path.join(root, "tracked.txt"), "dirty\n", "utf8");
+
+      // `git write-tree` locks the real index. Without serialization one of
+      // these loses the race and fails with `Unable to create '.git/index.lock'`.
+      const workflow = new GitWorkflow(root, {
+        checkpointDir: path.join(root, "checkpoints"),
+        worktreeDir: `${root}-worktrees`,
+      });
+      const results = await Promise.all([
+        workflow.createCheckpoint("one"),
+        workflow.createCheckpoint("two"),
+        workflow.createCheckpoint("three"),
+        workflow.createIsolatedBranch("parallel"),
+      ]);
+
+      const checkpoints = results.slice(0, 3) as Array<{ id: string; indexSnapshot?: string }>;
+      assert.equal(new Set(checkpoints.map((checkpoint) => checkpoint.id)).size, 3);
+      for (const checkpoint of checkpoints) {
+        assert.ok(checkpoint.indexSnapshot, "each checkpoint records the index tree");
+      }
+
+      // The store is a read-modify-write file. Every concurrent checkpoint must
+      // still be listed: an unlocked write-back would drop the earlier entries.
+      const listed = await workflow.listCheckpoints();
+      assert.deepEqual(
+        listed.map((checkpoint) => checkpoint.id).sort(),
+        checkpoints.map((checkpoint) => checkpoint.id).sort(),
+        "every checkpoint must survive the concurrent store writes",
+      );
+
+      const isolated = results[3] as { path: string; branch: string };
+      assert.equal(await readFile(path.join(isolated.path, "tracked.txt"), "utf8"), "dirty\n");
+      assert.match(await git(root, "status", "--porcelain"), /^ M tracked\.txt$/m);
+      await git(root, "worktree", "remove", "--force", isolated.path);
+      await git(root, "branch", "-D", isolated.branch);
+    } finally {
+      await rm(`${root}-worktrees`, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps every entry when many checkpoints race on the shared store", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-git-store-race-"));
+    try {
+      await git(root, "init", "-q");
+      await git(root, "config", "core.autocrlf", "false");
+      await writeFile(path.join(root, "tracked.txt"), "one\n", "utf8");
+      await git(root, "add", "tracked.txt");
+      await git(root, "commit", "-qm", "initial");
+      await writeFile(path.join(root, "tracked.txt"), "dirty\n", "utf8");
+
+      // The store must live OUTSIDE the repository: `snapshotTree` runs
+      // `git add -A`, which would otherwise try to stage the store's own
+      // temporary files and fail once they are renamed away. The real default
+      // (`~/.mini-agent/checkpoints`) is outside the workspace for the same
+      // reason.
+      const checkpointDir = await mkdtemp(path.join(os.tmpdir(), "mini-agent-git-store-race-store-"));
+      const workflow = new GitWorkflow(root, {
+        checkpointDir,
+        worktreeDir: `${root}-worktrees`,
+      });
+      // but it does not by itself prove the lock works. Each checkpoint runs
+      // several `git` subprocesses before it touches the store, and that spread
+      // is usually enough to keep the read-modify-write windows from overlapping.
+      // The lock's real guarantee is cross-process, which a single-process test
+      // cannot reproduce; this case is here so a future change that serializes
+      // the writes incorrectly still fails loudly.
+      const created = await Promise.all(
+        Array.from({ length: 10 }, (_, index) => workflow.createCheckpoint(`race-${index}`)),
+      );
+      const listed = await workflow.listCheckpoints();
+      assert.equal(listed.length, created.length, "a concurrent write-back must not drop entries");
+      assert.deepEqual(
+        listed.map((checkpoint) => checkpoint.id).sort(),
+        created.map((checkpoint) => checkpoint.id).sort(),
+      );
+      await rm(checkpointDir, { recursive: true, force: true });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

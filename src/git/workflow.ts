@@ -97,8 +97,10 @@ async function repositoryRoot(cwd: string): Promise<string> {
  * that case, so serialize in-process per repository root. Commands that use a
  * private `GIT_INDEX_FILE` are unaffected and stay parallel.
  *
- * The map is keyed by resolved root and never cleaned up: repositories are few
- * and long-lived, and dropping an entry could let a queued tail be replaced.
+ * The map is keyed by resolved root. An entry is removed once its queue is idle;
+ * it is kept while a later caller is still waiting, so a queued tail is never
+ * replaced. This queue is per process only: separate processes can still race on
+ * `.git/index.lock`.
  */
 const indexQueues = new Map<string, Promise<void>>();
 
@@ -161,21 +163,28 @@ const STORE_LOCK_STALE_MS = 30_000;
 async function withStoreLock<T>(root: string, checkpointDir: string, operation: () => Promise<T>): Promise<T> {
   const lockPath = `${checkpointStorePath(root, checkpointDir)}.lock`;
   await mkdir(path.dirname(lockPath), { recursive: true });
+  const token = randomUUID();
   const deadline = Date.now() + STORE_LOCK_TIMEOUT_MS;
   for (;;) {
     try {
       await mkdir(lockPath);
+      // The owner token lets release check that the lock is still ours.
+      await writeFile(path.join(lockPath, "owner"), token, "utf8");
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      let stale = false;
       try {
         const info = await stat(lockPath);
-        if (Date.now() - info.mtimeMs > STORE_LOCK_STALE_MS) {
-          await rm(lockPath, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        // The owner released the lock between mkdir and stat; retry at once.
+        stale = Date.now() - info.mtimeMs > STORE_LOCK_STALE_MS;
+      } catch (statError) {
+        // Released between mkdir and stat: retry immediately.
+        if ((statError as NodeJS.ErrnoException).code === "ENOENT") continue;
+        // Any other stat failure falls through to the deadline and backoff below,
+        // so the loop still times out.
+      }
+      if (stale) {
+        await rm(lockPath, { recursive: true, force: true });
         continue;
       }
       if (Date.now() >= deadline) throw new Error(`Timed out waiting for the checkpoint store lock: ${lockPath}`);
@@ -193,7 +202,10 @@ async function withStoreLock<T>(root: string, checkpointDir: string, operation: 
       clearInterval(heartbeat);
     }
   } finally {
-    await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+    // Remove the lock only if it still carries our token: a stale takeover may
+    // have replaced it while this operation ran.
+    const owner = await readFile(path.join(lockPath, "owner"), "utf8").catch(() => undefined);
+    if (owner === token) await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
