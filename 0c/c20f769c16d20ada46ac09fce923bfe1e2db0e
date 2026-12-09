@@ -1,0 +1,14 @@
+AGENTS.md
+  h_e564a87d1b86b0 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0cc20f769c16d20ada46ac09fce923bfe1e2db0e",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
