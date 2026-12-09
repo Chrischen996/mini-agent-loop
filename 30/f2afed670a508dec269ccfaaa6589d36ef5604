@@ -1,0 +1,14 @@
+test/permissions.test.ts
+  h_e564a87d1b86b0 46-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30f2afed670a508dec269ccfaaa6589d36ef5604",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
