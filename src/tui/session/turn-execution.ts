@@ -37,6 +37,7 @@ import {
 import { isBackgroundGoalActive, type GoalSessionContext } from "../../goal/index.ts";
 import { isTuiFeatureEnabled } from "../execution-policy.ts";
 import { steeringDisplayText } from "../steering-queue.ts";
+import { completionMailbox, renderCompletionMessage } from "../../session/completion-mailbox.ts";
 import { finalizeExecCapture, finalizePlanCapture, type PlanOverrideResult } from "../plan-commands.ts";
 import { imageAttachmentToPart } from "../image-attachments.ts";
 import { defaultSkillRegistry } from "../../skills/index.ts";
@@ -371,10 +372,13 @@ export async function runSessionTurn(
           // already persists. Mirror them onto the feed as the loop consumes
           // them, so the transcript shows the steering row where the model
           // actually sees it.
-          ...(takeSteeringMessages
+          ...((takeSteeringMessages || conversationId)
             ? {
                 getPendingUserMessages: async () => {
-                  const messages = takeSteeringMessages();
+                  const messages = [
+                    ...completionMailbox.take(conversationId).map(renderCompletionMessage),
+                    ...(takeSteeringMessages?.() ?? []),
+                  ];
                   for (const message of messages) {
                     dispatch({
                       type: "STEER_MESSAGE",

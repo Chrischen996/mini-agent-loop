@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import React from "react";
 import { App } from "../src/tui/App.tsx";
 import { SubagentTaskRegistry } from "../src/subagent/task-registry.ts";
+import { completionMailbox } from "../src/session/completion-mailbox.ts";
 
 let render: typeof import("ink-testing-library").render | undefined;
 try {
@@ -72,6 +73,7 @@ describe("TUI background sub-agent completion wake (mounted app)", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    for (const sessionId of ["wake-mount-idle", "wake-mount-busy"]) completionMailbox.clear(sessionId);
     rmSync(cwd, { recursive: true, force: true });
     for (const name of [
       "AGENT_DATA_DIR", "MINI_AGENT_WORKTREE_DIR", "MINI_AGENT_UPDATE_CHECK",

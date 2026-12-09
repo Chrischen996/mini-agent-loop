@@ -64,16 +64,14 @@ import { validateToolArgs } from "./validate.ts";
 import type { Skill, SkillRegistry } from "./skills/types.ts";
 import { defaultSkillRegistry } from "./skills/registry.ts";
 import { resolveActiveSkills, applySkillPromptFragments, runSkillHooks } from "./loop/skill-resolution.ts";
-import { executeTurnTools } from "./loop/tool-execution.ts";
+import { createToolExecutor, executeTurnTools } from "./loop/tool-execution.ts";
 import { ASK_USER_TOOL_NAME } from "./communication/ask-user.ts";
-import { formatValidationReport, runValidation } from "./validation.ts";
-import { GitWorkflow } from "./git/workflow.ts";
+import { createAutoCheckpointer } from "./loop/auto-checkpoint.ts";
+import { runAutoValidation } from "./loop/auto-validation.ts";
 import type { PlanActEvent } from "./plan/types.ts";
-import { planManager } from "./plan/plan-manager.ts";
-import { planParser } from "./plan/parse.ts";
+import { planSessionIdFor, recordGeneratedPlan } from "./loop/plan-generation.ts";
 import {
   ToolExecutionBroker,
-  executeToolWithBroker,
   type ToolExecutionAuditEvent,
 } from "./runtime/tool-execution-broker.ts";
 import type { RuntimeExecutionContext } from "./runtime/policy-types.ts";
@@ -789,6 +787,7 @@ async function runAgentTurnInternal(
   }
   const effectiveRuntimeContext = runtimeContext ?? activeRuntimeRef?.executionContext ?? {};
   const effectiveAudit = onToolExecutionAudit ?? activeRuntimeRef?.onToolExecutionAudit;
+  const planSessionId = planSessionIdFor(effectiveRuntimeContext);
 
   // ── Skill resolution and merging ─────────────────────────────────────────
   const { activeSkills, skillPromptFragments, skillTools, skillPreprocessors } = resolveActiveSkills(
@@ -826,34 +825,32 @@ async function runAgentTurnInternal(
   const useInjectedChat = options.chat !== undefined;
   const activePermissionMode = permissionTurn?.mode ?? permissionMode;
   const activeSignal = signal ?? permissionTurn?.signal;
-  let checkpointPromise: Promise<unknown> | undefined;
   const executionBroker = toolExecutionBroker ?? activeRuntimeRef?.toolExecutionBroker ?? new ToolExecutionBroker();
-  const checkpointBeforeWrite = async (tool: Tool): Promise<void> => {
-    if (!autoCheckpoint || checkpointPromise || !["write", "edit", "apply_edits", "delete", "mkdir", "copy", "move", "patch", "document_edit"].includes(tool.name)) return;
-    checkpointPromise = new GitWorkflow(validationWorkspace).createCheckpoint(`before-turn-${Date.now()}`);
-    await checkpointPromise;
-  };
+  // Automatic checkpoint before the first write of a run; see loop/auto-checkpoint.ts.
+  const checkpointBeforeWrite = createAutoCheckpointer({
+    enabled: autoCheckpoint,
+    workspace: validationWorkspace,
+    broker: executionBroker,
+    runtimeContext: effectiveRuntimeContext,
+    signal: activeSignal,
+    permissionTurn,
+    authorizeTool,
+    onAudit: effectiveAudit,
+  });
   const coordinator = new CoordinatorController();
 
-  const executeTool = async (tool: Tool, args: Record<string, unknown>): Promise<ToolResult> => {
-    await pauseGate?.wait(activeSignal);
-    // Coordinator-mode guard: refuse exploration tools once the direct
-    // exploration budget is spent, record delegation bookkeeping.
-    const guard = coordinator.guardToolCall(tool, onEvent);
-    if (guard.blocked) return guard.blocked;
-
-    return executeToolWithBroker({
-      broker: executionBroker,
-      tool,
-      args,
-      runtimeContext: effectiveRuntimeContext,
-      signal: activeSignal,
-      permissionTurn,
-      authorizeTool,
-      beforeExecute: () => checkpointBeforeWrite(tool),
-      onAudit: effectiveAudit,
-    });
-  };
+  const executeTool = createToolExecutor({
+    broker: executionBroker,
+    coordinator,
+    runtimeContext: effectiveRuntimeContext,
+    signal: activeSignal,
+    permissionTurn,
+    authorizeTool,
+    onAudit: effectiveAudit,
+    pauseGate,
+    onEvent,
+    beforeExecute: checkpointBeforeWrite,
+  });
   let currentLlm = initialLlm;
   let currentContext = context;
 
@@ -1021,7 +1018,7 @@ async function runAgentTurnInternal(
   if (sessionPhase) {
     applyPhasePrompt(messages, sessionPhase);
     if (sessionPhase === "planning") {
-      onPlanEvent?.({ type: "planning_started", sessionId: "temp" });
+      onPlanEvent?.({ type: "planning_started", sessionId: planSessionId });
     }
   }
 
@@ -1150,14 +1147,7 @@ async function runAgentTurnInternal(
       
       // Check if this is a plan generation in planning phase
       if (sessionPhase === "planning" && onPlanEvent) {
-        const parsedPlan = planParser.parseFromLlmOutput(assistant.content, "temp");
-        if (parsedPlan.valid && parsedPlan.steps.length > 0) {
-          const plan = planManager.createPlan("temp", parsedPlan.summary, parsedPlan.steps as any);
-          if (plan) {
-            planManager.markPendingReview(plan.id);
-            onPlanEvent({ type: "plan_generated", plan });
-          }
-        }
+        recordGeneratedPlan(assistant.content, planSessionId, onPlanEvent);
       }
       
       onEvent?.({ type: "done", messages });
@@ -1216,21 +1206,25 @@ async function runAgentTurnInternal(
 
     // Checkpoint 3: tool results entered history
     await triggerCheckpoint("tool_result", { turn });
-    if (autoValidate && processedToolMessages.some((message) =>
-      !message.isError && ["write", "edit", "apply_edits", "delete", "mkdir", "copy", "move", "patch", "document_edit"].includes(message.name))) {
-      const validationCall: ToolCall = { id: `auto_validation_${turn}`, name: "validate_workspace", arguments: {} };
-      const validationAssistant: AssistantMessage = { role: "assistant", content: "", toolCalls: [validationCall] };
-      await emitAssistantEvent(validationAssistant);
-      emitToolStart(validationCall);
-      const report = await runValidation({ workspace: validationWorkspace, signal: activeSignal });
-      const validationResult: ToolResult = { content: formatValidationReport(report), isError: !report.ok };
-      const validationMessage: ToolResultMessage = {
-        role: "tool", toolCallId: validationCall.id, name: validationCall.name,
-        content: validationResult.content, isError: validationResult.isError,
-      };
-      messages.push(validationMessage);
-      nextTurnToolResults = [...processedToolMessages, validationMessage];
-      onEvent?.({ type: "tool_end", call: validationCall, result: validationResult });
+    if (autoValidate) {
+      const validation = await runAutoValidation({
+        turn,
+        processedToolMessages,
+        workspace: validationWorkspace,
+        broker: executionBroker,
+        runtimeContext: effectiveRuntimeContext,
+        signal: activeSignal,
+        permissionTurn,
+        authorizeTool,
+        onAudit: effectiveAudit,
+        emitAssistant: (message) => emitAssistantEvent(message),
+        emitToolStart,
+      });
+      if (validation) {
+        messages.push(validation.message);
+        nextTurnToolResults = [...processedToolMessages, validation.message];
+        onEvent?.({ type: "tool_end", call: validation.call, result: validation.result });
+      }
     }
     await prepareNextTurn(turn, assistant, nextTurnToolResults);
     try {

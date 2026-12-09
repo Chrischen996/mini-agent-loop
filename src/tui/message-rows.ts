@@ -1,8 +1,9 @@
 import type { ChatMessage, ThinkingDisplayMode } from "./state.ts";
-import { noticeText, noticeTitle, toolArgumentSummary } from "./claude-style.ts";
+import { toolArgumentSummary } from "./claude-style.ts";
 import { CODE_GUTTER, markdownRowText, markdownRuleText, parseMarkdownLines, stripInlineMarkdown } from "./markdown-lines.ts";
 import { highlightCodeLine, type CodeSpan } from "./code-highlight.ts";
 import { isSubagentProtocolText, isSubagentToolName, subagentRenderLines } from "./subagent-lines.ts";
+import { noticeRenderLines } from "./notice-lines.ts";
 import { toolVisualName, toolVisualStatusIcon } from "./tool-lines.ts";
 import { buildToolResultRows } from "./tool-result-lines.ts";
 import { thinkingRenderLines, thinkingVisibleLines } from "./thinking-lines.ts";
@@ -348,11 +349,25 @@ export function messagePhysicalRows(
       return rows;
     }
     case "notice": {
-      const title = noticeTitle(message.title);
-      if (title) rows.push({ key: `message-${index}-title`, text: title, style: "border", bold: true });
-      noticeText(message.text).split("\n").forEach((line, rowIndex) => {
-        rows.push({ key: `message-${index}-notice-${rowIndex}`, text: line, style: "muted", dim: true });
-      });
+      // The feed already spends two columns on its horizontal padding and the
+      // notice card has no `⏺ ` marker, so its own wrap budget is width - 2.
+      // The projection wraps at word boundaries, so its rows are pushed
+      // verbatim instead of being re-wrapped mid-token by `pushWrapped`.
+      const budget = Math.max(1, width - 2);
+      for (const line of noticeRenderLines(message.title, message.text, {
+        keyPrefix: `message-${index}-notice`,
+        width: budget,
+      })) {
+        rows.push({
+          key: line.key,
+          text: `${" ".repeat(line.indent ?? 0)}${line.prefix ?? ""}${line.text}`,
+          style: line.style,
+          tone: line.tone,
+          dim: line.dim,
+          bold: line.bold,
+          italic: line.italic,
+        });
+      }
       return rows;
     }
     case "subagent_call": {

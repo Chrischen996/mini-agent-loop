@@ -46,6 +46,8 @@ export type SteeringController = {
 export type SteeringActions = {
   /** Drain every pending message and refresh the badge (called by the loop). */
   takeSteeringMessages: () => string[];
+  /** Queue completion messages without showing them as typed user prompts. */
+  pushCompletion: (texts: readonly string[]) => void;
   /** Route `/now <message>`; call before the busy branch of a submit. */
   submitSteerCommand: (text: string) => SteerSubmitResult;
   /**
@@ -53,6 +55,8 @@ export type SteeringActions = {
    * Returns false when the chord should fall through to normal editing.
    */
   steerDraft: (draft: string) => boolean;
+  /** Pending messages, read-only (for the queue popup). */
+  listSteering: () => readonly string[];
 };
 
 export function useSteering({
@@ -79,6 +83,12 @@ export function useSteering({
     const taken = queueRef.current.takeAll();
     if (taken.length > 0) setSteerCount(0);
     return taken;
+  }, []);
+
+  const pushCompletion = useCallback((texts: readonly string[]): void => {
+    if (texts.length === 0) return;
+    for (const text of texts) queueRef.current.push(text);
+    setSteerCount(queueRef.current.size);
   }, []);
 
   const submitSteerCommand = useCallback((text: string): SteerSubmitResult => {
@@ -129,9 +139,10 @@ export function useSteering({
   }, [busy, promptQueue]);
 
   // Every member is a stable useCallback, so this identity never changes.
+  const listSteering = useCallback(() => queueRef.current.peek(), []);
   const actions = useMemo(
-    () => ({ takeSteeringMessages, submitSteerCommand, steerDraft }),
-    [takeSteeringMessages, submitSteerCommand, steerDraft],
+    () => ({ takeSteeringMessages, pushCompletion, submitSteerCommand, steerDraft, listSteering }),
+    [takeSteeringMessages, pushCompletion, submitSteerCommand, steerDraft, listSteering],
   );
 
   return { steerCount, actions };

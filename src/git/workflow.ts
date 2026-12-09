@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import os from "node:os";
@@ -58,7 +58,16 @@ function safeLabel(value: string): string {
 }
 
 async function runGit(root: string, args: string[], options: { env?: NodeJS.ProcessEnv; maxBuffer?: number } = {}): Promise<string> {
-  const result = await execFileAsync("git", ["-c", "core.autocrlf=false", "-C", root, ...args], {
+  // `--no-optional-locks` stops read-only commands (`status`, `diff`) from
+  // opportunistically refreshing `.git/index`: that refresh takes the real
+  // index lock, so a status racing a checkpoint's `write-tree` made one of
+  // them fail with `Unable to create '.git/index.lock'`. Commands that
+  // genuinely need the index still take the lock, and those are serialized
+  // through `withIndexLock` below.
+  const result = await execFileAsync(
+    "git",
+    ["--no-optional-locks", "-c", "core.autocrlf=false", "-C", root, ...args],
+    {
     cwd: root,
     env: {
       ...process.env,
@@ -78,6 +87,39 @@ async function repositoryRoot(cwd: string): Promise<string> {
   return path.resolve(root);
 }
 
+/**
+ * Per-repository queue for commands that mutate `.git/index`.
+ *
+ * `git write-tree` refreshes and locks the *real* index, so two concurrent
+ * callers — two isolated branches, a checkpoint racing an isolation, or two
+ * sub-agents in the same repo — make one of them die with
+ * `Unable to create '.git/index.lock': File exists`. Git offers no retry for
+ * that case, so serialize in-process per repository root. Commands that use a
+ * private `GIT_INDEX_FILE` are unaffected and stay parallel.
+ *
+ * The map is keyed by resolved root and never cleaned up: repositories are few
+ * and long-lived, and dropping an entry could let a queued tail be replaced.
+ */
+const indexQueues = new Map<string, Promise<void>>();
+
+async function withIndexLock<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const key = path.resolve(root);
+  const previous = indexQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => gate);
+  indexQueues.set(key, tail);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    // Only the last waiter clears the entry; a later caller would otherwise
+    // start a fresh chain and lose the ordering guarantee above.
+    if (indexQueues.get(key) === tail) indexQueues.delete(key);
+  }
+}
+
 async function readStore(root: string, checkpointDir: string): Promise<GitCheckpointStore> {
   const storePath = checkpointStorePath(root, checkpointDir);
   try {
@@ -94,10 +136,65 @@ async function readStore(root: string, checkpointDir: string): Promise<GitCheckp
 async function writeStore(root: string, checkpointDir: string, store: GitCheckpointStore): Promise<void> {
   const file = checkpointStorePath(root, checkpointDir);
   const dir = path.dirname(file);
-  await (await import("node:fs/promises")).mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true });
   const temporary = `${file}.${randomUUID()}.tmp`;
   await writeFile(temporary, `${JSON.stringify(store, null, 2)}\n`, "utf8");
   await (await import("node:fs/promises")).rename(temporary, file);
+}
+
+const STORE_LOCK_RETRY_MS = 25;
+const STORE_LOCK_TIMEOUT_MS = 10_000;
+const STORE_LOCK_STALE_MS = 30_000;
+
+/**
+ * Run `operation` while holding the store's cross-process lock.
+ *
+ * `createCheckpoint` is a read-modify-write: it reads the whole store, adds one
+ * entry and writes it back. Two concurrent checkpoints — the automatic
+ * `git_checkpoint` before a write and a model-issued one, or two sub-agents in
+ * the same repo — would otherwise interleave and the later write would silently
+ * drop the earlier entry. The store file is keyed by repository root, so an
+ * in-process queue is not enough: separate worker processes share it. This uses
+ * the same `mkdir` mutex as `SessionStore`, with staleness takeover so a crashed
+ * holder cannot wedge checkpoints forever.
+ */
+async function withStoreLock<T>(root: string, checkpointDir: string, operation: () => Promise<T>): Promise<T> {
+  const lockPath = `${checkpointStorePath(root, checkpointDir)}.lock`;
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + STORE_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      await mkdir(lockPath);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        const info = await stat(lockPath);
+        if (Date.now() - info.mtimeMs > STORE_LOCK_STALE_MS) {
+          await rm(lockPath, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        // The owner released the lock between mkdir and stat; retry at once.
+        continue;
+      }
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for the checkpoint store lock: ${lockPath}`);
+      await new Promise((resolve) => setTimeout(resolve, STORE_LOCK_RETRY_MS));
+    }
+  }
+  try {
+    const heartbeat = setInterval(() => {
+      void utimes(lockPath, new Date(), new Date()).catch(() => undefined);
+    }, Math.max(1_000, Math.floor(STORE_LOCK_STALE_MS / 3)));
+    heartbeat.unref?.();
+    try {
+      return await operation();
+    } finally {
+      clearInterval(heartbeat);
+    }
+  } finally {
+    await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 function checkpointStorePath(root: string, checkpointDir: string): string {
@@ -110,7 +207,9 @@ async function snapshotTree(root: string): Promise<string> {
   const index = path.join(tempDir, "index");
   try {
     const head = (await runGit(root, ["rev-parse", "HEAD"])).trim();
-    const indexTree = (await runGit(root, ["write-tree"])).trim();
+    // The first write-tree refreshes the shared index, so it needs the lock;
+    // everything after it runs against the private GIT_INDEX_FILE copy.
+    const indexTree = (await withIndexLock(root, async () => (await runGit(root, ["write-tree"])).trim()));
     await runGit(root, ["read-tree", indexTree], { env: { GIT_INDEX_FILE: index } });
     await runGit(root, ["add", "-A"], { env: { GIT_INDEX_FILE: index } });
     const tree = (await runGit(root, ["write-tree"], { env: { GIT_INDEX_FILE: index } })).trim();
@@ -213,7 +312,7 @@ export class GitWorkflow {
 
   async createCheckpoint(label = "checkpoint"): Promise<GitCheckpoint> {
     const status = await this.status();
-    const indexSnapshot = (await runGit(status.root, ["write-tree"])).trim();
+    const indexSnapshot = (await withIndexLock(status.root, async () => (await runGit(status.root, ["write-tree"])).trim()));
     const untrackedPaths = (await runGit(status.root, ["ls-files", "--others", "--exclude-standard"]))
       .split("\n")
       .filter(Boolean);
@@ -230,9 +329,13 @@ export class GitWorkflow {
       createdAt: Date.now(),
     };
     await runGit(status.root, ["update-ref", `refs/mini-agent/checkpoints/${checkpoint.id}`, snapshot]);
-    const store = await readStore(status.root, this.checkpointDir);
-    store.checkpoints[checkpoint.id] = checkpoint;
-    await writeStore(status.root, this.checkpointDir, store);
+    // Read-modify-write under the store lock so a concurrent checkpoint in
+    // this process or another worker cannot drop this entry.
+    await withStoreLock(status.root, this.checkpointDir, async () => {
+      const store = await readStore(status.root, this.checkpointDir);
+      store.checkpoints[checkpoint.id] = checkpoint;
+      await writeStore(status.root, this.checkpointDir, store);
+    });
     return checkpoint;
   }
 
@@ -273,7 +376,9 @@ export class GitWorkflow {
     // Snapshot dirty state (index + working tree) without touching the source
     // index or worktree, so the new agent sees the same project contents while
     // keeping its own checkout.
-    const indexSnapshot = status.dirty ? (await runGit(status.root, ["write-tree"])).trim() : undefined;
+    const indexSnapshot = status.dirty
+      ? await withIndexLock(status.root, async () => (await runGit(status.root, ["write-tree"])).trim())
+      : undefined;
     const workingTreeSnapshot = status.dirty ? await snapshotTree(status.root) : undefined;
     const branch = `mini-agent/${safeLabel(label)}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
     const baseDir = this.worktreeDir;

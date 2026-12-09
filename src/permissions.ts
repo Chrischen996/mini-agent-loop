@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Tool, ToolResult, ToolSource, ToolExecutionOptions } from "./tools/types.ts";
+import { resolveToolCapabilities } from "./runtime/tool-types.ts";
 
 export type PermissionDecision = "allow" | "deny";
 export type PermissionRisk = "safe" | "medium" | "high";
@@ -97,30 +98,6 @@ function mergeAbortSignals(...signals: (AbortSignal | undefined)[]): {
   // operation to the shared parent signal.
   return { signal: AbortSignal.any(active), cleanup: () => {} };
 }
-
-const WRITE_TOOLS = new Set([
-  "write",
-  "edit",
-  "delete",
-  "mkdir",
-  "copy",
-  "move",
-  "patch",
-  "document_edit",
-  "apply_edits",
-  "git_checkpoint",
-  "git_undo",
-  "git_branch_isolate",
-  "bg_send",
-  "bg_snapshot",
-]);
-
-/** Background-task controls that signal or relaunch a task process. */
-const BG_PROCESS_TOOLS = new Set([
-  "bg_kill",
-  "bg_kill_by_tag",
-  "bg_replay",
-]);
 
 const DANGEROUS_COMMANDS = new Set([
   "rm",
@@ -328,29 +305,52 @@ function isDangerousBashCommand(command: string): boolean {
   return analyzeShellCommand(command);
 }
 
+/**
+ * Plan-mode policy: analysis only.
+ *
+ * The decision is derived from resolved execution capabilities rather than a
+ * hardcoded tool-name list. A name list silently allows any extension whose
+ * name nobody remembered to add; capabilities are the contract a tool actually
+ * declares (see `ToolCapabilities`), so a custom `writeWorkspace` tool can no
+ * longer pass because it is called something new.
+ *
+ * Deliberate carve-outs:
+ * - Shell tools keep the precise command analyzer: the coarse capability
+ *   regexes would flag `grep rm README.md`, which is a read.
+ * - Network/web tools stay allowed: reading the web is analysis, not a
+ *   workspace mutation.
+ * - MCP tools stay blocked regardless of declared capabilities: a remote
+ *   server's declaration is not evidence about what it actually does.
+ */
+function planModeDecision(
+  tool: Tool,
+  args: Record<string, unknown>,
+): { allowed: boolean; risk: PermissionRisk } {
+  if (tool.source?.kind === "mcp") return { allowed: false, risk: "high" };
+
+  if (tool.name === "bash" || tool.name === "bg_start") {
+    // A template-only bg_start hides its command until the manager expands it.
+    const command = typeof args.command === "string" ? args.command : "";
+    if (!command.trim()) return { allowed: false, risk: "high" };
+    return isDangerousBashCommand(command)
+      ? { allowed: false, risk: "high" }
+      : { allowed: true, risk: "safe" };
+  }
+
+  const capabilities = resolveToolCapabilities(tool, args);
+  if (capabilities.writeWorkspace || capabilities.destructive || capabilities.executeProcess) {
+    return { allowed: false, risk: "high" };
+  }
+  return { allowed: true, risk: "safe" };
+}
+
 export function getRiskLevel(
   tool: Tool,
   args: Record<string, unknown>,
   mode: PermissionMode,
 ): "safe" | "medium" | "high" {
   // Plan mode: analysis only. Writes and dangerous shell stay high risk.
-  if (mode === "plan") {
-    if (tool.name === "validate_workspace") return "high";
-    if (tool.name === "bash" || tool.name === "bg_start") {
-      // A template-only bg_start hides its command until the manager expands it.
-      const command = typeof args.command === "string" ? args.command : "";
-      if (!command.trim()) return "high";
-      return isDangerousBashCommand(command) ? "high" : "safe";
-    }
-    if (tool.name === "bg_kill" || tool.name === "bg_wait" || tool.name === "bg_status" || tool.name === "bg_logs"
-      || tool.name === "bg_status_by_tag" || tool.name === "bg_search_logs") {
-      return "safe";
-    }
-    if (BG_PROCESS_TOOLS.has(tool.name)) return "high";
-    if (WRITE_TOOLS.has(tool.name)) return "high";
-    if (tool.source?.kind === "mcp") return "high";
-    return "safe";
-  }
+  if (mode === "plan") return planModeDecision(tool, args).risk;
 
   // Bypass mode: skip user approval but still respect path sandbox.
   // The actual path validation happens in tool implementations (read.ts, write.ts, etc.)
@@ -578,26 +578,18 @@ export class PermissionManager {
     }
 
     // Plan mode: analysis only. Never execute writes or dangerous shell.
-    if (tool.source?.kind === "mcp") {
-      // MCP is always remote/untrusted, even when its advertised name is a
-      // local-looking tool such as `read` or `bash`.
-    } else if (tool.name === "bash" || tool.name === "bg_start") {
-      // A background task keeps the same shell-execution authority as `bash`,
-      // so it must not be a way to launder a command past the analyzer. A
-      // template-only bg_start hides its command until the manager expands it,
-      // so it stays high risk in plan mode.
-      const command = typeof args.command === "string" ? args.command : "";
-      if (command.trim() && !isDangerousBashCommand(command)) return;
-    } else if (!WRITE_TOOLS.has(tool.name) && !BG_PROCESS_TOOLS.has(tool.name) && tool.name !== "validate_workspace") {
-      return;
-    }
+    // The decision comes from resolved capabilities so a custom tool that
+    // declares `writeWorkspace`/`executeProcess` cannot slip through just
+    // because its name is not in the legacy list.
+    const decision = planModeDecision(tool, args);
+    if (decision.allowed) return;
 
     const request: PermissionRequest = {
       id: `perm_${randomUUID()}`,
       sessionId,
       tool: tool.name,
       arguments: args,
-      risk: "high",
+      risk: decision.risk,
       source: tool.source,
     };
 

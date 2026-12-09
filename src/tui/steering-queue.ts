@@ -70,6 +70,11 @@ export class SteeringQueue {
     return this.items.splice(0, this.items.length);
   }
 
+  /** Read-only copy of the pending messages; does not drain the buffer. */
+  peek(): readonly string[] {
+    return [...this.items];
+  }
+
   /** Number of messages waiting to be injected. */
   get size(): number {
     return this.items.length;

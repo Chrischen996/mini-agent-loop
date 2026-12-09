@@ -23,6 +23,11 @@ import {
 } from "../subagent-prompts.ts";
 import type { TuiAction, TuiState } from "../state.ts";
 import { PromptQueue } from "../prompt-queue.ts";
+import {
+  completionId,
+  completionMailbox,
+} from "../../session/completion-mailbox.ts";
+import { useCompletionMailbox } from "./useCompletionMailbox.ts";
 
 export type BackgroundWakeupsOptions = {
   /** False for mounted-but-hidden sessions; they must not print or submit. */
@@ -114,27 +119,33 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
           : ` (exit ${task.exitCode})`;
         const outputLabel = outputOmitted ? "Output (final 4 kB)" : "Output";
         const outputText = output || "(no output)";
-        dispatch({
-          type: "ADD_NOTICE",
-          title: "Background task completed",
-          text: `${task.name}: ${task.status}${exit}\nTask ID: ${task.taskId}\n${outputLabel}:\n${outputText}`,
-        });
+        const failed = task.status !== "completed" || (task.exitCode !== undefined && task.exitCode !== null && task.exitCode !== 0);
+        const quietSuccess = !failed && output.trim() === "";
+        if (!quietSuccess) {
+          dispatch({
+            type: "ADD_NOTICE",
+            title: failed ? "Background task failed" : "Background task completed",
+            text: `${task.name}: ${task.status}${exit}\nTask ID: ${task.taskId}\n${outputLabel}:\n${outputText}`,
+          });
+        }
         void refreshBgTaskCount();
 
-        if (wasActivelyWaited) return;
-        const completionPrompt = makeBgTaskCompletionPrompt({
-          taskName: task.name,
-          taskId: task.taskId,
-          status: task.status,
-          exit,
-          outputLabel,
-          outputText,
+        if (wasActivelyWaited || quietSuccess) return;
+        const id = completionId(conversationId, "bg", task.taskId);
+        completionMailbox.enqueue(conversationId, {
+          id,
+          sender: `background task ${task.name}`,
+          status: failed ? "failed" : "completed",
+          payload: makeBgTaskCompletionPrompt({
+            taskName: task.name,
+            taskId: task.taskId,
+            status: task.status,
+            exit,
+            outputLabel,
+            outputText,
+          }),
+          triggerTurn: !wasActivelyWaited,
         });
-        if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion) {
-          promptQueue.push(completionPrompt);
-        } else {
-          void handleSubmitRef.current(completionPrompt);
-        }
       })().catch((error) => {
         dispatch({
           type: "ADD_NOTICE",
@@ -169,22 +180,23 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
           pendingSubagentPromptsRef.current.set(conversationId, queued);
           continue;
         }
-        dispatch({
-          type: "ADD_NOTICE",
-          title: "Background sub-agent completed",
-          text: [
-            `${record.task}: ${status}\nTask ID: ${record.taskId}`,
-            ...(record.worktreePath && record.worktreeBranch
-              ? [`Worktree: ${record.worktreePath}\nBranch: ${record.worktreeBranch}`]
-              : []),
-          ].join("\n"),
+        completionMailbox.enqueue(conversationId, {
+          id: completionId(conversationId, "subagent", record.taskId),
+          sender: `background sub-agent ${record.taskId}`,
+          status: record.status === "failed" ? "failed" : record.partial ? "partial" : "completed",
+          payload: prompt,
+          triggerTurn: true,
+          // Mark the wake delivered only once the mailbox has handed it to the
+          // session. Marking at enqueue time would drop it on a crash before hand-off.
+          onDelivered: () =>
+            subagentTaskRegistry.markAutoWakeDelivered(record.taskId, conversationId).catch((error) => {
+              dispatch({
+                type: "ADD_NOTICE",
+                title: "Sub-agent completion bookkeeping failed",
+                text: error instanceof Error ? error.message : String(error),
+              });
+            }),
         });
-        if (stateRef.current.busy || stateRef.current.pendingPermission || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion) {
-          promptQueue.push(prompt);
-        } else {
-          await subagentTaskRegistry.markAutoWakeDelivered(record.taskId, conversationId);
-          void handleSubmitRef.current(prompt);
-        }
       }
     })().catch((error) => {
       if (cancelled) return;
@@ -213,6 +225,16 @@ export function useBackgroundWakeups(options: BackgroundWakeupsOptions): void {
       if (wakeRefreshTimer !== undefined) clearTimeout(wakeRefreshTimer);
     };
   }, [active, conversationId, dispatch, planStatus, planPhase, subagentTaskRegistry, stateRef, promptQueue, pendingSubagentPromptsRef, handleSubmitRef]);
+
+  // Completion messages from the core mailbox reach the session through the same queue.
+  useCompletionMailbox({
+    active,
+    conversationId,
+    dispatch,
+    stateRef,
+    promptQueue,
+    handleSubmitRef,
+  });
 
   // ── 3. drain the prompt queue once the turn finishes ─────────────────────
   useEffect(() => {

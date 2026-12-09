@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { PromptQueue } from "../prompt-queue.ts";
 import { useLazyRef } from "./useLazyRef.ts";
 
@@ -12,12 +12,19 @@ import { useLazyRef } from "./useLazyRef.ts";
  * caller remembering to mirror the length into component state — the class of
  * bug this replaced.
  */
-export function usePromptQueue(): { promptQueue: PromptQueue; queuedCount: number } {
+export function usePromptQueue(): {
+  promptQueue: PromptQueue;
+  queuedCount: number;
+  /** Ctrl+O popup visibility; the popup itself lives in components/QueuePopup.tsx. */
+  popup: { open: boolean; toggle: () => void };
+} {
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((value) => !value), []);
   const promptQueue = useLazyRef(() => new PromptQueue()).current;
   const subscribe = useCallback(
     (onChange: () => void) => promptQueue.subscribe(onChange),
     [promptQueue],
   );
   const queuedCount = useSyncExternalStore(subscribe, () => promptQueue.getSnapshot());
-  return { promptQueue, queuedCount };
+  return { promptQueue, queuedCount, popup: { open, toggle } };
 }

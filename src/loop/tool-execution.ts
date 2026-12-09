@@ -6,6 +6,15 @@ import { readAskUserRequest } from "../communication/ask-user.ts";
 import type { Tool, ToolResult } from "../tools/types.ts";
 import type { AgentMessage, ToolCall, ToolResultMessage } from "../types.ts";
 import type { LoopEvent } from "../loop.ts";
+import type { PermissionTurnContext } from "../permissions.ts";
+import type { RuntimeExecutionContext } from "../runtime/policy-types.ts";
+import {
+  executeToolWithBroker,
+  type ToolExecutionAuditEvent,
+  type ToolExecutionBroker,
+} from "../runtime/tool-execution-broker.ts";
+import type { PauseGate } from "../orchestration/pause-gate.ts";
+import type { CoordinatorController } from "./coordinator.ts";
 
 export function emitTodoUpdate(
   onEvent: ((event: LoopEvent) => void) | undefined,
@@ -108,6 +117,45 @@ export function appendStoppedToolResults(
     });
     onEvent?.({ type: "tool_end", call, result });
   }
+}
+
+export type ToolExecutorDeps = {
+  broker: ToolExecutionBroker;
+  coordinator: CoordinatorController;
+  runtimeContext: RuntimeExecutionContext;
+  signal?: AbortSignal;
+  permissionTurn?: PermissionTurnContext;
+  authorizeTool?: (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => Promise<void>;
+  onAudit?: (event: ToolExecutionAuditEvent) => void;
+  pauseGate?: PauseGate;
+  onEvent?: (event: LoopEvent) => void;
+  beforeExecute: (tool: Tool) => Promise<void>;
+};
+
+/**
+ * Build the loop's single tool-execution entry point: wait out a pause, apply
+ * the coordinator's exploration guard, then run the tool through the broker so
+ * the permission turn, the sandbox policy and auditing all
+ * apply on one path.
+ */
+export function createToolExecutor(deps: ToolExecutorDeps): (tool: Tool, args: Record<string, unknown>) => Promise<ToolResult> {
+  return async (tool, args) => {
+    await deps.pauseGate?.wait(deps.signal);
+    const guard = deps.coordinator.guardToolCall(tool, deps.onEvent);
+    if (guard.blocked) return guard.blocked;
+
+    return executeToolWithBroker({
+      broker: deps.broker,
+      tool,
+      args,
+      runtimeContext: deps.runtimeContext,
+      signal: deps.signal,
+      permissionTurn: deps.permissionTurn,
+      authorizeTool: deps.authorizeTool,
+      beforeExecute: () => deps.beforeExecute(tool),
+      onAudit: deps.onAudit,
+    });
+  };
 }
 
 export type ExecuteTurnToolsOptions = {

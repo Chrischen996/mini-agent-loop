@@ -15,6 +15,7 @@
 export class PromptQueue {
   private readonly items: string[] = [];
   private readonly listeners = new Set<() => void>();
+  private view: readonly string[] | undefined;
 
   /** Enqueue messages at the tail, in the order given. */
   push(...texts: string[]): void {
@@ -40,6 +41,19 @@ export class PromptQueue {
     const next = this.items.shift();
     if (next !== undefined) this.emit();
     return next;
+  }
+
+  /** Remove the message at `index`; out-of-range is a silent no-op (no notify). */
+  remove(index: number): string | undefined {
+    if (index < 0 || index >= this.items.length) return undefined;
+    const [removed] = this.items.splice(index, 1);
+    this.emit();
+    return removed;
+  }
+
+  /** Immutable snapshot; the reference is stable until the next mutation. */
+  list(): readonly string[] {
+    return (this.view ??= [...this.items]);
   }
 
   /** The message that would be shifted next, without removing it. */
@@ -75,6 +89,7 @@ export class PromptQueue {
   }
 
   private emit(): void {
+    this.view = undefined;
     for (const listener of this.listeners) listener();
   }
 }

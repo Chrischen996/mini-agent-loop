@@ -98,6 +98,7 @@ import { useDiagnosticsNoticeSink } from "./features/diagnostics/index.ts";
 import { GitWorkflow } from "../git/workflow.ts";
 import { BgTaskLivePanel } from "./components/BgTaskLivePanel.tsx";
 import { TasksPane } from "./components/TasksPane.tsx";
+import { QueuePopup } from "./components/QueuePopup.tsx";
 import { TodoRunPanel } from "./components/TodoRunPanel.tsx";
 import { useKeyboardHandler } from "./hooks/useKeyboardHandler.ts";
 import { useSteering } from "./hooks/useSteering.ts";
@@ -343,9 +344,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   const pendingImagesRef = useRef<ImageAttachment[]>([]);
   pendingImagesRef.current = state.pendingImages;
-  // The prompt queue owns both its items and the "Queue n" badge count; the
-  // hook binds the badge through useSyncExternalStore.
-  const { promptQueue, queuedCount } = usePromptQueue();
+  // The queue owns its items, the "Queue n" badge count and the Ctrl+O popup flag.
+  const { promptQueue, queuedCount, popup: queuePopup } = usePromptQueue();
   const diffFilesRef = useRef<string[]>([]);
   const [diffFileCandidates, setDiffFileCandidates] = useState<string[]>([]);
   const pendingSubagentPromptsRef = useRef(new Map<string, string[]>());
@@ -1113,7 +1113,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     backgroundForegroundTask: async () => getBgManager()?.backgroundForegroundTask(),
     dashboardOpen, onCloseDashboard, onOpenDashboard,
     tasksPaneOpen, onCloseTasksPane: () => setTasksPaneOpen(false),
-    isActive: active,
+    queuePopupOpen: queuePopup.open, onToggleQueuePopup: queuePopup.toggle, isActive: active,
   });
 
   // ── direct tool invocation ────────────────────────────────────────────────
@@ -1569,7 +1569,6 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     planStatus: state.currentPlan?.status,
   });
 
-
   const initialPromptStartedRef = useRef(false);
   useEffect(() => {
     if (!initialPrompt || initialPromptStartedRef.current) return;
@@ -1874,7 +1873,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
                 return false;
               }}
               pasteEnabled={!state.pendingPermission && !state.pendingModeRequest && !questionOwnsKeyboard && !pendingTodoRunPlan}
-              focus={active && !state.pendingPermission && !state.pendingModeRequest && !questionOwnsKeyboard && !pendingTodoRunPlan && !bgPanelOpen && !tasksPaneOpen && !dashboardOpen && acMode !== "effort-picker" && !themeDialogOpen}
+              focus={active && !state.pendingPermission && !state.pendingModeRequest && !questionOwnsKeyboard && !pendingTodoRunPlan && !bgPanelOpen && !tasksPaneOpen && !queuePopup.open && !dashboardOpen && acMode !== "effort-picker" && !themeDialogOpen}
               mask={acMode === "model-setup" && modelSetup?.field === "apiKey" ? "*" : undefined}
               onSubmit={(val) => {
                 if (acMode === "session-list") return;
@@ -1972,6 +1971,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
             </Box>
           </>
         )}
+        {queuePopup.open && <QueuePopup queue={promptQueue} steering={steering.actions.listSteering} wakeups={() => pendingSubagentPromptsRef.current.get(conversationId) ?? []} />}
         {bgPanelOpen && (
           <>
             <BgTaskLivePanel

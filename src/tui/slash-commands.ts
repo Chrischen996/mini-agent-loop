@@ -205,6 +205,7 @@ export const HELP_KEYBIND_HINTS: readonly string[] = [
   "Ctrl+Shift+T todo editor",
   "Ctrl+P/N prompt history",
   "Ctrl+G jump to bottom",
+  "Ctrl+O queue",
   "PageUp/PageDown · Ctrl+↑/↓ · ↑/↓ scroll",
 ];
 

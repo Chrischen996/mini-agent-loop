@@ -46,6 +46,9 @@ export type UseKeyboardHandlerDeps = {
   dashboardOpen?: boolean;
   onCloseDashboard?: () => void;
   onOpenDashboard?: () => void;
+  /** Ctrl+O queue popup: while open it owns Esc and swallows other keys. */
+  queuePopupOpen?: boolean;
+  onToggleQueuePopup?: () => void;
   isActive?: boolean;
 };
 
@@ -57,7 +60,7 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     suppressInputEchoRef, pendingPermissionRef, bgPanelOpen, onCloseBgPanel,
     backgroundForegroundTask,
     tasksPaneOpen, onCloseTasksPane,
-    dashboardOpen, onCloseDashboard, onOpenDashboard, isActive = true,
+    dashboardOpen, onCloseDashboard, onOpenDashboard, queuePopupOpen, onToggleQueuePopup, isActive = true,
   } = deps;
   const requestScroll = scrollBy ?? ((delta: number) => dispatch({ type: "SCROLL_BY", delta }));
 
@@ -66,6 +69,18 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     if (key.ctrl && (_ch === "c" || _ch === "C")) {
       abortRef.current.abort();
       exit();
+      return;
+    }
+
+    // Ctrl+O: toggle the queue popup. While open, only Ctrl+O/Esc act here; the
+    // popup's own input handler takes ↑↓ and `d`.
+    if (key.ctrl && (_ch === "o" || _ch === "O") || _ch === "\u000f") {
+      suppressInputEchoRef.current = true;
+      onToggleQueuePopup?.();
+      return;
+    }
+    if (queuePopupOpen) {
+      if (key.escape) onToggleQueuePopup?.();
       return;
     }
 
