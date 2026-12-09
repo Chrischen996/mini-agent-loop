@@ -1,0 +1,36 @@
+.gitignore
+  h_e564a87d1b86b0 6-9
+.mcp.json
+  h_e564a87d1b86b0 4-10,15
+docs/queue-popup-design.md
+  h_e564a87d1b86b0 1-113
+src/tools/desktop.ts
+  h_e564a87d1b86b0 1-252
+src/tools/index.ts
+  h_e564a87d1b86b0 25,71,143-144,224-230
+src/tui/terminal-render-model.ts
+  h_e564a87d1b86b0 18-19,194-202
+src/tui/transcript-lines.ts
+  h_e564a87d1b86b0 3-4,51-52
+test/loop.test.ts
+  h_e564a87d1b86b0 312-381,481-512
+test/multi-agent-role-integration.test.ts
+  h_e564a87d1b86b0 85-136
+test/tui-background-shortcut.test.ts
+  h_e564a87d1b86b0 10-27,59-63,65-68
+test/tui-notice-lines.test.ts
+  h_e564a87d1b86b0 1-93
+test/tui-queue-popup.test.ts
+  h_e564a87d1b86b0 1-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "07cd48cdd246879377f9e457c0d1857d4b631da2",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
