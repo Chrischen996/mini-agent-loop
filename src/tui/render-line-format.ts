@@ -2,6 +2,19 @@ import type { RenderLine } from "./render-lines.ts";
 import { terminalStringWidth } from "./terminal-width.ts";
 import { TUI_COLORS as C, activeThemeName } from "./theme.ts";
 
+/**
+ * Resolve a semantic background slot against the LIVE palette.
+ *
+ * Single source of truth for both render paths: the Ink feed paints
+ * `backgroundColor={backgroundSlotColor(slot)}` and the ANSI/burst channel
+ * emits `backgroundCodes(slot)`. Callers skip the style when this returns an
+ * empty string, which is how no-color themes (`ansi-dark`/`ansi-light` carry
+ * `Foreground: ""`) stay colorless instead of painting black.
+ */
+export function backgroundSlotColor(background: NonNullable<RenderLine["background"]>): string {
+  return background === "user" ? C.userBg : background === "selection" ? C.selection : C.running;
+}
+
 /** Resolve a row's foreground color. Shared by Ink and ANSI renderers. */
 export function renderLineColor(line: Pick<RenderLine, "style" | "tone">): string {
   return line.tone === "success" ? C.success
@@ -61,9 +74,13 @@ export function formatRenderLine(line: RenderLine): string {
 
   // Keep the activity marker independent from the body. Claude Code uses a
   // quiet gutter/pointer even when a live operation is highlighted in amber.
+  // The user prompt is the exception: its `❯` marker carries the theme's user
+  // accent, matching the Ink feed and the scrollback burst renderer.
   if (prefix && (line.prefixTone !== undefined || line.style === "user")) {
     const bodyColor = hexToAnsi(line.style === "user" ? C.assistant : color);
-    const pointerColor = hexToAnsi(line.prefixTone === undefined ? C.muted : renderLineColor({ ...line, tone: line.prefixTone }));
+    const pointerColor = hexToAnsi(line.prefixTone === undefined
+      ? (line.style === "user" ? C.user : C.muted)
+      : renderLineColor({ ...line, tone: line.prefixTone }));
     const pointerCodes = line.prefixBold && !line.bold ? [...codes, 1] : codes;
     const pointerBase = pointerCodes.length ? `\x1b[${pointerCodes.join(";")}m` : "";
     const bodyBase = codes.length ? `\x1b[${codes.join(";")}m` : "";
@@ -75,7 +92,12 @@ export function formatRenderLine(line: RenderLine): string {
   return `${indent}${strike}${rowBase}${visible}${fill}\x1b[0m`;
 }
 
-function backgroundCodes(background: NonNullable<RenderLine["background"]>): number[] {
+/**
+ * ANSI background SGR parameters for a semantic slot, resolved at paint time.
+ * Exported so the scrollback burst channel (`formatSealedRowsText`) and the
+ * incremental renderer share one resolution path instead of re-deriving it.
+ */
+export function backgroundCodes(background: NonNullable<RenderLine["background"]>): number[] {
   // The default Claude palette keeps its original 256-color background codes
   // (renderer tests and muscle memory depend on them). Every other theme
   // resolves the slot through the live palette.
@@ -83,8 +105,7 @@ function backgroundCodes(background: NonNullable<RenderLine["background"]>): num
     const legacy = background === "user" ? "48;5;236" : background === "selection" ? "48;5;24" : "48;5;178";
     return legacy.split(";").map(Number);
   }
-  const value = background === "user" ? C.userBg : background === "selection" ? C.selection : C.running;
-  return toBackgroundCodes(value);
+  return toBackgroundCodes(backgroundSlotColor(background));
 }
 
 function toBackgroundCodes(color: string): number[] {

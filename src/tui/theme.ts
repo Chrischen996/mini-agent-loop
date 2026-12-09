@@ -133,7 +133,13 @@ export function derivePalette(colors: GeminiColorsTheme): TuiPalette {
     success: first(colors.AccentGreen, colors.DiffAdded),
     error: first(colors.AccentRed, colors.DiffRemoved),
     badgeText: colors.type === "light" ? first(colors.Foreground) : first(colors.Background),
-    userBg: first(colors.MessageBackground, colors.InputBackground, colors.DarkGray),
+    // `DarkGray` is a FOREGROUND slot (borders/gutters); reusing it as a
+    // background produced a heavy gray slab behind dark text on light themes
+    // (xcode-light's #c0c0c0). Light palettes therefore only tint when they
+    // actually declare a background-ish slot, and otherwise render no bar.
+    userBg: colors.type === "light"
+      ? first(colors.MessageBackground, colors.InputBackground)
+      : first(colors.MessageBackground, colors.InputBackground, colors.DarkGray),
     gutter: first(colors.DarkGray, colors.Gray),
     inlineCodeBg: first(colors.InputBackground, colors.MessageBackground, colors.DarkGray),
   };

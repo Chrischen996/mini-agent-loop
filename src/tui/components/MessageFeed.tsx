@@ -7,7 +7,8 @@ import type { PhysicalRow } from "../message-rows.ts";
 import { activityPresentation, activityRowColor, formatActivity, loadingGlyph, LOADING_FRAME_MS } from "../activity.ts";
 import { statusLabel } from "../claude-style.ts";
 import { bootProbe } from "../boot-trace.ts";
-import { hexToAnsi } from "../render-line-format.ts";
+import { hexToAnsi, backgroundSlotColor, backgroundCodes } from "../render-line-format.ts";
+import { terminalStringWidth } from "../terminal-width.ts";
 import { codeTokenAttrs, codeTokenColor, type CodeSpan } from "../code-highlight.ts";
 
 /** Compose one SGR sequence for a highlighted token run. */
@@ -28,9 +29,26 @@ function rowColor(row: PhysicalRow): string | undefined {
   if (row.tone === "error" || row.style === "error") return C.error;
   if (row.style === "thinking") return C.thinking;
   if (row.style === "tool" || row.style === "todo") return C.info;
-  if (row.style === "user") return C.user;
+  // The prompt body reads in the theme's foreground color, not the accent:
+  // the accent is reserved for the `❯` marker (Claude Code keeps the typed
+  // prompt white on its gray row). The marker is painted separately below.
+  if (row.style === "user") return C.assistant;
   if (row.style === "border" || row.style === "muted") return C.muted;
   return undefined;
+}
+
+/**
+ * Pad a row to its background-bar width in display cells.
+ *
+ * `String.length` is wrong here: a CJK prompt spends two cells per character
+ * and a wide emoji spends two per cluster, so counting code units would leave
+ * a ragged tinted edge. Rows already wider than the budget are returned
+ * untouched — the projection wrapped them, so this is a defensive bound.
+ */
+function padToBar(text: string, fillWidth: number | undefined): string {
+  if (fillWidth === undefined) return text;
+  const missing = fillWidth - terminalStringWidth(text);
+  return missing > 0 ? `${text}${" ".repeat(missing)}` : text;
 }
 
 /**
@@ -43,10 +61,15 @@ function rowColor(row: PhysicalRow): string | undefined {
  * scrolled history escaped its slice and overwrote other frame rows.
  */
 const PhysicalRowText = React.memo(function PhysicalRowText({ row, marker }: { row: PhysicalRow; marker: string }): React.ReactElement {
+  // A row-level background slot becomes one continuous bar: marker, body and
+  // padding all carry it, so the tint spans the feed's content width instead
+  // of stopping at the last glyph.
+  const background = row.background ? backgroundSlotColor(row.background) || undefined : undefined;
+  const rowMarker = `${marker}${row.marker ?? ""}`;
   if (row.spans?.length) {
     return (
-      <Text wrap="truncate-end">
-        {marker}
+      <Text wrap="truncate-end" backgroundColor={background}>
+        {rowMarker}
         {row.spans.map((span, spanIndex) => {
           const attrs = codeTokenAttrs(span.kind);
           return (
@@ -58,16 +81,37 @@ const PhysicalRowText = React.memo(function PhysicalRowText({ row, marker }: { r
       </Text>
     );
   }
-  const content = marker + row.text;
+  // Pad measured in display cells, never `String.length`: CJK/emoji prompts
+  // would otherwise leave the bar short.
+  const padded = padToBar(`${rowMarker}${row.text}`, row.fillWidth);
+  // The prompt's `❯` keeps its own accent run; the body reads in the theme
+  // foreground on the tinted bar (Claude Code keeps the typed prompt white).
+  if (row.style === "user" && row.marker) {
+    return (
+      <Text
+        color={rowColor(row)}
+        dimColor={row.dim}
+        bold={row.bold}
+        italic={row.italic}
+        backgroundColor={background}
+        wrap="truncate-end"
+      >
+        {marker}
+        <Text color={C.user} bold>{row.marker}</Text>
+        {padded.slice(rowMarker.length)}
+      </Text>
+    );
+  }
   return (
     <Text
       color={rowColor(row)}
       dimColor={row.dim}
       bold={row.bold}
       italic={row.italic}
+      backgroundColor={background}
       wrap="truncate-end"
     >
-      {content === "" ? " " : content}
+      {padded === "" ? " " : padded}
     </Text>
   );
 });
@@ -340,16 +384,41 @@ function MessageFeedInner({
  */
 export function formatSealedRowsText(rows: readonly PhysicalRow[]): string {
   const lines = rows.map((row) => {
+    const marker = row.marker ?? "";
     if (row.spans?.length) {
       const runs = row.spans.map((span) => `${spanCodes(span)}${span.text}`).join("");
-      return `\x1b[0m ${runs}\x1b[0m`;
+      return `\x1b[0m ${marker}${runs}\x1b[0m`;
     }
-    const codes: string[] = [];
-    if (row.bold) codes.push("1");
-    if (row.italic) codes.push("3");
-    if (row.dim) codes.push("2");
-    codes.push(hexToAnsi(rowColor(row) ?? C.assistant));
-    return `\x1b[${codes.join(";")}m ${row.text}\x1b[0m`;
+    // Scrollback must match the Ink frame: the prompt body reads in the theme
+    // foreground while its `❯` marker keeps the accent. Raw SGR here, so each
+    // run opens its own sequence and the row ends with a hard reset.
+    const baseCodes: string[] = [];
+    if (row.bold) baseCodes.push("1");
+    if (row.italic) baseCodes.push("3");
+    if (row.dim) baseCodes.push("2");
+    baseCodes.push(hexToAnsi(rowColor(row) ?? C.assistant));
+    if (row.background) baseCodes.push(...backgroundCodes(row.background).map(String));
+    const base = `\x1b[${baseCodes.filter(Boolean).join(";")}m`;
+
+    const accentMarker = row.style === "user" && marker !== "";
+    let head: string;
+    if (accentMarker) {
+      const markerCodes: string[] = [];
+      if (row.bold) markerCodes.push("1");
+      if (row.dim) markerCodes.push("2");
+      markerCodes.push(hexToAnsi(C.user));
+      if (row.background) markerCodes.push(...backgroundCodes(row.background).map(String));
+      head = `${base}\x1b[${markerCodes.filter(Boolean).join(";")}m${marker}${base}`;
+    } else {
+      head = `${base}${marker}`;
+    }
+
+    // The pad sits INSIDE the open SGR run so the bar covers the full feed
+    // content width; padding after the reset would print untinted.
+    const padding = row.fillWidth === undefined
+      ? ""
+      : " ".repeat(Math.max(0, row.fillWidth - terminalStringWidth(` ${marker}${row.text}`)));
+    return `\x1b[0m ${head}${row.text}${padding}\x1b[0m`;
   });
   return `${lines.join("\n")}\n`;
 }

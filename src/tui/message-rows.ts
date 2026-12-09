@@ -33,6 +33,21 @@ export type PhysicalRow = {
   italic?: boolean;
   /** Token runs for syntax-highlighted rows (fenced code). */
   spans?: readonly CodeSpan[];
+  /**
+   * Marker painted BEFORE `text` in its own color (the user prompt's `❯`).
+   * Kept out of `text` on purpose: `rowTexts()` feeds stream-commit dedup and
+   * `/search`, and a marker there would shift every overlap comparison.
+   */
+  marker?: string;
+  /**
+   * Semantic background slot, resolved against the LIVE palette at paint time
+   * (`backgroundSlotColor` for Ink, `backgroundCodes` for raw ANSI). Storing
+   * the slot name instead of a hex value is what lets `/theme` recolor rows
+   * without rebuilding the projection or invalidating the height cache.
+   */
+  background?: RenderLine["background"];
+  /** Display width the background bar must cover (feed content width). */
+  fillWidth?: number;
 };
 
 /** Marker + body column budget for assistant/user blocks inside the feed. */
@@ -308,9 +323,24 @@ export function messagePhysicalRows(
   const rows: PhysicalRow[] = [blankRow(`message-${index}-gap`)];
   switch (message.kind) {
     case "user": {
+      // The prompt block mirrors Claude Code: an accent-colored `❯` marker, the
+      // body in the theme's foreground color, and a background bar tinted by
+      // the theme's `userBg` slot spanning the feed content width. `bodyWidth`
+      // already reserves these two columns (feed paddingX + marker), so the
+      // wrap budget and therefore the row count are unchanged by this styling.
       const text = message.displayText ?? message.text;
+      // Feed paddingX={1} (2 cols) is the widest a row may be; the projection
+      // paints the bar to exactly that column budget.
+      const barWidth = Math.max(1, width - 2);
       wrapTerminalLine(text, bodyWidth(width)).forEach((line, rowIndex) => {
-        rows.push({ key: `message-${index}-user-${rowIndex}`, text: line, style: "user" });
+        rows.push({
+          key: `message-${index}-user-${rowIndex}`,
+          text: line,
+          style: "user",
+          marker: rowIndex === 0 ? "❯ " : "  ",
+          background: "user",
+          fillWidth: barWidth,
+        });
       });
       message.images?.forEach((image, imageIndex) => {
         rows.push({
@@ -318,6 +348,8 @@ export function messagePhysicalRows(
           text: `[image: ${image.path.split("/").pop() ?? image.path}]`,
           style: "muted",
           dim: true,
+          // Keep attachment rows in the prompt's hanging-indent column.
+          marker: "  ",
         });
       });
       return rows;
