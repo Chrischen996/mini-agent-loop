@@ -1,0 +1,22 @@
+src/tui/components/MessageFeed.tsx
+  h_e564a87d1b86b0 10-11,32-35,40-53,64-68,71-72,84-104,111,114,387,390,392-421
+src/tui/message-rows.ts
+  h_e564a87d1b86b0 36-50,326-330,332-334,336-343,351-352
+src/tui/render-line-format.ts
+  h_e564a87d1b86b0 5-17,77-78,81-83,95-100,108
+src/tui/theme.ts
+  h_e564a87d1b86b0 136-142
+test/tui-user-message-style.test.ts
+  h_e564a87d1b86b0 1-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d68d103a07bf125809f212706e7324e90c8fdcc7",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
