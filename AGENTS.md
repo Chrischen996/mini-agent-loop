@@ -2,7 +2,7 @@
 
 ## Project
 
-`mini-agent-loop` is an educational Pi-style coding-agent runtime in TypeScript. The main flow is user prompt → LLM → validated tool calls → tool results → next LLM turn. Major areas:
+`mini-agent-loop` is a production-oriented TypeScript coding-agent runtime. The main flow is user prompt → LLM → validated tool calls → tool results → next LLM turn. Major areas:
 
 - `src/loop.ts`, `src/types.ts`, `src/context.ts`: agent loop, messages, context management.
 - `src/llm/`, `src/pi-ai/`: provider/model configuration and streaming adapters.
