@@ -1,6 +1,7 @@
 import type { ChatMessage } from "./state.ts";
 import { markdownRowText, parseMarkdownLines } from "./markdown-lines.ts";
-import { noticeText, noticeTitle, toolArgumentSummary } from "./claude-style.ts";
+import { toolArgumentSummary } from "./claude-style.ts";
+import { noticeRenderLines } from "./notice-lines.ts";
 import { isSubagentProtocolText, isSubagentToolName } from "./subagent-lines.ts";
 import { toolVisualName, toolVisualStatusIcon } from "./tool-lines.ts";
 import { buildToolResultRows, TOOL_RESULT_MAX_LINES, toolResultRowText } from "./tool-result-lines.ts";
@@ -47,8 +48,8 @@ function messageRows(message: ChatMessage, width: number, focused: boolean): str
     return ["", ...rowsFor([head, ...preview].join("\n"), width)];
   }
   if (message.kind === "notice") {
-    const title = message.title ? noticeTitle(message.title) : "";
-    return ["", ...rowsFor([title, noticeText(message.text)].filter(Boolean).join("\n"), width)];
+    const lines = noticeRenderLines(message.title, message.text, { keyPrefix: "notice", width });
+    return ["", ...rowsFor(lines.map((line) => `${line.prefix ?? ""}${line.text}`).join("\n"), width)];
   }
   if (message.kind === "error") return ["", ...rowsFor(`✗ ${message.text}`, width)];
   if (message.kind === "subagent_call") return ["", ...rowsFor(`⎿ ${message.profile ?? "subagent"} ${message.status}`, width)];

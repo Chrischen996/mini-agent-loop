@@ -3,6 +3,10 @@ node_modules/
 dist/
 *.log
 .env
+# Environment backups/variants (`.env.bak-*`, `.env.local`, ...) carry real
+# provider keys; only the canonical `.env` above was covered before.
+.env.*
+!.env.example
 .DS_Store
 .history/
 .subagent-tasks/

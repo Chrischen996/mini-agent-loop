@@ -22,6 +22,7 @@ import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
 import { createTriggerTools } from "../triggers/tools.ts";
 import type { TriggerManager } from "../triggers/manager.ts";
 import { createAskUserTool } from "../communication/ask-user-tool.ts";
+import { createDesktopTools, DESKTOP_TOOL_NAMES } from "./desktop.ts";
 
 export type { JsonSchema, Tool, ToolCapabilities, ToolResult } from "./types.ts";
 export type { ReadArgs } from "./read.ts";
@@ -67,7 +68,7 @@ export type ToolName =
   | "validate_workspace" | "TodoWrite" | "request_permission_mode"
   | "batch_search" | "apply_edits" | "read_spill" | "quick_outline" | "workspace_snapshot"
   | "trigger_create" | "trigger_list" | "trigger_pause" | "trigger_delete" | "trigger_run"
-  | "ask_user";
+  | "ask_user" | "desktop_screenshot" | "desktop_mouse" | "desktop_keyboard";
 
 const WEB_ACCESS_TOOL_NAMES = new Set<ToolName>([
   "web_search",
@@ -139,6 +140,8 @@ export function createTools(
     codebaseStore?: RepositoryStore;
     codebaseProvider?: CodebaseSemanticProvider;
     webAccess?: boolean;
+    /** Enable desktop_screenshot / desktop_mouse / desktop_keyboard. Off by default; pass `desktop: true` to opt in. */
+    desktop?: boolean;
     /** Pre-created sandbox runner. Pass `undefined` for no sandbox. */
     sandboxRunner?: SandboxRunner;
     /** Original sandbox config (for reference in error messages). */
@@ -217,6 +220,13 @@ export function createTools(
       : [...WEB_ACCESS_TOOL_NAMES];
     tools.push(...createWebAccessTools(cwd).filter((tool) =>
       selectedWeb.includes(tool.name as ToolName) && !options.excludeTools?.includes(tool.name as ToolName)));
+  }
+  if (options.desktop === true) {
+    const selectedDesktop: string[] = explicitSelection
+      ? explicitSelection.filter((name) => (DESKTOP_TOOL_NAMES as readonly string[]).includes(name))
+      : [...DESKTOP_TOOL_NAMES];
+    tools.push(...createDesktopTools().filter((tool) =>
+      selectedDesktop.includes(tool.name) && !options.excludeTools?.includes(tool.name as ToolName)));
   }
   return tools;
 }

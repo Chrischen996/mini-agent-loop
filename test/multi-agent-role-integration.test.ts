@@ -82,4 +82,56 @@ describe("multi-agent role model setup end-to-end", () => {
     const third = factory.getTools(roleConfigured);
     assert.equal(second, third);
   });
+
+  it("factory rebuilds tools when the same model moves to another provider or endpoint", () => {
+    const factory = new SubagentToolsFactory();
+    const base = {
+      parentLlm: makeLlm({ model: "shared-model", provider: "openai", baseUrl: "https://api.openai.com/v1" }),
+      parentTools: { list: () => [] } as never,
+      visionPreprocessors: [],
+      onSubagentEvent: (): void => {},
+      getPermissionTurn: (): undefined => undefined,
+      parentRuntime: {} as never,
+    };
+
+    const first = factory.getTools(base);
+    const sameAgain = factory.getTools({ ...base });
+    assert.equal(first, sameAgain, "identical inputs must reuse the cached tools");
+
+    const otherProvider = factory.getTools({
+      ...base,
+      parentLlm: makeLlm({ model: "shared-model", provider: "anthropic", baseUrl: "https://api.anthropic.com/v1" }),
+    });
+    assert.notEqual(first, otherProvider, "a different provider/endpoint must rebuild");
+
+    const otherEndpoint = factory.getTools({
+      ...base,
+      parentLlm: makeLlm({ model: "shared-model", provider: "openai", baseUrl: "https://gateway.example/v1" }),
+    });
+    assert.notEqual(otherProvider, otherEndpoint, "a different base URL must rebuild");
+  });
+
+  it("factory rebuilds tools when budgets or the worktree root change", () => {
+    const factory = new SubagentToolsFactory();
+    const base = {
+      parentLlm: makeLlm(),
+      parentTools: { list: () => [] } as never,
+      visionPreprocessors: [],
+      onSubagentEvent: (): void => {},
+      getPermissionTurn: (): undefined => undefined,
+      parentRuntime: {} as never,
+      globalTokenBudget: 1000,
+      worktreeSourceCwd: "/project-a",
+    };
+
+    const first = factory.getTools(base);
+    const sameAgain = factory.getTools({ ...base });
+    assert.equal(first, sameAgain);
+
+    const budgetChanged = factory.getTools({ ...base, globalTokenBudget: 2000 });
+    assert.notEqual(first, budgetChanged);
+
+    const worktreeChanged = factory.getTools({ ...base, worktreeSourceCwd: "/project-b" });
+    assert.notEqual(budgetChanged, worktreeChanged);
+  });
 });

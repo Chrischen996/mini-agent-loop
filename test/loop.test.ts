@@ -309,6 +309,76 @@ describe("runAgentLoop", () => {
     }
   });
 
+  it("skips automatic validation when runtime policy does not allow the tool", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-auto-validation-denied-"));
+    try {
+      await writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }), "utf8");
+      let calls = 0;
+      const messages = await runAgentLoop("write", {
+        llm: dummyLlm,
+        tools: [{
+          name: "write",
+          description: "write",
+          parameters: { type: "object" },
+          execute: async () => ({ content: "written" }),
+        }],
+        autoValidate: true,
+        validationWorkspace: root,
+        runtimeContext: { allowedTools: ["write"] },
+        chat: async () => {
+          calls += 1;
+          return calls === 1
+            ? { role: "assistant", content: "", toolCalls: [{ id: "write_1", name: "write", arguments: {} }] }
+            : { role: "assistant", content: "done" };
+        },
+      });
+      // The call/result pair must still exist so the transcript stays valid,
+      // but the result reports that policy skipped validation.
+      const validationTool = messages.find((message) => message.role === "tool" && message.name === "validate_workspace");
+      assert.ok(validationTool && validationTool.role === "tool");
+      assert.equal(validationTool.isError, true);
+      assert.match(String(validationTool.content), /not allowed by the active runtime policy/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("skips automatic validation when required sandbox isolation is unavailable", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-auto-validation-sandbox-"));
+    try {
+      await writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }), "utf8");
+      let calls = 0;
+      const messages = await runAgentLoop("write", {
+        llm: dummyLlm,
+        tools: [{
+          name: "write",
+          description: "write",
+          parameters: { type: "object" },
+          // Declared as non-writing on purpose: this test isolates the gate on
+          // the *validation* step, so the write call itself must clear the
+          // sandbox check before auto-validation is attempted.
+          capabilities: { writeWorkspace: false },
+          execute: async () => ({ content: "written" }),
+        }],
+        autoValidate: true,
+        validationWorkspace: root,
+        runtimeContext: { sandboxMode: "required", sandboxIsolation: "none" },
+        chat: async () => {
+          calls += 1;
+          return calls === 1
+            ? { role: "assistant", content: "", toolCalls: [{ id: "write_1", name: "write", arguments: {} }] }
+            : { role: "assistant", content: "done" };
+        },
+      });
+      const validationTool = messages.find((message) => message.role === "tool" && message.name === "validate_workspace");
+      assert.ok(validationTool && validationTool.role === "tool");
+      assert.equal(validationTool.isError, true);
+      assert.match(String(validationTool.content), /Sandbox policy|secure isolation/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("unknown tool becomes isError tool result without throwing", async () => {
     const tools = createDefaultTools(process.cwd());
     const chat = createUnknownToolFauxChat("call_unknown_1");
@@ -408,6 +478,38 @@ describe("runAgentLoop", () => {
 });
 
 describe("runAgentTurn", () => {
+  it("attributes a generated plan to the runtime session, not a shared placeholder", async () => {
+    const sessionId = `plan-owner-${Date.now()}`;
+    const events: import("../src/plan/types.ts").PlanActEvent[] = [];
+
+    await runAgentTurn(createAgentHistory(), "plan it", {
+      llm: dummyLlm,
+      tools: [],
+      sessionPhase: "planning",
+      runtimeContext: { sessionId },
+      onPlanEvent: (event) => events.push(event),
+      chat: async () => ({
+        role: "assistant",
+        content: [
+          "```json",
+          JSON.stringify({
+            summary: "Do the thing",
+            steps: [{ id: "step_1", order: 1, description: "read the file", tool: "read", arguments: {} }],
+          }),
+          "```",
+        ].join("\n"),
+      }),
+    });
+
+    const started = events.find((event) => event.type === "planning_started");
+    assert.ok(started && started.type === "planning_started");
+    assert.equal(started.sessionId, sessionId);
+
+    const generated = events.find((event) => event.type === "plan_generated");
+    assert.ok(generated && generated.type === "plan_generated");
+    assert.equal(generated.plan.sessionId, sessionId);
+  });
+
   it("does not report planning started when resuming another plan phase", async () => {
     const events: import("../src/plan/types.ts").PlanActEvent[] = [];
 

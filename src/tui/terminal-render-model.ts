@@ -15,7 +15,8 @@ import { autocompleteRenderLines, askUserRenderLines, modeRequestRenderLines, pe
 import type { TerminalAutocompleteState } from "./terminal-autocomplete-controller.ts";
 import { pickerChromeRows } from "./picker-window.ts";
 import { promptPlaceholder } from "./input-utils.ts";
-import { noticeText, noticeTitle, toolArgumentSummary } from "./claude-style.ts";
+import { toolArgumentSummary } from "./claude-style.ts";
+import { noticeRenderLines } from "./notice-lines.ts";
 import { buildStatusSegments } from "./status-line.ts";
 import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import { isSubagentProtocolText, isSubagentToolName, subagentRenderLines } from "./subagent-lines.ts";
@@ -190,9 +191,15 @@ export function buildTerminalRenderLines(
       continue;
     }
     if (message.kind === "notice") {
-      const title = noticeTitle(message.title);
-      if (title) lines.push({ key: `message-${index}-title`, text: title, style: "border", bold: true });
-      lines.push(...plainPreviewLines(noticeText(message.text), `message-${index}-notice`).map((line) => ({ ...line, prefix: "  " })));
+      // Notices render as the same compact card the Ink feed paints. The
+      // shared projection keeps ANSI, Ink, and scrollback identical; the
+      // headless frame adds a two-column indent to sit beside the feed's
+      // `paddingX={1}` and the `⏺ ` message column.
+      lines.push(...noticeRenderLines(message.title, message.text, {
+        keyPrefix: `message-${index}-notice`,
+        indent: 2,
+        width,
+      }));
       continue;
     }
     if (message.kind === "subagent_call") {
