@@ -43,6 +43,69 @@ describe("PermissionManager", () => {
     });
   });
 
+  it("plan mode denies a custom tool that declares write capability", async () => {
+    const manager = new PermissionManager("plan");
+    const customWrite: Tool = {
+      ...writeTool,
+      name: "my_custom_mutator",
+      capabilities: { writeWorkspace: true },
+    };
+    const events: Array<{ type: string; risk: string }> = [];
+    manager.onPermissionEvent = (event) => {
+      events.push({ type: event.type, risk: event.request.risk });
+    };
+    await assert.rejects(
+      manager.authorize("session", customWrite, { path: "a.txt" }, undefined, () => {
+        throw new Error("plan mode must not open interactive approval");
+      }),
+      /Permission denied.*plan mode/,
+    );
+    assert.equal(events[0]?.type, "request");
+    assert.equal(events[0]?.risk, "high");
+    assert.equal(events[1]?.type, "deny");
+  });
+
+  it("plan mode denies a custom tool that declares process execution", async () => {
+    const manager = new PermissionManager("plan");
+    const customProcess: Tool = {
+      ...writeTool,
+      name: "my_custom_runner",
+      capabilities: { executeProcess: true },
+    };
+    await assert.rejects(
+      manager.authorize("session", customProcess, {}, undefined, () => {
+        throw new Error("plan mode must not open interactive approval");
+      }),
+      /Permission denied.*plan mode/,
+    );
+  });
+
+  it("plan mode allows a custom tool that only declares read capability", async () => {
+    const manager = new PermissionManager("plan");
+    const customRead: Tool = {
+      ...writeTool,
+      name: "my_custom_reader",
+      capabilities: { readWorkspace: true },
+    };
+    await manager.authorize("session", customRead, { path: "a.txt" }, undefined, () => {
+      throw new Error("read-only custom tool should not request permission");
+    });
+  });
+
+  it("plan mode keeps session-state tools usable", async () => {
+    const manager = new PermissionManager("plan");
+    for (const name of ["TodoWrite", "ask_user", "request_permission_mode"]) {
+      const tool: Tool = {
+        ...writeTool,
+        name,
+        capabilities: { writeWorkspace: false, executeProcess: false, requiresApproval: false },
+      };
+      await manager.authorize("session", tool, {}, undefined, () => {
+        throw new Error(`${name} must stay usable in plan mode`);
+      });
+    }
+  });
+
   it("does not warn when many tools share one cancellation signal", async () => {
     const manager = new PermissionManager("bypass");
     const turn = manager.beginTurn("parallel", () => {});
