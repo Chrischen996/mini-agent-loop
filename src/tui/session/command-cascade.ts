@@ -25,6 +25,7 @@ import type { SlashCommand } from "../slash-commands.ts";
 import type { CopyTarget } from "../copy-text.ts";
 import type { ModelSelectOptions } from "../model-switcher.ts";
 import type { PlanOverrideResult } from "../plan-commands.ts";
+import type { PlanCapture } from "../requirement-commands.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import type { ThinkingMode } from "../../thinking-policy.ts";
 import {
@@ -72,7 +73,7 @@ export type CommandCascadeContext = {
   sessionProvenanceRef: MutableRefObject<Record<string, unknown>>;
   /** Persisted workspace snapshot ref (resets on /clear, seeds on resume). */
   workspaceSnapshotRef: MutableRefObject<unknown>;
-  planCaptureRef: MutableRefObject<{ prompt: string } | null>;
+  planCaptureRef: MutableRefObject<PlanCapture | null>;
   execCaptureRef: MutableRefObject<{ mode: "run" | "retry" } | null>;
   diffFilesRef: MutableRefObject<string[]>;
   resizeRefreshRef: MutableRefObject<number>;
@@ -82,6 +83,7 @@ export type CommandCascadeContext = {
   allToolsRef: MutableRefObject<ToolProvider>;
   mcpStatuses?: () => readonly McpServerStatus[];
   mcpTools?: () => readonly Tool[];
+  setMcpDetails: (details: { title: string; text: string } | null) => void;
   modelContextWindows: Record<string, number>;
   systemPromptContext: TuiSystemPromptContext;
   getBgManager: () => BgTaskManager | null;

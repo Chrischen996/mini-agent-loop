@@ -39,6 +39,7 @@ import { isTuiFeatureEnabled } from "../execution-policy.ts";
 import { steeringDisplayText } from "../steering-queue.ts";
 import { completionMailbox, renderCompletionMessage } from "../../session/completion-mailbox.ts";
 import { finalizeExecCapture, finalizePlanCapture, type PlanOverrideResult } from "../plan-commands.ts";
+import type { PlanCapture } from "../requirement-commands.ts";
 import { imageAttachmentToPart } from "../image-attachments.ts";
 import { defaultSkillRegistry } from "../../skills/index.ts";
 import { formatLlmTimeoutMessage } from "../turn-messages.ts";
@@ -83,7 +84,7 @@ export type TurnExecutionContext = {
   pendingImagesRef: MutableRefObject<ImageAttachment[]>;
   skillNamesRef: MutableRefObject<string[]>;
   thinkingPolicyModeRef: MutableRefObject<ThinkingMode>;
-  planCaptureRef: MutableRefObject<{ prompt: string } | null>;
+  planCaptureRef: MutableRefObject<PlanCapture | null>;
   execCaptureRef: MutableRefObject<{ mode: "run" | "retry" } | null>;
   permissionTurnRef: MutableRefObject<PermissionTurnContext | null>;
   abortRef: MutableRefObject<AbortController>;

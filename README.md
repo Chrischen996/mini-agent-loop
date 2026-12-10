@@ -25,6 +25,10 @@ model control:
 - **Per-role subagent models** — pin a different model for each subagent role in
   a single conversation with `/model-role`, with full connections persisted in
   session snapshots and restored on resume.
+- **Requirement spec loop** — `/spec` clarifies a requirement into saved
+  acceptance criteria and `/spec-run` implements it with the bound coder model,
+  reviewing every criterion with a read-only reviewer before reporting the
+  verdict back into the session.
 
 See [Persistent thread goals](#persistent-thread-goals),
 [Terminal TUI](#terminal-tui), and [Configuration](#configuration) for details.
@@ -1183,6 +1187,9 @@ variables to configure the defaults. `MINI_AGENT_MAX_TURNS` or an explicit
 `maxTurns` opts a caller into the legacy hard-stop path for compatibility.
 TUI supports plan workflow slash commands: `/plan`, `/plan-show`, `/plan-approve`,
 `/plan-reject`, `/plan-run`, `/plan-retry`, `/plan-history`, `/plan-archive`.
+`/spec` and `/spec-run` extend the same saved-plan store with a requirement
+confirmation and criterion-checked execution loop — see
+[Requirement spec loop](#requirement-spec-loop).
 Terminal input follows the Claude Code-style priority order: `Tab`/`↑↓` first
 operate the active command, argument, file, model, or profile picker; when no
 picker is open, `Ctrl+P`/`Ctrl+N` (or `Cmd+P`/`Cmd+N`) recall older and newer
@@ -1242,6 +1249,33 @@ and printed by CLI / TUI / server events.
 
 Successful `--plan-execute` runs auto-archive a completed copy to
 `.mini-agent/plan/history/<id>.json` (current plan is left in place).
+
+### Requirement spec loop
+
+`/spec` and `/spec-run` add a criterion-checked execution loop on top of the
+saved-plan store. The pure decision helpers live in `src/requirement/`
+(prompt building, acceptance-criteria parsing, the coder→review round loop);
+the TUI wiring lives in `src/tui/requirement-commands.ts`.
+
+1. **`/spec <requirement>`** runs a plan-mode turn whose prompt asks the
+   planning model to clarify first, then emit a spec with a `## 需求` and a
+   `## 验收标准` section (one checkable criterion per line). The capture is
+   tagged `kind: "spec"`; if the turn only asked clarifying questions — that
+   is, the answer contains no acceptance criteria — nothing is saved and the
+   notice explains what a spec still needs.
+2. **`/spec-run`** executes the saved spec against its criteria. It refuses to
+   start when no coder model is bound (`/model-role coder <profile>`): the
+   executor never falls back to the planning model. Each round runs the
+   `coder` sub-agent under `bypass` permissions and the read-only `reviewer`
+   sub-agent under `plan` permissions; the previous permission mode is
+   restored in a `finally`, on success, failure and cancellation alike. With
+   default `maxRounds = 2`, a failing round retries with only the unmet
+   criteria before reporting the remaining gap.
+3. **Verdict write-back**: the per-criterion PASS/FAIL list (with the
+   reviewer's evidence) is appended to the main session history as a
+   model-visible event, so the planning model sees what was verified. An
+   unparseable or incomplete verdict counts as failing — success is never
+   reported without evidence.
 
 Thinking strength is configured independently from model selection. In either
 TUI, press `Ctrl+R` to cycle through all levels supported by the active model;

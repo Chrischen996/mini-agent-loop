@@ -1,0 +1,98 @@
+/// <reference types="../ink-testing-library.d.ts" />
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { resolvePromptSubmit, type PromptSubmitState } from "../src/tui/session/prompt-submit.ts";
+import { findExactModelReferenceMatch, getAllModels } from "../src/models.ts";
+
+const base: PromptSubmitState = {
+  value: "hello",
+  acMode: null,
+  acIndex: 0,
+  modelPickerSection: "catalog",
+  cmdCandidates: [],
+  configuredModelCandidates: [],
+  modelCandidates: [],
+  diffFiles: [],
+};
+
+const state = (overrides: Partial<PromptSubmitState>): PromptSubmitState => ({ ...base, ...overrides });
+
+describe("resolvePromptSubmit", () => {
+  it("submits plain text and records it in input history", () => {
+    assert.deepEqual(resolvePromptSubmit(state({})), {
+      kind: "submit",
+      value: "hello",
+      recordHistory: true,
+    });
+  });
+
+  it("swallows Enter while the saved-session picker owns the prompt", () => {
+    assert.deepEqual(resolvePromptSubmit(state({ acMode: "session-list" })), { kind: "ignore" });
+  });
+
+  it("opens the highlighted workspace diff", () => {
+    assert.deepEqual(
+      resolvePromptSubmit(state({ acMode: "workspace-diff-files", diffFiles: ["src/a.ts", "src/b.ts"], acIndex: 1 })),
+      { kind: "open-diff", path: "src/b.ts" },
+    );
+  });
+
+  it("submits an exact slash command instead of reopening the palette", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "/help",
+      acMode: "command",
+      cmdCandidates: [{ name: "help", usage: "/help", description: "" }],
+    }));
+    assert.deepEqual(decision, { kind: "submit", value: "/help", recordHistory: true });
+  });
+
+  it("completes a partially typed command", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "/he",
+      acMode: "command",
+      cmdCandidates: [{ name: "help", usage: "/help", description: "" }],
+    }));
+    assert.deepEqual(decision, { kind: "accept-command" });
+  });
+
+  it("activates the highlighted saved profile from the configured section", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "",
+      acMode: "model-picker",
+      modelPickerSection: "configured",
+      configuredModelCandidates: [{ name: "work", model: "openai/gpt-4o" } as never],
+    }));
+    assert.deepEqual(decision, { kind: "activate-profile", name: "work" });
+  });
+
+  it("stays in the picker when the configured section has no query", () => {
+    assert.deepEqual(
+      resolvePromptSubmit(state({ value: "  ", acMode: "model-picker", modelPickerSection: "configured" })),
+      { kind: "ignore" },
+    );
+  });
+
+  it("restores the model command when the picker holds a bare typed reference", () => {
+    // Pick a catalog reference the model resolver accepts, so this asserts the
+    // bare-query path rather than catalog drift.
+    const reference = getAllModels()
+      .map((model) => `${model.provider}/${model.id}`)
+      .find((candidate) => {
+        const match = findExactModelReferenceMatch(candidate, getAllModels());
+        return Boolean(match?.model && !match.ambiguous);
+      });
+    assert.ok(reference, "the catalog must contain at least one exact model reference");
+    const decision = resolvePromptSubmit(state({ value: reference, acMode: "model-picker" }));
+    assert.equal(decision.kind, "submit");
+    assert.equal(decision.kind === "submit" ? decision.value : "", `/model ${reference}`);
+  });
+
+  it("selects the highlighted catalog model and forces its setup form", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "",
+      acMode: "model-picker",
+      modelCandidates: ["openai/gpt-4o"],
+    }));
+    assert.deepEqual(decision, { kind: "select-model", reference: "openai/gpt-4o" });
+  });
+});

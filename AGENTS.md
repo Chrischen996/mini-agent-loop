@@ -8,7 +8,7 @@
 - `src/llm/`, `src/pi-ai/`: provider/model configuration and streaming adapters.
 - `src/tools/`: local tools, workspace sandboxing, Git, validation, and TodoWrite.
 - `src/cli.ts`, `src/server.ts`, `src/tui/`: one-shot CLI, Express/NDJSON server, and the Ink terminal client. Keep shared loop/tool/session contracts in the core; client-specific rendering/input belongs in its client layer.
-- `src/plan/`, `src/plan-act/`: saved plan workflow and execution state machine.
+- `src/plan/`, `src/plan-act/`, `src/requirement/`: saved plan workflow, execution state machine, and the pure requirement-spec helpers (acceptance-criteria parsing, coder→review round loop). The TUI wiring lives in `src/tui/requirement-commands.ts` (`/spec`, `/spec-run`).
 - `src/subagent/`, `src/orchestration/`: nested agents and background coordination.
 - `src/mcp/`, `src/codebase/`, `src/web-access/`: explicitly configured external integrations.
 - `test/`: Node built-in test-runner tests using scripted faux models; `dist/` is generated and ignored.

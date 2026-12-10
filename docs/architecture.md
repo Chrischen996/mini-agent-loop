@@ -98,6 +98,7 @@ for request validation, stop reasons and counter semantics.
 | `src/triggers/` | Trigger subsystem: cron/interval/file-watch/webhook definitions, `TriggerManager`, model-facing `trigger_*` tools (opt-in via `MINI_AGENT_TRIGGERS=1`) |
 | `src/communication/` | `ask_user` tool and question channel: result validation, answer prompt, key mapping |
 | `src/plan/` | Plan kernel: in-memory plan lifecycle, phase state machine, LLM plan parser, and on-disk document workflow (create/approve/archive/history) |
+| `src/requirement/` | Requirement-spec helpers: acceptance-criteria parsing, coder→review round loop, verdict decisions (pure logic; TUI wiring in `src/tui/requirement-commands.ts`) |
 | `src/goal/` | Persistent thread goal: state store, manager, model tools, steering, runtime controller |
 | `src/orchestration/` | Background jobs, pause gate, session gate, memory store |
 | `src/session-*.ts` | Session persistence, history sanitization, workspace scoping |

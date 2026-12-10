@@ -86,6 +86,8 @@ export function useAutocomplete({
   const modelPickerLoadRef = useRef(0);
   const modelQueryRef = useRef("");
   const modelPickerSectionPinnedRef = useRef(false);
+  const dismissedInputRef = useRef<string | null>(null);
+  const dismissedTriggerRef = useRef<string | null>(null);
 
   // ── stable trigger snapshot (decouples the hook from per-keystroke re-render) ──
   // When `inputStore` is supplied, the owning (1900-line) session view renders
@@ -97,8 +99,20 @@ export function useAutocomplete({
   // snapshot is a primitive string (value-equal), never a fresh object. Without
   // a store (tests / headless) the raw `input` prop is used, preserving the
   // legacy per-keystroke behavior.
+  const subscribeInput = useCallback((listener: () => void) => {
+    if (!inputStore) return STABLE_NO_SUBSCRIBE(listener);
+    return inputStore.subscribe(() => {
+      const current = inputStore.get();
+      if (dismissedInputRef.current !== null && current !== dismissedInputRef.current) {
+        dismissedInputRef.current = null;
+        dismissedTriggerRef.current = null;
+      }
+      listener();
+    });
+  }, [inputStore]);
+
   const effectiveInput = useSyncExternalStore(
-    inputStore ? inputStore.subscribe : STABLE_NO_SUBSCRIBE,
+    subscribeInput,
     () => (inputStore ? autocompleteTriggerKey(inputStore.get(), acMode) : (input ?? "")),
     () => (input ?? ""),
   );
@@ -132,6 +146,13 @@ export function useAutocomplete({
 
   useEffect(() => {
     if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
+    const trigger = inputStore ? inputStore.get() : (input ?? "");
+    if (dismissedInputRef.current !== null && dismissedInputRef.current !== trigger) {
+      dismissedInputRef.current = null;
+      dismissedTriggerRef.current = null;
+    }
+    if (dismissedInputRef.current === trigger && dismissedTriggerRef.current === effectiveInput && acMode === null) return;
+
     const requestedSessionCommand = sessionListCommand(effectiveInput);
     if (requestedSessionCommand && listSessions) {
       // Changing acMode to session-list causes this effect to run again. The
@@ -459,6 +480,10 @@ export function useAutocomplete({
         }
         case "cancel":
           if (action.clearInput) setInput("");
+          else {
+            dismissedInputRef.current = inputStore ? inputStore.get() : (input ?? "");
+            dismissedTriggerRef.current = effectiveInput;
+          }
           clearAc();
           return true;
         case "delete-configured-model":
@@ -468,6 +493,9 @@ export function useAutocomplete({
     },
     [
       acMode,
+      effectiveInput,
+      input,
+      inputStore,
       acIndex,
       cmdCandidates.length,
       fileCandidates.length,

@@ -32,6 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     flag on `/api/config`; `goal_updated` events stream in NDJSON.
   - CLI: `--goal <objective> [--goal-token-budget N]`, `--goal clear`,
     `--goal pause|resume|complete`, and `--goal-status`.
+- Requirement spec loop (`/spec`, `/spec-run`) across the TUI, built on the
+  saved-plan store and `src/requirement/` pure helpers:
+  - `/spec <requirement>` runs a plan-mode clarification turn whose capture is
+    tagged `kind: "spec"`; a turn that only asks clarifying questions (no
+    `## 验收标准` section) saves nothing and says what a spec still needs.
+  - `/spec-run` refuses to run without a bound coder model
+    (`/model-role coder <profile>`) — the executor never falls back to the
+    planning model. Coder rounds run under `bypass`, read-only reviewer rounds
+    under `plan`, and the previous permission mode is restored in a `finally`
+    on every exit path.
+  - Default `maxRounds = 2`; a failing round retries with only the unmet
+    criteria. The per-criterion PASS/FAIL verdict (with reviewer evidence) is
+    appended to the main session history as a model-visible event; an
+    unparseable or incomplete verdict counts as failing, never as success.
 
 ### Fixed
 

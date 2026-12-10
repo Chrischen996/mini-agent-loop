@@ -15,6 +15,12 @@ import {
 } from "../plan/index.ts";
 import { lastAssistantMessage, assistantContentAsString } from "./messages-utils.ts";
 import { switchPermissionMode } from "./permission-utils.ts";
+import { parseAcceptanceCriteria } from "../requirement/spec.ts";
+import {
+  specNotSavedNotice,
+  specSavedNotice,
+  type PlanCapture,
+} from "./requirement-commands.ts";
 
 export type PlanOverrideResult = {
   displayText: string;
@@ -27,7 +33,7 @@ export type PlanTurnOverrideDeps = {
   cwd: string;
   dispatch: (action: TuiAction) => void;
   setInput: (value: string) => void;
-  planCaptureRef: { current: { prompt: string } | null };
+  planCaptureRef: { current: PlanCapture | null };
   execCaptureRef: { current: { mode: "run" | "retry" } | null };
   permissionManager: import("../permissions.ts").PermissionManager;
 };
@@ -194,7 +200,7 @@ export async function parsePlanTurnOverride(
 
 export type FinalizePlanDeps = {
   cwd: string;
-  planCaptureRef: { current: { prompt: string } | null };
+  planCaptureRef: { current: PlanCapture | null };
   history: AgentMessage[];
   succeeded: boolean;
   dispatch: (action: TuiAction) => void;
@@ -212,13 +218,23 @@ export async function finalizePlanCapture(deps: FinalizePlanDeps): Promise<void>
     dispatch({ type: "ADD_NOTICE", title: "Plan", text: "The agent did not return savable plan content." });
     return;
   }
+  // A `/spec` turn that only asked clarifying questions has no acceptance
+  // criteria yet. Saving it would create a plan whose criteria list is empty,
+  // and `/spec-run` would then have nothing to judge. Leave the workspace
+  // untouched and tell the user what a spec still needs.
+  if (capture.kind === "spec" && parseAcceptanceCriteria(answer).length === 0) {
+    dispatch({ type: "ADD_NOTICE", title: "Spec", text: specNotSavedNotice() });
+    return;
+  }
   try {
     const doc = await createAndSavePlan(cwd, capture.prompt, answer);
     dispatch({ type: "SET_TODO_PLAN", plan: doc });
     dispatch({
       type: "ADD_NOTICE",
-      title: "Plan saved",
-      text: `id=${doc.id} status=${doc.status}\n\n${formatPlanDocumentPreview(doc)}\n\nUse /plan-approve to approve it, then /plan-run to execute.`,
+      title: capture.kind === "spec" ? "Spec saved" : "Plan saved",
+      text: capture.kind === "spec"
+        ? `id=${doc.id} status=${doc.status}\n\n${formatPlanDocumentPreview(doc)}\n\n${specSavedNotice()}`
+        : `id=${doc.id} status=${doc.status}\n\n${formatPlanDocumentPreview(doc)}\n\nUse /plan-approve to approve it, then /plan-run to execute.`,
     });
   } catch (err) {
     dispatch({

@@ -42,6 +42,11 @@ export type UseKeyboardHandlerDeps = {
   /** Per-session tasks-pane open/close; Esc closes the pane before other work. */
   tasksPaneOpen?: boolean;
   onCloseTasksPane?: () => void;
+  /** MCP detail overlay owns Esc before generation cancellation. */
+  mcpDetailsOpen?: boolean;
+  onCloseMcpDetails?: () => void;
+  /** Scroll an open MCP details view; positive delta moves toward earlier lines. */
+  scrollMcpDetails?: (delta: number) => void;
   backgroundForegroundTask?: () => Promise<string | undefined>;
   dashboardOpen?: boolean;
   onCloseDashboard?: () => void;
@@ -59,7 +64,7 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     acMode, state, feedHeight, handleAutocompleteKey,
     suppressInputEchoRef, pendingPermissionRef, bgPanelOpen, onCloseBgPanel,
     backgroundForegroundTask,
-    tasksPaneOpen, onCloseTasksPane,
+    tasksPaneOpen, onCloseTasksPane, mcpDetailsOpen, onCloseMcpDetails, scrollMcpDetails,
     dashboardOpen, onCloseDashboard, onOpenDashboard, queuePopupOpen, onToggleQueuePopup, isActive = true,
   } = deps;
   const requestScroll = scrollBy ?? ((delta: number) => dispatch({ type: "SCROLL_BY", delta }));
@@ -97,6 +102,23 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     if (key.escape && dashboardOpen) {
       onCloseDashboard?.();
       return;
+    }
+    if (mcpDetailsOpen) {
+      // The details panel is passive: it only claims Esc (close) and the page
+      // keys (scroll). Everything else keeps flowing to the prompt so the user
+      // can type the next command without dismissing the panel first.
+      if (key.escape) {
+        onCloseMcpDetails?.();
+        return;
+      }
+      if (key.pageUp) {
+        scrollMcpDetails?.(Math.max(1, feedHeight - 4));
+        return;
+      }
+      if (key.pageDown) {
+        scrollMcpDetails?.(-Math.max(1, feedHeight - 4));
+        return;
+      }
     }
 
     // Ctrl+\\: open the live agent dashboard.
@@ -193,7 +215,7 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     }
 
     // Plan approval shortcuts
-    if (!acMode && !state.busy && state.phase === "review" && state.currentPlan) {
+    if (!acMode && !state.busy && state.phase === "review" && state.currentPlan && !mcpDetailsOpen) {
       if (_ch === "a" || _ch === "A") {
         suppressInputEchoRef.current = true;
         dispatch({ type: "APPROVE_PLAN", planId: state.currentPlan.id });

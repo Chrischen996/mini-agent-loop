@@ -93,6 +93,7 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
     setConversationId: () => undefined,
     setAcMode: (mode) => { acMode = mode; },
     setAcIndex: () => undefined,
+    setMcpDetails: () => undefined,
     setBgPanelOpen: () => undefined,
     setTasksPaneOpen: () => undefined,
     setThemeDialogOpen: () => undefined,
@@ -249,6 +250,48 @@ describe("runCommandCascade", () => {
     }
   });
 
+  it("routes /spec into a spec capture without running the executor", async () => {
+    const h = await makeHarness();
+    try {
+      const result = await runCommandCascade(h.ctx, "/spec ship the cache layer");
+      assert.equal(result.handled, false);
+      assert.equal(result.handled === false ? result.planTurnOverride?.forceMode : undefined, "plan");
+      // The capture is tagged, and finalizePlanCapture uses that tag to refuse
+      // saving a clarification-only answer.
+      assert.deepEqual(h.ctx.planCaptureRef.current, { prompt: "ship the cache layer", kind: "spec" });
+      assert.match(String(result.handled === false ? result.planTurnOverride?.prompt : ""), /SPEC MODE/);
+      assert.equal(h.ctx.execCaptureRef.current, null);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("rejects a bare /spec with the usage line instead of starting a turn", async () => {
+    const h = await makeHarness();
+    try {
+      const result = await runCommandCascade(h.ctx, "/spec");
+      assert.equal(result.handled, true);
+      assert.equal(h.ctx.planCaptureRef.current, null);
+      assert.match(h.notices()[0]?.text ?? "", /Usage: \/spec/);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("stops /spec-run with a coder-model hint instead of falling back to the current model", async () => {
+    let toolCalls = 0;
+    const h = await makeHarness({ runDirectToolRef: async () => { toolCalls += 1; } });
+    try {
+      const result = await runCommandCascade(h.ctx, "/spec-run");
+      assert.equal(result.handled, true);
+      assert.equal(toolCalls, 0);
+      const notice = h.notices().find((entry) => entry.title === "Spec");
+      assert.match(notice?.text ?? "", /\/model-role coder/);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   // ── Behavior-lock tests for each command family, added before any split of
   // runCommandCascade into domain handlers. Each pins the observable effects
   // (dispatch, input, refs, callbacks) so a refactor cannot silently drop a
@@ -310,15 +353,15 @@ describe("runCommandCascade", () => {
     }
   });
 
-  it("reports missing MCP status through /mcp without a server id", async () => {
-    const h = await makeHarness();
+  it("opens missing MCP status as dismissible details, not a transcript notice", async () => {
+    const details: Array<{ title: string; text: string } | null> = [];
+    const h = await makeHarness({ setMcpDetails: (value) => details.push(value) });
     try {
       const result = await runCommandCascade(h.ctx, "/mcp");
       assert.equal(result.handled, true);
-      const notice = h.notices()[0];
-      assert.equal(notice?.title, "MCP status");
-      // No mcpStatuses injected: formatMcpStatusDetails reports unavailability.
-      assert.match(notice?.text ?? "", /unavailable in this session/);
+      assert.deepEqual(h.notices(), []);
+      assert.equal(details[0]?.title, "MCP status");
+      assert.match(details[0]?.text ?? "", /unavailable in this session/);
     } finally {
       await h.cleanup();
     }

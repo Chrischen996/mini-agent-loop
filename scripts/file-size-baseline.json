@@ -6,16 +6,12 @@
       "lines": 2074
     },
     {
-      "path": "src/tui/AgentSessionApp.tsx",
-      "lines": 2005
-    },
-    {
       "path": "src/subagent/tool.ts",
       "lines": 1714
     },
     {
       "path": "src/loop.ts",
-      "lines": 1658
+      "lines": 1652
     },
     {
       "path": "src/pi-ai/api/openai-codex-responses.ts",

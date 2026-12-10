@@ -13,6 +13,7 @@
 - **Gemini 风格主题与高亮** —— 首次运行主题对话框、19 套移植配色、`/theme` 命令、启动对话框策略，以及零依赖的、由主题驱动的代码块语法高亮。
 - **更丰富的终端控制** —— Effort 滑块、行内/文档布局模式、性能监视器、尺寸变化刷新，以及 Ink TUI 中的 `Ctrl+L` 清屏。
 - **按角色划分的子代理模型** —— 在一次对话中使用 `/model-role` 为不同子代理角色绑定不同模型，完整连接信息会持久化到会话快照并在恢复时还原。
+- **需求规格循环（requirement spec loop）** —— `/spec` 先澄清需求再保存验收标准，`/spec-run` 使用绑定的 coder 模型实现需求，每一轮用只读 reviewer 逐条验收后才把结论写回会话。
 
 详情参见[持久化线程目标](#持久化线程目标)、[终端 TUI](#终端-tui)和[配置](#配置)。
 
@@ -719,7 +720,7 @@ npm run tui
 
 全屏记录（transcript）保留完整对话并滚动显示全部内容，不会丢弃较早的消息。`↑/↓` 滚动几行，`PgUp`/`PgDn` 滚动一页，`Ctrl+↑/↓` 滚动一行，鼠标滚轮滚动，`Ctrl+G` 回到最新消息。在多行草稿中，`↑/↓` 先移动文本光标，到达第一行或最后一行后才滚动记录。
 
-TUI 运行默认使用 `AgentRunPolicy`。token、时间、工具和写入预算、上下文压缩、重复动作检测以及无进展检测都可以在保留部分历史的前提下暂停运行。任务摘要会报告暂停原因和用量；`/continue` 会使用新的策略分配恢复保存的任务，而不添加合成的用户消息。设置 `MINI_AGENT_TUI_*` 变量可配置默认值。`MINI_AGENT_MAX_TURNS` 或显式 `maxTurns` 让调用方选择兼容性的硬停止路径。TUI 支持计划工作流斜杠命令：`/plan`、`/plan-show`、`/plan-approve`、`/plan-reject`、`/plan-run`、`/plan-retry`、`/plan-history`、`/plan-archive`。
+TUI 运行默认使用 `AgentRunPolicy`。token、时间、工具和写入预算、上下文压缩、重复动作检测以及无进展检测都可以在保留部分历史的前提下暂停运行。任务摘要会报告暂停原因和用量；`/continue` 会使用新的策略分配恢复保存的任务，而不添加合成的用户消息。设置 `MINI_AGENT_TUI_*` 变量可配置默认值。`MINI_AGENT_MAX_TURNS` 或显式 `maxTurns` 让调用方选择兼容性的硬停止路径。TUI 支持计划工作流斜杠命令：`/plan`、`/plan-show`、`/plan-approve`、`/plan-reject`、`/plan-run`、`/plan-retry`、`/plan-history`、`/plan-archive`。`/spec` 与 `/spec-run` 在同一套保存计划存储之上增加需求确认与逐条验收执行循环 —— 详见[需求规格循环](#需求规格循环)。
 
 终端输入遵循 Claude Code 风格的优先级顺序：`Tab`/`↑↓` 优先操作当前激活的命令、参数、文件、模型或档案选择器；没有选择器打开时，`Ctrl+P`/`Ctrl+N`（或 `Cmd+P`/`Cmd+N`）在保留当前草稿的前提下调出更早或更近的已提交提示词。`↑`/`↓` 保留给记录滚动，但多行草稿会先移动文本光标。`Alt+↑`/`Alt+↓` 在推理消息之间移动焦点，`Alt+T` 展开或折叠当前聚焦的推理块。
 
@@ -757,6 +758,14 @@ CLI 一次性运行接受 `--mode plan|bypass`（默认 `plan`）。原有的 `a
 执行后，工作流会运行**文件审计**（可用时使用 git status/diff）：计划文件与实际更改文件、计划外编辑，以及推断的每步状态（`todo` / `doing` / `done` / `failed`）。审计保存在计划文档上，并由 CLI / TUI / 服务器事件打印。
 
 成功的 `--plan-execute` 运行会自动把完成副本归档到 `.mini-agent/plan/history/<id>.json`（当前计划保留在原处）。
+
+### 需求规格循环
+
+`/spec` 与 `/spec-run` 在保存计划存储之上增加逐条验收的执行循环。纯逻辑辅助函数位于 `src/requirement/`（提示词构建、验收标准解析、coder→review 轮次循环）；TUI 接线位于 `src/tui/requirement-commands.ts`。
+
+1. **`/spec <需求>`** 运行一个 plan 模式回合，提示词要求规划模型先澄清，再输出带 `## 需求` 和 `## 验收标准` 章节（每行一条可判定标准）的规格。捕获会标记 `kind: "spec"`；如果回合只提出了澄清问题——即回答中没有验收标准——则不保存任何内容，并提示说明规格还缺少什么。
+2. **`/spec-run`** 按验收标准执行已保存的规格。没有绑定 coder 模型（`/model-role coder <profile>`）时拒绝启动：执行者绝不回退到规划模型。每轮在 `bypass` 权限下运行 `coder` 子代理，在 `plan` 权限下运行只读的 `reviewer` 子代理；无论成功、失败还是取消，都在 `finally` 中恢复原权限模式。默认 `maxRounds = 2`，失败轮次只带未达标标准重试，最后报告剩余差距。
+3. **结论写回**：逐条 PASS/FAIL 结论（含 reviewer 证据）会作为模型可见事件追加到主会话历史，让规划模型看到验收了什么。无法解析或不完整的结论按未通过处理——没有证据绝不报告成功。
 
 思考强度与模型选择分开配置。在 TUI 中，按 `Ctrl+R` 循环切换当前模型支持的所有级别；状态栏会立即显示新级别。需要逐级精确调整时使用 `Shift+Up` / `Shift+Down`（或 `Alt+.` / `Alt+,`）。`/model` 仍负责更换模型，这些快捷键只更改当前会话配置，从不改写用户提示词。该设置与提供商无关：不会自动切换提供商或模型。循环只包含已映射的提供商级别，因此对声明了 `xhigh` 的模型（例如 GPT-5.2+ 和 Claude Opus 4.7+）会显示 `xhigh`，否则省略。对具备推理能力的模型默认为 `medium`，其他模型默认为 `off`；`DEFAULT_THINKING_INTENSITY=low|med|high|xhigh|ultra` 会覆盖启动默认值。档案可以持久化可选的 `thinkingLevel`，以及在该档案激活时应用的可选单模型超时覆盖（`timeoutMs`、`firstResponseTimeoutMs`、`streamIdleTimeoutMs`）。
 

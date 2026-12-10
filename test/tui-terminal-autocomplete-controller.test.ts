@@ -179,7 +179,10 @@ describe("terminal autocomplete controller", () => {
     });
 
     controller.update();
-    assert.deepEqual(controller.getState().commands.map((command) => command.name), ["sessions", "search", "skill", "skills"]);
+    assert.deepEqual(
+      controller.getState().commands.map((command) => command.name),
+      ["sessions", "spec", "spec-run", "search", "skill", "skills"],
+    );
     value = "/sess";
     controller.update();
     assert.deepEqual(controller.getState().commands.map((command) => command.name), ["sessions"]);
