@@ -1,0 +1,178 @@
+src/subagent/growth.ts
+  s_899f4b9f1f5b94::t_6c29f396e39930 1-10,12-19,24-45,47-48,50-52,54-56,58-64,66-69,71-78
+  s_899f4b9f1f5b94::t_9d047082a78702 49,53,57,70
+  s_899f4b9f1f5b94::t_7b062120f89a6d 11,20-23,46,65
+docs/prompt-cache-status.md
+  s_24ce4021e3aafd::t_29c7c542c3ae67 1-168
+README.zh-CN.md
+  s_581aaeec678369::t_d60c7fece639e6 304-305,308,402-409,411
+  s_581aaeec678369::t_d98e02971792de 431
+  s_581aaeec678369::t_4b9f827c37e4ec 410
+  s_899f4b9f1f5b94::t_9b99f6e4704d93 271-272
+  s_581aaeec678369::t_20030499660d1c 412
+  s_581aaeec678369::t_2a5217e34ddbc6 432
+src/models.ts
+  s_581aaeec678369::t_998d172d5e66df 638-640
+  s_581aaeec678369::t_ea494670b86cf5 10,303,632-637
+test/tui-ask-user-projection.test.ts
+  s_581aaeec678369::t_dbc7eb3c3ae07c 65-85
+  s_581aaeec678369::t_83b640b48055c6 9-11
+  s_581aaeec678369::t_fa47fde8022307 1-8,12-64,86
+src/latest-models.ts
+  s_581aaeec678369::t_19a6dcea39d616 97-102,165-182
+  s_581aaeec678369::t_4d9043c0b9d248 1-96,103-164,183-391
+test/tui-ask-user-state.test.ts
+  s_581aaeec678369::t_5d849b406f5d9d 42-44,47
+CHANGELOG.md
+  s_5493daeff55ca8::t_354c8d0f91a556 49-53
+src/tui/terminal-overlay-lines.ts
+  s_581aaeec678369::t_cb6bb7b82190c6 3-8,140-150
+src/tui/transcript-lines.ts
+  s_581aaeec678369::t_9e9def4a27d1d4 6,45
+README.md
+  s_581aaeec678369::t_69fbecdf328884 468-469,472,583-590,592
+  s_581aaeec678369::t_d98e02971792de 612-614
+  s_581aaeec678369::t_20030499660d1c 593
+  s_5493daeff55ca8::t_4a246ea47385cd 1306-1312
+  s_581aaeec678369::t_4b9f827c37e4ec 591
+  s_899f4b9f1f5b94::t_e816d82f93997d 389-397
+  s_581aaeec678369::t_f0d1f82c2db5d1 615
+src/communication/ask-user.ts
+  s_581aaeec678369::t_c36b46865984da 120
+  s_581aaeec678369::t_3040acb1c05fa9 130-133,145,147-148
+  s_581aaeec678369::t_d6764e78aa5000 21-30
+src/subagent/tool.ts
+  s_899f4b9f1f5b94::t_3de730494a5a66 44,702-705,716,1449-1458,1725
+src/tui/state/helpers.ts
+  s_581aaeec678369::t_9ea725b85b1d61 190
+  s_581aaeec678369::t_268afd0a0c7ed3 9
+src/tui/transcript-search.ts
+  s_581aaeec678369::t_0ccb779bc24180 20,78
+src/tui/message-rows.ts
+  s_581aaeec678369::t_98ccf44fe6cf31 6,324-325
+test/tui-question-keyboard.test.ts
+  s_581aaeec678369::t_410460ed103f8a 80-101
+docs/harness-unhobbling-development.md
+  s_5f7422adb81706::t_fa580e6ed3c5fb 1-151
+docs/harness-unhobbling-simulated-data.md
+  s_5f7422adb81706::t_6924304c898161 1-85
+src/tui/activity.ts
+  s_581aaeec678369::t_2a5521ad006a48 4,101
+test/latest-models.test.ts
+  s_581aaeec678369::t_5536c419e6538b 1-240
+src/tui/terminal-render-model.ts
+  s_581aaeec678369::t_069f2c87c256db 23,189-191
+test/tui-ask-user-card-metrics.test.ts
+  s_581aaeec678369::t_bde097bb934f96 6,10,32,34-37,44,49-58
+  s_581aaeec678369::t_c91520f76c10da 59-60
+test/tui-use-pending-question.test.ts
+  s_581aaeec678369::t_82c19ac071129e 177,194
+  s_581aaeec678369::t_59aef57dedbf44 167-176,178-193,195-200
+src/pi-ai/api/anthropic-messages.ts
+  s_581aaeec678369::t_af20202ecaf938 192
+src/tui/components/AskUserPanel.tsx
+  s_581aaeec678369::t_13ca983bd5ae98 6-10,54-60,70
+  s_581aaeec678369::t_3ce7d8659656ee 71
+src/subagent/tool-schemas.ts
+  s_899f4b9f1f5b94::t_1991dc718cad26 139-146,148-151
+  s_899f4b9f1f5b94::t_1bd02b2e7215ec 147
+src/subagent/types.ts
+  s_899f4b9f1f5b94::t_1e8a72547965aa 352
+  s_899f4b9f1f5b94::t_347143d05b19bc 346-351,353
+src/tui/ask-user-card-metrics.ts
+  s_581aaeec678369::t_5567adff5bc8bb 97-107
+  s_581aaeec678369::t_092295371f1db3 20,30-32,61-63
+src/tui/state/loop-events.ts
+  s_581aaeec678369::t_03e487ec28c52e 17,353,407
+  s_581aaeec678369::t_9f867c197cc92a 354-355,408-409
+src/subagent/index.ts
+  s_899f4b9f1f5b94::t_ae4eef735b8e18 35-36
+src/tui/state.ts
+  s_581aaeec678369::t_c17ff149db5b52 271
+test/subagent-growth.test.ts
+  s_899f4b9f1f5b94::t_88fda270245cde 92-97
+  s_899f4b9f1f5b94::t_3e4280d0f163e0 4-5,8,15-91
+  s_899f4b9f1f5b94::t_3d861a07487acf 140
+  s_899f4b9f1f5b94::t_d30314030297b2 1-3,98,120
+  s_899f4b9f1f5b94::t_75a7ce2aeacfef 99-119
+  s_899f4b9f1f5b94::t_ef99169021b743 121-122,145-148,150-179,181-196
+  s_899f4b9f1f5b94::t_acea428c18a758 6-7,9-14,123-136,143-144,149,180
+  s_899f4b9f1f5b94::t_cc692c18ba42e7 137-139,141-142
+src/tui/hooks/question-key.ts
+  s_581aaeec678369::t_b4511ad0af3503 58-59
+src/tui/hooks/usePendingQuestion.ts
+  s_581aaeec678369::t_82c19ac071129e 57-60,95-96
+  s_581aaeec678369::t_167839b7c45354 20,93-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aeda44ec4e1fd327866b504830222d489747e58e",
+  "prompts": {},
+  "sessions": {
+    "s_24ce4021e3aafd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a262f0-f6bd-71b0-a414-8443a5dacda1",
+        "model": "auto/grok-4.7"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_5493daeff55ca8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a262c4-d061-7a01-ac97-03aa11164e83",
+        "model": "agnes/agnes-2.5-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_581aaeec678369": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a263c0-bcd7-7030-8c62-598f5f317238",
+        "model": "workbuddy-ai/hy4flash-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_5f7422adb81706": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f5a-890f-71c1-a203-6682f0ce5896",
+        "model": "auto/grok-4.7"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_899f4b9f1f5b94": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2645a-9f38-7701-ac07-4fddc6cde2ba",
+        "model": "workbuddy-ai/hy4flash-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03e487ec28c52e": 16,
+    "t_092295371f1db3": 13,
+    "t_0ccb779bc24180": 13,
+    "t_13ca983bd5ae98": 13,
+    "t_167839b7c45354": 13,
+    "t_22dceec69ab9c2": 13,
+    "t_268afd0a0c7ed3": 13,
+    "t_2a5521ad006a48": 13,
+    "t_410460ed103f8a": 13,
+    "t_5536c419e6538b": 16,
+    "t_5d849b406f5d9d": 13,
+    "t_82c19ac071129e": 13,
+    "t_83b640b48055c6": 13,
+    "t_9ea725b85b1d61": 13,
+    "t_9f867c197cc92a": 13,
+    "t_af43aa88076507": 13,
+    "t_b4511ad0af3503": 13,
+    "t_bde097bb934f96": 13,
+    "t_c17ff149db5b52": 13,
+    "t_cb6bb7b82190c6": 13,
+    "t_dbc7eb3c3ae07c": 16,
+    "t_fa47fde8022307": 13
+  }
+}
