@@ -46,6 +46,22 @@ export type PlanExecutionState = {
   baseline?: PlanExecutionBaseline;
 };
 
+export type PlanRequirementState = {
+  task: string;
+  criteria: string[];
+  round: number;
+  maxRounds: number;
+  phase: RequirementPhase;
+  judgements?: CriterionJudgementSnapshot[];
+};
+
+/** A stored judgement keeps only the fields the preview and verdict need. */
+export type CriterionJudgementSnapshot = {
+  criterion: string;
+  passed: boolean;
+  evidence: string;
+};
+
 export type PlanDocument = {
   version: 2;
   id: string;
@@ -59,7 +75,18 @@ export type PlanDocument = {
   updatedAt: string;
   cwd: string;
   execution?: PlanExecutionState;
+  /** Spec-loop progress for `/specdev`; absent for plain plans. */
+  requirement?: PlanRequirementState;
 };
+
+/** Phases a spec run can report; mirrors `src/requirement/session.ts`. */
+export type RequirementPhase =
+  | "needs-approval"
+  | "needs-coder-model"
+  | "running"
+  | "done"
+  | "gap-report"
+  | "cancelled";
 
 /** Legacy v1 plan file shape (still written for compatibility). */
 export type PlanFile = {
@@ -94,6 +121,7 @@ export function createPlanDocument(input: {
   status?: PlanStatus;
   approvedBy?: string;
   id?: string;
+  requirement?: PlanRequirementState;
 }): PlanDocument {
   const now = new Date().toISOString();
   const summary = parsePlan(input.prompt, input.rawMarkdown);
@@ -109,6 +137,7 @@ export function createPlanDocument(input: {
     createdAt: now,
     updatedAt: now,
     cwd: input.cwd,
+    requirement: input.requirement,
   };
 }
 

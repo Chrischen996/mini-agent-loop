@@ -250,10 +250,10 @@ describe("runCommandCascade", () => {
     }
   });
 
-  it("routes /spec into a spec capture without running the executor", async () => {
+  it("routes /specdev into a spec capture without running the executor", async () => {
     const h = await makeHarness();
     try {
-      const result = await runCommandCascade(h.ctx, "/spec ship the cache layer");
+      const result = await runCommandCascade(h.ctx, "/specdev ship the cache layer");
       assert.equal(result.handled, false);
       assert.equal(result.handled === false ? result.planTurnOverride?.forceMode : undefined, "plan");
       // The capture is tagged, and finalizePlanCapture uses that tag to refuse
@@ -266,23 +266,28 @@ describe("runCommandCascade", () => {
     }
   });
 
-  it("rejects a bare /spec with the usage line instead of starting a turn", async () => {
-    const h = await makeHarness();
+  it("executes a bare /specdev from the saved state (fresh run without a gap report)", async () => {
+    // A bound coder model lets the execute path reach the plan document; the
+    // harness has none, so the missing-spec notice is the observable outcome.
+    const h = await makeHarness({
+      localRoleLlmConfigsRef: { current: { coder: {} } as never },
+    });
     try {
-      const result = await runCommandCascade(h.ctx, "/spec");
+      const result = await runCommandCascade(h.ctx, "/specdev");
       assert.equal(result.handled, true);
       assert.equal(h.ctx.planCaptureRef.current, null);
-      assert.match(h.notices()[0]?.text ?? "", /Usage: \/spec/);
+      const notice = h.notices().find((entry) => entry.title === "Spec");
+      assert.match(notice?.text ?? "", /No saved spec/);
     } finally {
       await h.cleanup();
     }
   });
 
-  it("stops /spec-run with a coder-model hint instead of falling back to the current model", async () => {
+  it("stops a bare /specdev with a coder-model hint instead of falling back to the current model", async () => {
     let toolCalls = 0;
     const h = await makeHarness({ runDirectToolRef: async () => { toolCalls += 1; } });
     try {
-      const result = await runCommandCascade(h.ctx, "/spec-run");
+      const result = await runCommandCascade(h.ctx, "/specdev");
       assert.equal(result.handled, true);
       assert.equal(toolCalls, 0);
       const notice = h.notices().find((entry) => entry.title === "Spec");

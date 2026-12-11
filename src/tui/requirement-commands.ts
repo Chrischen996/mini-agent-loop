@@ -1,13 +1,13 @@
-// `/spec` and `/spec-run` — requirement confirmation, execution and review.
+// `/specdev` — unified requirement confirmation, execution and review.
 //
 // The pure decision logic lives in `src/requirement/` (prompt building,
 // acceptance-criteria parsing, the coder→review round loop). This module only
 // does the parts that need workspace I/O and session state:
 //
-//   - recognise the two slash commands (`parseRequirementCommand`),
+//   - recognise the unified `/specdev` command (`parseRequirementCommand`),
 //   - report a missing coder model instead of silently falling back to the
 //     current model (`missingCoderModelNotice`),
-//   - drive one `/spec-run` execution: coder under bypass permissions,
+//   - drive one `/specdev` execution: coder under bypass permissions,
 //     reviewer read-only, and the permission mode restored on every exit path
 //     (`runSpecCommand`).
 //
@@ -26,8 +26,10 @@ import type { LlmConfig } from "../llm/index.ts";
 import type { AgentMessage } from "../types.ts";
 import type { PermissionManager, PermissionMode } from "../permissions.ts";
 import type { Dispatch, MutableRefObject } from "react";
-import { loadPlanDocument } from "../plan/index.ts";
+import type { PlanRequirementState } from "../plan/document.ts";
+import { loadPlanDocument, updatePlanDocument } from "../plan/index.ts";
 import { buildSpecExecutionPrompt, parseAcceptanceCriteria, SPEC_CLARIFY_SUFFIX } from "../requirement/spec.ts";
+import { DEFAULT_MAX_ROUNDS } from "../requirement/loop.ts";
 import { runRequirementLoop, type LoopResult } from "../requirement/session.ts";
 import type { CriterionJudgement } from "../requirement/loop.ts";
 import { loadProfileStore, resolveProfileStorePath } from "../profile-store.ts";
@@ -44,16 +46,17 @@ export type PlanCapture = { prompt: string; kind?: "plan" | "spec" };
 
 export type RequirementCommand =
   | { kind: "spec"; task: string; prompt: string }
-  | { kind: "run" }
-  | { kind: "invalid"; text: string };
+  | { kind: "execute" };
 
-export const SPEC_USAGE = "Usage: /spec <requirement>";
+export const SPEC_USAGE =
+  "Usage: /specdev <requirement> — clarify a spec, then a bare /specdev executes it\n" +
+  "(fresh run, or a continuation when the last run ended with gaps).";
 
-/** Notice shown when `/spec <task>` produced a saved spec. */
+/** Notice shown when `/specdev <task>` produced a saved spec. */
 export function specSavedNotice(): string {
   return [
     "Spec saved with its acceptance criteria.",
-    "Next: /spec-run runs it with the coder model and reviews each criterion.",
+    "Next: approve with /plan-approve, then run a bare /specdev.",
   ].join("\n");
 }
 
@@ -62,11 +65,11 @@ export function specNotSavedNotice(): string {
   return [
     "No plan saved: the answer contained no ## 验收标准 (acceptance criteria).",
     "A specification needs at least one checkable criterion before it can be executed.",
-    "Answer the questions above, then run /spec <requirement> again with the full requirement.",
+    "Answer the questions above, then run /specdev <requirement> again with the full requirement.",
   ].join("\n");
 }
 
-/** Notice shown when `/spec-run` has no coder model bound for this conversation. */
+/** Notice shown when `/specdev` has no coder model bound for this conversation. */
 export function missingCoderModelNotice(profileNames: readonly string[]): string {
   const choices = profileNames.length > 0
     ? profileNames.map((name) => `  ${name}`).join("\n")
@@ -82,39 +85,49 @@ export function missingCoderModelNotice(profileNames: readonly string[]): string
   ].join("\n");
 }
 
-/** Notice shown when `/spec-run` has no saved spec to execute. */
+/** Notice shown when a bare `/specdev` has no saved spec to execute. */
 export function missingSpecNotice(): string {
-  return "No saved spec. Run /spec <requirement> first.";
+  return "No saved spec. Run /specdev <requirement> first.";
 }
 
 /** Notice shown when the saved plan has no acceptance criteria. */
 export function specWithoutCriteriaNotice(): string {
   return [
     "The saved plan has no ## 验收标准 (acceptance criteria), so nothing can be judged.",
-    "Re-run /spec <requirement> and make sure the answer lists checkable criteria.",
+    "Re-run /specdev <requirement> and make sure the answer lists checkable criteria.",
+  ].join("\n");
+}
+
+/** Notice shown when a bare `/specdev` has nothing to continue. */
+export function specContinueNotReadyNotice(): string {
+  return [
+    "Nothing to continue: the last spec run did not end with a gap report.",
+    "A bare /specdev starts a fresh run; a continuation happens automatically",
+    "when the previous run ended with failing criteria.",
   ].join("\n");
 }
 
 /**
- * Recognise `/spec` and `/spec-run`.
+ * Recognise the unified `/specdev` command.
  *
- * `/spec-run` is spelled with a dash, so the `/spec` pattern stops at
- * whitespace and cannot swallow it.
+ * `/specdev <requirement>` — clarify the requirement in plan mode and save its
+ * acceptance criteria. A bare `/specdev` — execute the saved spec; whether it
+ * is a fresh run or a gap continuation is decided from the saved state, not
+ * from the typed text. Only an exact single-token `run` / `continue` keeps its
+ * old meaning for muscle memory; any other text after `/specdev` is part of
+ * the requirement.
  */
 export function parseRequirementCommand(input: string): RequirementCommand | undefined {
   const trimmed = input.trim();
-  const spec = trimmed.match(/^\/spec(?:\s+([\s\S]+))?$/i);
-  if (spec) {
-    const task = (spec[1] ?? "").trim();
-    if (!task) return { kind: "invalid", text: SPEC_USAGE };
-    return {
-      kind: "spec",
-      task,
-      prompt: `${task}${SPEC_CLARIFY_SUFFIX}`,
-    };
-  }
-  if (/^\/spec-run$/i.test(trimmed)) return { kind: "run" };
-  return undefined;
+  if (!/^\/specdev(?:\s+([\s\S]+))?$/i.test(trimmed)) return undefined;
+  const task = (trimmed.replace(/^\/specdev/i, "").trim());
+  if (!task) return { kind: "execute" };
+  if (task === "run" || task === "continue") return { kind: "execute" };
+  return {
+    kind: "spec",
+    task,
+    prompt: `${task}${SPEC_CLARIFY_SUFFIX}`,
+  };
 }
 
 export type SpecRunDeps = {
@@ -129,7 +142,7 @@ export type SpecRunDeps = {
 };
 
 /** Extract the text (and error flag) of a direct `subagent` tool call. */
-function readSubagentResult(value: unknown): { text: string; isError: boolean } {
+export function readSubagentResult(value: unknown): { text: string; isError: boolean } {
   if (!value || typeof value !== "object") return { text: "", isError: true };
   const result = (value as { result?: unknown }).result;
   if (!result || typeof result !== "object") return { text: "", isError: true };
@@ -139,7 +152,7 @@ function readSubagentResult(value: unknown): { text: string; isError: boolean } 
 }
 
 /** One line per criterion, in the same shape the reviewer saw. */
-function formatVerdict(criteria: string[], judgements: CriterionJudgement[] | undefined): string {
+export function formatVerdict(criteria: string[], judgements: CriterionJudgement[] | undefined): string {
   return criteria
     .map((criterion, index) => {
       const verdict = judgements?.find((item) => item.criterion.trim() === criterion.trim());
@@ -151,7 +164,7 @@ function formatVerdict(criteria: string[], judgements: CriterionJudgement[] | un
 }
 
 /** Result shape reported back into the session. */
-function describeResult(result: LoopResult, criteria: string[]): {
+export function describeResult(result: LoopResult, criteria: string[]): {
   status: "completed" | "gaps" | "cancelled";
   title: string;
   summary: string;
@@ -189,7 +202,7 @@ function describeResult(result: LoopResult, criteria: string[]): {
  * notice: the planning model must see which criteria passed before it reports
  * the requirement as met.
  */
-function appendVerdictToHistory(
+export function appendVerdictToHistory(
   deps: SpecRunDeps,
   requirement: string,
   criteria: string[],
@@ -208,6 +221,52 @@ function appendVerdictToHistory(
 }
 
 /**
+ * Shared `/specdev` guard: without a bound coder model
+ * the executor stops with an explanatory notice instead of falling back to
+ * the planning model. Returns true when a coder model is available.
+ */
+export async function checkCoderModelBinding(deps: SpecRunDeps): Promise<boolean> {
+  if (deps.localRoleLlmConfigsRef.current.coder) return true;
+  deps.setInput("");
+  // Mark the saved plan (when one exists) so /plan-show can explain why the
+  // run is paused; the notice below must still be shown either way.
+  await persistRequirementState(deps.cwd, (state) => ({ ...state, phase: "needs-coder-model" }));
+  let profileNames: string[] = [];
+  try {
+    const store = await loadProfileStore();
+    profileNames = Object.keys(store.profiles);
+  } catch {
+    profileNames = [];
+  }
+  deps.dispatch({ type: "ADD_NOTICE", title: "Spec", text: missingCoderModelNotice(profileNames) });
+  return false;
+}
+
+/**
+ * Best-effort persistence of the spec-run progress into the plan document.
+ *
+ * Persistence must never break a running spec: if no plan exists yet or the
+ * write fails, the error is swallowed and the run continues. `update` receives
+ * the previously stored requirement state (or a fresh placeholder when the
+ * plan has none) and returns the state to store.
+ */
+export async function persistRequirementState(
+  cwd: string,
+  update: (state: PlanRequirementState) => PlanRequirementState,
+): Promise<void> {
+  try {
+    await updatePlanDocument(cwd, (doc) => {
+      doc.requirement = update(
+        doc.requirement ??
+          { task: "", criteria: [], round: 0, maxRounds: DEFAULT_MAX_ROUNDS, phase: "needs-approval" },
+      );
+    });
+  } catch {
+    // Best-effort: the plan may not exist or the write may fail mid-run.
+  }
+}
+
+/**
  * Execute the saved spec: coder rounds under `bypass`, read-only review rounds,
  * then the verdict written back into the session.
  *
@@ -222,15 +281,7 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
 
   const coderConfig = deps.localRoleLlmConfigsRef.current.coder;
   if (!coderConfig) {
-    deps.setInput("");
-    let profileNames: string[] = [];
-    try {
-      const store = await loadProfileStore();
-      profileNames = Object.keys(store.profiles);
-    } catch {
-      profileNames = [];
-    }
-    notify("Spec", missingCoderModelNotice(profileNames));
+    await checkCoderModelBinding(deps);
     return;
   }
 
@@ -256,6 +307,16 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
 
   deps.setInput("");
   const requirement = document.prompt;
+  // Record that the run started, so /plan-show can show progress if the
+  // session dies mid-run. Best-effort: a failed write must not stop the spec.
+  await persistRequirementState(cwd, (state) => ({
+    ...state,
+    task: requirement,
+    criteria,
+    round: 0,
+    maxRounds: DEFAULT_MAX_ROUNDS,
+    phase: "running",
+  }));
   const permissionManager = deps.getPermissionManager();
   const previousMode: PermissionMode = permissionManager.getMode();
 
@@ -307,6 +368,18 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
       },
     });
     const described = describeResult(result, criteria);
+    // Map the loop outcome onto the persisted requirement phases: judgements
+    // for a full pass, the failing criteria for a gap report, and only the
+    // round count for a cancellation.
+    await persistRequirementState(cwd, (state) => {
+      if (result.kind === "done") {
+        return { ...state, phase: "done", round: result.rounds, judgements: result.judgements };
+      }
+      if (result.kind === "gap-report") {
+        return { ...state, phase: "gap-report", round: result.rounds, judgements: result.gaps };
+      }
+      return { ...state, phase: "cancelled", round: result.rounds };
+    });
     appendVerdictToHistory(deps, requirement, criteria, described);
     notify(described.title, `${described.summary}\n\n${described.detail}`);
   } catch (error) {
@@ -319,6 +392,7 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
     };
     // A crash is not a verdict: record it as not-passing, never as success.
     appendVerdictToHistory(deps, requirement, criteria, described);
+    await persistRequirementState(cwd, (state) => ({ ...state, phase: "cancelled" }));
     notify(described.title, `${described.summary}\n\n${described.detail}`);
   } finally {
     // Restore on every exit path: success, failure, cancellation.

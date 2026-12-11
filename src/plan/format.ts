@@ -66,6 +66,13 @@ export function formatPlanDocumentPreview(doc: PlanDocument): string {
     }
   }
 
+  if (doc.requirement) {
+    lines.push("  requirement:");
+    lines.push(`    phase:    ${doc.requirement.phase}`);
+    lines.push(`    round:    ${doc.requirement.round}/${doc.requirement.maxRounds}`);
+    lines.push(`    criteria: ${doc.requirement.criteria.length}`);
+  }
+
   if (doc.steps && doc.steps.length > 0) {
     lines.push("");
     lines.push("── Steps (status) ──");

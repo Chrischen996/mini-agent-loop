@@ -8,15 +8,18 @@ import {
   missingSpecNotice,
   parseRequirementCommand,
   runSpecCommand,
+  specContinueNotReadyNotice,
   specNotSavedNotice,
   specSavedNotice,
   specWithoutCriteriaNotice,
   type SpecRunDeps,
 } from "../src/tui/requirement-commands.ts";
+import { runSpecContinueCommand } from "../src/tui/requirement-continue.ts";
 import { finalizePlanCapture } from "../src/tui/plan-commands.ts";
-import { createAndSavePlan, loadPlanDocument } from "../src/plan/index.ts";
+import { createAndSavePlan, loadPlanDocument, updatePlanDocument } from "../src/plan/index.ts";
 import { PermissionManager } from "../src/permissions.ts";
 import { makeLlmConfig } from "../src/llm/index.ts";
+import type { CriterionJudgementSnapshot } from "../src/plan/document.ts";
 import type { TuiAction } from "../src/tui/state.ts";
 import type { AgentMessage } from "../src/types.ts";
 
@@ -95,8 +98,8 @@ function specRunDeps(overrides: Partial<SpecRunDeps> & { cwd: string; actions: T
 }
 
 describe("parseRequirementCommand", () => {
-  it("parses /spec <task> into a spec command carrying the clarification prompt", () => {
-    const parsed = parseRequirementCommand("/spec ship it");
+  it("parses /specdev <task> into a spec command carrying the clarification prompt", () => {
+    const parsed = parseRequirementCommand("/specdev ship it");
     assert.equal(parsed?.kind, "spec");
     if (parsed?.kind !== "spec") return;
     assert.equal(parsed.task, "ship it");
@@ -104,18 +107,27 @@ describe("parseRequirementCommand", () => {
     assert.ok(parsed.prompt.startsWith("ship it"));
   });
 
-  it("rejects a bare or whitespace-only /spec with the usage text", () => {
-    for (const input of ["/spec", "/spec   "]) {
-      const parsed = parseRequirementCommand(input);
-      assert.equal(parsed?.kind, "invalid", `unexpected result for ${JSON.stringify(input)}`);
-      if (parsed?.kind !== "invalid") continue;
-      assert.match(parsed.text, /\/spec <requirement>|Usage/i);
-    }
+  it("treats a bare /specdev as execute, decided later from the saved state", () => {
+    assert.deepEqual(parseRequirementCommand("/specdev"), { kind: "execute" });
+    assert.deepEqual(parseRequirementCommand("/specdev   "), { kind: "execute" });
   });
 
-  it("parses only the bare /spec-run form", () => {
-    assert.equal(parseRequirementCommand("/spec-run")?.kind, "run");
-    assert.equal(parseRequirementCommand("/spec-run extra arg"), undefined);
+  it("keeps the exact single-token run/continue forms as execute for muscle memory", () => {
+    assert.deepEqual(parseRequirementCommand("/specdev run"), { kind: "execute" });
+    assert.deepEqual(parseRequirementCommand("/specdev continue"), { kind: "execute" });
+  });
+
+  it("treats any other text after /specdev as the requirement", () => {
+    const parsed = parseRequirementCommand("/specdev run the numbers");
+    assert.equal(parsed?.kind, "spec");
+    if (parsed?.kind !== "spec") return;
+    assert.equal(parsed.task, "run the numbers");
+  });
+
+  it("no longer recognises the legacy dash forms", () => {
+    assert.equal(parseRequirementCommand("/spec ship it"), undefined);
+    assert.equal(parseRequirementCommand("/spec-run"), undefined);
+    assert.equal(parseRequirementCommand("/spec-continue"), undefined);
   });
 
   it("leaves /plan and /plan-run to the plan commands", () => {
@@ -125,8 +137,8 @@ describe("parseRequirementCommand", () => {
 });
 
 describe("requirement notices", () => {
-  it("points at /spec-run once a spec is saved", () => {
-    assert.match(specSavedNotice(), /\/spec-run/);
+  it("points at /plan-approve then a bare /specdev once a spec is saved", () => {
+    assert.match(specSavedNotice(), /\/plan-approve[\s\S]*\/specdev/);
   });
 
   it("explains that a missing acceptance-criteria section blocked the save", () => {
@@ -153,6 +165,12 @@ describe("requirement notices", () => {
   it("names what is missing when no spec or no criteria exist", () => {
     assert.match(missingSpecNotice(), /\/spec/);
     assert.match(specWithoutCriteriaNotice(), /验收标准/);
+  });
+
+  it("explains that a continuation needs a prior gap report", () => {
+    const notice = specContinueNotReadyNotice();
+    assert.match(notice, /gap report|failing criteria/i);
+    assert.match(notice, /\/specdev/);
   });
 });
 
@@ -472,7 +490,7 @@ describe("finalizePlanCapture for /spec", () => {
       );
       assert.ok(todoAction, "the saved spec is published to the Todo state");
       assert.equal(todoAction!.plan?.id, saved!.id);
-      assert.match(noticeTexts(actions).join("\n"), /\/spec-run/);
+      assert.match(noticeTexts(actions).join("\n"), /\/specdev/);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -505,6 +523,159 @@ describe("finalizePlanCapture for /spec", () => {
       assert.ok(actions.some((action) => action.type === "SET_TODO_PLAN"));
       assert.match(noticeTexts(actions).join("\n"), /\/plan-approve/);
       assert.doesNotMatch(noticeTexts(actions).join("\n"), /No plan saved/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runSpecCommand plan persistence", () => {
+  /** Save a plan carrying the given acceptance criteria. */
+  async function saveSpecPlan(cwd: string, criteria: string[]): Promise<void> {
+    await createAndSavePlan(cwd, "ship it", [
+      "## 需求",
+      "- 实现 ship it",
+      "",
+      "## 验收标准",
+      ...criteria.map((criterion) => `- [ ] ${criterion}`),
+    ].join("\n"));
+  }
+
+  it("persists phase 'running' before the loop and 'done' with all judgements after a full pass", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-done-"));
+    try {
+      const criteria = ["writes src/a.ts", "adds a covering test"];
+      await saveSpecPlan(cwd, criteria);
+
+      const calls: SubagentCall[] = [];
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions: [],
+        runDirectToolRef: subagentStub(calls, (call) =>
+          call.profile === "reviewer"
+            ? { content: passingVerdict(criteria), isError: false }
+            : { content: "implemented", isError: false }),
+      }));
+
+      const doc = await loadPlanDocument(cwd);
+      assert.ok(doc?.requirement, "the plan document carries a requirement state");
+      const state = doc!.requirement!;
+      assert.equal(state.phase, "done");
+      assert.equal(state.task, "ship it");
+      assert.deepEqual(state.criteria, criteria);
+      assert.equal(state.maxRounds, 2);
+      assert.equal(state.round, 1, "one round was enough for a full pass");
+      assert.ok(state.judgements, "a done run stores the reviewer judgements");
+      assert.equal(state.judgements!.length, criteria.length);
+      for (const criterion of criteria) {
+        const judgement: CriterionJudgementSnapshot | undefined = state.judgements!.find((item) => item.criterion === criterion);
+        assert.ok(judgement, `judgement stored for ${criterion}`);
+        assert.equal(judgement!.passed, true);
+        assert.equal(judgement!.evidence, "checked");
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("persists phase 'gap-report' with only the failing criteria after the rounds run out", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-gaps-"));
+    try {
+      const criteria = ["writes src/a.ts", "adds a covering test"];
+      await saveSpecPlan(cwd, criteria);
+
+      const verdict =
+        "```json\n" +
+        JSON.stringify([
+          { criterion: criteria[0], passed: true, evidence: "file exists" },
+          { criterion: criteria[1], passed: false, evidence: "no test found" },
+        ]) +
+        "\n```";
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions: [],
+        runDirectToolRef: subagentStub([], () => ({ content: verdict, isError: false })),
+      }));
+
+      const doc = await loadPlanDocument(cwd);
+      assert.ok(doc?.requirement);
+      const state = doc!.requirement!;
+      assert.equal(state.phase, "gap-report");
+      assert.equal(state.round, 2, "the loop ran until the round budget was exhausted");
+      assert.ok(state.judgements);
+      // Only the failing criteria are stored as gaps, each marked not passed.
+      assert.deepEqual(
+        state.judgements!.map((item) => item.criterion),
+        [criteria[1]],
+      );
+      assert.equal(state.judgements![0]!.passed, false);
+      assert.equal(state.judgements![0]!.evidence, "no test found");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("persists phase 'needs-coder-model' on an existing plan, but creates no plan when none exists", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-nocoder-"));
+    const previousStore = process.env.MINI_AGENT_MODEL_CONFIG;
+    process.env.MINI_AGENT_MODEL_CONFIG = path.join(cwd, "models.json");
+    try {
+      const criteria = ["writes src/a.ts"];
+      await saveSpecPlan(cwd, criteria);
+
+      let toolCalls = 0;
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions: [],
+        localRoleLlmConfigsRef: { current: {} },
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+
+      assert.equal(toolCalls, 0, "the loop must not run without a coder model");
+      const doc = await loadPlanDocument(cwd);
+      assert.ok(doc?.requirement);
+      assert.equal(doc!.requirement!.phase, "needs-coder-model");
+
+      // Without a saved plan there is nothing to persist — and no plan is
+      // fabricated just to record the missing model.
+      const emptyCwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-nocoder-none-"));
+      try {
+        await runSpecCommand(specRunDeps({
+          cwd: emptyCwd,
+          actions: [],
+          localRoleLlmConfigsRef: { current: {} },
+        }));
+        assert.equal(await loadPlanDocument(emptyCwd), null, "no plan document is created");
+      } finally {
+        await rm(emptyCwd, { recursive: true, force: true });
+      }
+    } finally {
+      if (previousStore === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
+      else process.env.MINI_AGENT_MODEL_CONFIG = previousStore;
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("persists phase 'cancelled' when the loop throws", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-cancel-"));
+    try {
+      const criteria = ["writes src/a.ts"];
+      await saveSpecPlan(cwd, criteria);
+
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions: [],
+        runDirectToolRef: async () => {
+          throw new Error("sub-agent exploded");
+        },
+      }));
+
+      const doc = await loadPlanDocument(cwd);
+      assert.ok(doc?.requirement);
+      assert.equal(doc!.requirement!.phase, "cancelled");
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

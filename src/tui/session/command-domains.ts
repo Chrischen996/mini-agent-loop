@@ -42,7 +42,9 @@ import { createTuiAgentHistory } from "../system-prompt.ts";
 import { SLASH_COMMANDS } from "../components/FileAutocomplete.tsx";
 import { parseModelCommand, modelSubmitNeedsSetup } from "../model-command.ts";
 import { parsePlanTurnOverride } from "../plan-commands.ts";
+import { loadPlanDocument } from "../../plan/index.ts";
 import { parseRequirementCommand, runSpecCommand } from "../requirement-commands.ts";
+import { runSpecContinueCommand } from "../requirement-continue.ts";
 import { applyTheme, persistThemeName, formatThemeListText, activeThemeName } from "../theme.ts";
 
 /** Re-exported so command-cascade.ts keeps its existing public surface. */
@@ -472,16 +474,12 @@ export async function handlePlanAndModelCommands(
     selectModelRef,
   } = ctx;
 
-  // /spec and /spec-run — requirement clarification and criterion-checked
-  // execution. Routed before the plan-family parser so a `/spec` turn is
-  // captured as a spec (saved only once the answer lists acceptance criteria)
-  // and `/spec-run` never starts an agent turn of its own.
+  // /specdev — the unified requirement workflow. `<requirement>` clarifies the
+  // requirement in plan mode and saves its criteria; a bare /specdev executes
+  // the saved spec, choosing a fresh run or a gap continuation from the saved
+  // state (never from the typed text). Routed before the plan-family parser so
+  // a spec capture never starts an agent turn of its own.
   const requirementCommand = parseRequirementCommand(trimmed);
-  if (requirementCommand?.kind === "invalid") {
-    dispatch({ type: "ADD_NOTICE", title: "Spec", text: requirementCommand.text });
-    setInput("");
-    return { handled: { handled: true }, planTurnOverride: null };
-  }
   if (requirementCommand?.kind === "spec") {
     planCaptureRef.current = { prompt: requirementCommand.task, kind: "spec" };
     execCaptureRef.current = null;
@@ -494,9 +492,17 @@ export async function handlePlanAndModelCommands(
       },
     };
   }
-  if (requirementCommand?.kind === "run") {
+  if (requirementCommand?.kind === "execute") {
     setInput("");
-    await runSpecCommand({
+    // Fresh run or gap continuation is a property of the saved state.
+    let phase: string | undefined;
+    try {
+      const current = await loadPlanDocument(ctx.cwd);
+      phase = current?.requirement?.phase;
+    } catch {
+      phase = undefined;
+    }
+    const execDeps = {
       cwd: ctx.cwd,
       dispatch,
       setInput,
@@ -505,7 +511,12 @@ export async function handlePlanAndModelCommands(
       getPermissionManager,
       runDirectToolRef,
       persistSessionSnapshot,
-    });
+    };
+    if (phase === "gap-report") {
+      await runSpecContinueCommand(execDeps);
+    } else {
+      await runSpecCommand(execDeps);
+    }
     return { handled: { handled: true }, planTurnOverride: null };
   }
 

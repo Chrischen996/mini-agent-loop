@@ -220,7 +220,7 @@ export async function finalizePlanCapture(deps: FinalizePlanDeps): Promise<void>
   }
   // A `/spec` turn that only asked clarifying questions has no acceptance
   // criteria yet. Saving it would create a plan whose criteria list is empty,
-  // and `/spec-run` would then have nothing to judge. Leave the workspace
+  // and a bare `/specdev` would then have nothing to judge. Leave the workspace
   // untouched and tell the user what a spec still needs.
   if (capture.kind === "spec" && parseAcceptanceCriteria(answer).length === 0) {
     dispatch({ type: "ADD_NOTICE", title: "Spec", text: specNotSavedNotice() });

@@ -5,7 +5,7 @@
 
 import { parseJudgements, type CriterionJudgement } from "./loop.ts";
 
-/** Appended to `/spec <需求>` so the planning model clarifies first, then emits a spec. */
+/** Appended to `/specdev <需求>` so the planning model clarifies first, then emits a spec. */
 export const SPEC_CLARIFY_SUFFIX = [
   "",
   "",
@@ -57,24 +57,30 @@ export function buildSpecExecutionPrompt(requirement: string, criteria: string[]
 }
 
 /**
- * Prompt for the self-review turn. The planning model judges each criterion
- * against the coder's report and the current workspace, and must answer with a
- * JSON array that `parseJudgements` can read.
+ * Prompt for the self-review turn. The reviewer subagent (read-only tools)
+ * judges each criterion against the real workspace — never on the coder's
+ * report alone — and must answer with a JSON array that `parseJudgements` can
+ * read.
  */
 export function buildSpecVerifyPrompt(criteria: string[], coderReport: string): string {
   const list = criteria.map((c, i) => `${i + 1}. ${c}`).join("\n");
   return [
-    "逐条判定下列验收标准是否已满足。可以读取文件核实，不要修改任何文件。",
+    "逐条判定下列验收标准是否已满足。你拥有只读工具（read/grep/find/ls），必须读取真实文件核实，不要只信执行方报告，也不要修改任何文件。",
     "",
     "验收标准：",
     list,
     "",
-    "执行方（coder）报告：",
+    "除逐条判定验收标准外，还需检查以下三个维度（发现问题写进对应条目的 evidence，或作为额外失败项）：",
+    "A. 代码质量：实现是否清晰、符合项目既有风格，有无明显 bug、边界条件遗漏或安全隐患。",
+    "B. 代码体量：改动是否最小聚焦；有无重复代码、无用文件、超长函数或明显的过度设计。",
+    "C. 回归风险：检查改动是否破坏了其他模块——grep 被修改符号的所有引用点，确认调用方、导出、类型与测试均未被意外破坏。",
+    "",
+    "执行方（coder）报告（仅作线索，不可作为通过依据）：",
     coderReport.trim() || "(无报告)",
     "",
     "最后只输出一个 ```json 代码块，内容为数组，每项格式：",
-    '{"criterion": "原文", "passed": true 或 false, "evidence": "依据，简短"}',
-    "数组必须覆盖每一条验收标准，顺序一致。",
+    '{"criterion": "原文", "passed": true 或 false, "evidence": "依据，简短（引用文件:行号）"}',
+    "数组必须覆盖每一条验收标准，顺序一致。质量/体量/回归问题严重时应将相关条目判为 false 并在 evidence 中说明。",
   ].join("\n");
 }
 
