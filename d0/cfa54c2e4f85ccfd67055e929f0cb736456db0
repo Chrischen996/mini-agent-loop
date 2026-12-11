@@ -1,0 +1,88 @@
+src/plan/document.ts
+  h_e564a87d1b86b0 49-64,78-79,82-90,124,140
+src/plan/format.ts
+  h_e564a87d1b86b0 69-75
+src/requirement/spec.ts
+  h_e564a87d1b86b0 8,60-63,68,73-78,82-83
+src/tui/plan-commands.ts
+  h_e564a87d1b86b0 223
+src/tui/requirement-commands.ts
+  h_e564a87d1b86b0 1,7,10,29-30,32,49,51-53,55,59,68,72,88,90,97-106,111,113-118,122-130,145,155,167,205,223-268,284,310-319,371-382,395
+src/tui/requirement-continue.ts
+  h_e564a87d1b86b0 1-217
+src/tui/session/command-domains.ts
+  h_e564a87d1b86b0 45,47,477-481,495,497-505,514-519
+src/tui/slash-commands.ts
+  h_e564a87d1b86b0 108
+test/requirement-commands.test.ts
+  h_e564a87d1b86b0 11,17,19,22,101-102,110-124,127-130,140-141,169-174,493,531-683
+test/requirement-plan-document.test.ts
+  h_e564a87d1b86b0 1-84
+test/tui-command-cascade.test.ts
+  h_e564a87d1b86b0 253,256,269-274,276,279-280,286,290
+test/tui-terminal-autocomplete-controller.test.ts
+  h_e564a87d1b86b0 184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d0cfa54c2e4f85ccfd67055e929f0cb736456db0",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_002a593a73cf05": 4,
+    "t_069f2c87c256db": 11,
+    "t_1991dc718cad26": 5,
+    "t_19a6dcea39d616": 9,
+    "t_1bd02b2e7215ec": 5,
+    "t_1e8a72547965aa": 5,
+    "t_20030499660d1c": 2,
+    "t_247277acf5991b": 2,
+    "t_29c7c542c3ae67": 7,
+    "t_3040acb1c05fa9": 12,
+    "t_32abb729139ec7": 11,
+    "t_347143d05b19bc": 5,
+    "t_354c8d0f91a556": 5,
+    "t_3d861a07487acf": 5,
+    "t_3de730494a5a66": 5,
+    "t_3e4280d0f163e0": 5,
+    "t_3f555f0895af8d": 6,
+    "t_4a246ea47385cd": 4,
+    "t_4b9f827c37e4ec": 9,
+    "t_4d9043c0b9d248": 2,
+    "t_5567adff5bc8bb": 11,
+    "t_651a50ee4fbd5d": 5,
+    "t_6924304c898161": 3,
+    "t_69fbecdf328884": 2,
+    "t_6c29f396e39930": 5,
+    "t_72fc375a5513ba": 2,
+    "t_75a7ce2aeacfef": 5,
+    "t_7b062120f89a6d": 5,
+    "t_82fd940fedb78e": 9,
+    "t_88fda270245cde": 5,
+    "t_9431e50896a2d5": 5,
+    "t_98ccf44fe6cf31": 11,
+    "t_998d172d5e66df": 9,
+    "t_9b99f6e4704d93": 5,
+    "t_9d047082a78702": 5,
+    "t_9e9def4a27d1d4": 11,
+    "t_acea428c18a758": 5,
+    "t_ae4eef735b8e18": 5,
+    "t_af20202ecaf938": 2,
+    "t_c36b46865984da": 11,
+    "t_cc692c18ba42e7": 5,
+    "t_cee2975fded72a": 2,
+    "t_d30314030297b2": 5,
+    "t_d60c7fece639e6": 2,
+    "t_d6764e78aa5000": 11,
+    "t_d98e02971792de": 2,
+    "t_e816d82f93997d": 5,
+    "t_ea494670b86cf5": 2,
+    "t_ef99169021b743": 5,
+    "t_fa580e6ed3c5fb": 3
+  }
+}
