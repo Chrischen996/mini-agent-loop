@@ -591,6 +591,26 @@ describe("SessionStore", () => {
     }
   });
 
+  it("matches workspaces across equivalent path spellings", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-path-spelling-"));
+    try {
+      const writer = new SessionStore(root, { workspaceId: "C:\\Project\\Mini-Agent-Loop\\" });
+      const reader = new SessionStore(root, { workspaceId: "c:/project/mini-agent-loop" });
+      const other = new SessionStore(root, { workspaceId: "/Users/chenjiaxu/mini-agent-loop" });
+      await writer.create({
+        id: "windows-path-session",
+        createdAt: Date.now(),
+        messages: [{ role: "user", content: "windows" }],
+      });
+
+      assert.equal((await reader.listSessions()).map((item) => item.id).join(), "windows-path-session");
+      assert.equal(await reader.load("windows-path-session").then((item) => item?.id), "windows-path-session");
+      assert.equal((await other.listSessions()).length, 0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("claims legacy unscoped sessions for the first workspace that opens them", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-legacy-scope-"));
     try {

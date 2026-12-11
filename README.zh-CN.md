@@ -268,6 +268,8 @@ CLI、TUI 和 HTTP 服务器现在默认启用确定性的代码级预检。循�
 
 简单的单步骤提示（例如「读一下 package.json」）有意不做委派。当请求被委派时，父代理还会进入**协调器模式（coordinator mode）**：它会获得更强的编排提示词，并且只允许少量直接探索工具调用（`read`/`grep`/`find`/`ls`/`codebase_*`），更深入的工作必须通过 `subagent` / `subagent_batch` 进行。预检使用聚焦的子任务（而不是原始用户提示词的大段文本），当达到 `maxTurns` 或没有生成干净的最终总结时，返回可恢复的部分进展，而不是让整个委派硬失败。预检选项不会传播到嵌套子代理，因此不会递归。
 
+对于明确复杂的工作，`subagent_batch` 接受 `growth` 请求，在启动任何子代理前先编译一个有界的父级规划 DAG（`1 → N → N² …`）。每个子代理都会收到父级结果，波次串行执行，并由 `maxTotalChildren` 截断 DAG。`growthFactor` 限制为 2–10，`maxWaves` 限制为 1–5，`maxTotalChildren` 限制为 1–10；无效请求会在不启动子代理的情况下被拒绝。这是显式 opt-in 能力，与一次性的自动预检完全分开。对可写 growth 工作应启用 token/call/concurrency 预算，并配置 `isolation: "worktree"`。
+
 内置的 `researcher` 和 `reviewer` 档案为只读，不能使用工作区写入、进程执行、网络访问或外部 MCP 数据。
 
 `web-researcher` 是需要网络的问题的独立档案。它被授予 `web_search`、`fetch_content`、`get_search_content`、`source_check` 以及只读工作区工具，仅此而已。它刻意*没有*被标记为 `readOnly`，因为子代理只读门禁也会阻断网络访问，从而剥离它存在所要使用的网络工具；工具白名单才是边界。
@@ -299,8 +301,11 @@ export OPENAI_API_KEY=sk-...
 # optional:
 # export OPENAI_BASE_URL=https://api.openai.com/v1
 # export OPENAI_MODEL=gpt-4o-mini
+# export OPENAI_MODEL=openai/gpt-6.2-astra
+# export OPENAI_MODEL=openai/gpt-6.2-sol
 # export OPENAI_MODEL=openai/gpt-6-astra
 # Codex ChatGPT backend (same model id, qualified reference required):
+# export OPENAI_MODEL=openai-codex/gpt-6.2-astra
 # export OPENAI_MODEL=openai-codex/gpt-6-astra
 ```
 
@@ -394,6 +399,17 @@ npm run tui
 # examples inside the TUI
 /model
 /model deepseek/deepseek-v4.1-flash
+/model openai/gpt-6.2-astra
+/model openai/gpt-6.2-sol
+/model anthropic/claude-mythos-52
+/model google/gemini-4-neon
+/model minimax/MiniMax-M4
+/model qwen/qwen4-max
+/model qwen/qwen4-35b-a3b
+/model zai/glm-5.4
+/model xai/grok-4.7-build-fast
+/model amazon-bedrock/amazon.ergo-1-0
+/model openrouter/meta/muse-ember-1.1
 /model openai/gpt-6.1-terra
 /model openai/gpt-6-astra
 /model openai-codex/gpt-6-astra
@@ -411,6 +427,8 @@ npm run tui
 /model anthropic/claude-sonnet-4-6 https://api.sparkcode.top/v1 sk-...
 /model anthropic/claude-sonnet-4-6 https://gw.example/anthropic/v1 sk-... --protocol anthropic
 ```
+
+`Claude Mythos 5.2` 仅限通过审核的网络安全和生命科学机构使用；目录中已注册该模型，但未获授权的密钥会被 Anthropic 拒绝。
 
 即使未配置提供商凭据，模型也会显示。选择模型不会持久化密钥；下一次发送请求时提供商会校验凭据。`--api-key VALUE` 也支持临时内存覆盖，但推荐使用 `--api-key-env ENV_NAME`。
 
@@ -766,6 +784,7 @@ CLI 一次性运行接受 `--mode plan|bypass`（默认 `plan`）。原有的 `a
 1. **`/spec <需求>`** 运行一个 plan 模式回合，提示词要求规划模型先澄清，再输出带 `## 需求` 和 `## 验收标准` 章节（每行一条可判定标准）的规格。捕获会标记 `kind: "spec"`；如果回合只提出了澄清问题——即回答中没有验收标准——则不保存任何内容，并提示说明规格还缺少什么。
 2. **`/spec-run`** 按验收标准执行已保存的规格。没有绑定 coder 模型（`/model-role coder <profile>`）时拒绝启动：执行者绝不回退到规划模型。每轮在 `bypass` 权限下运行 `coder` 子代理，在 `plan` 权限下运行只读的 `reviewer` 子代理；无论成功、失败还是取消，都在 `finally` 中恢复原权限模式。默认 `maxRounds = 2`，失败轮次只带未达标标准重试，最后报告剩余差距。
 3. **结论写回**：逐条 PASS/FAIL 结论（含 reviewer 证据）会作为模型可见事件追加到主会话历史，让规划模型看到验收了什么。无法解析或不完整的结论按未通过处理——没有证据绝不报告成功。
+4. **进度持久化**：每次运行会把状态写入计划文档（`requirement.phase`、轮次预算、标准与判定）——执行中为 `running`，结束后为 `done`、`gap-report`、`cancelled` 或 `needs-coder-model`。`/plan-show` 会展示该块，**`/spec-continue`** 可从差距报告恢复：只针对未达标标准跑一轮 coder（`bypass`）加一轮只读 review，沿用原运行的总轮次预算。
 
 思考强度与模型选择分开配置。在 TUI 中，按 `Ctrl+R` 循环切换当前模型支持的所有级别；状态栏会立即显示新级别。需要逐级精确调整时使用 `Shift+Up` / `Shift+Down`（或 `Alt+.` / `Alt+,`）。`/model` 仍负责更换模型，这些快捷键只更改当前会话配置，从不改写用户提示词。该设置与提供商无关：不会自动切换提供商或模型。循环只包含已映射的提供商级别，因此对声明了 `xhigh` 的模型（例如 GPT-5.2+ 和 Claude Opus 4.7+）会显示 `xhigh`，否则省略。对具备推理能力的模型默认为 `medium`，其他模型默认为 `off`；`DEFAULT_THINKING_INTENSITY=low|med|high|xhigh|ultra` 会覆盖启动默认值。档案可以持久化可选的 `thinkingLevel`，以及在该档案激活时应用的可选单模型超时覆盖（`timeoutMs`、`firstResponseTimeoutMs`、`streamIdleTimeoutMs`）。
 

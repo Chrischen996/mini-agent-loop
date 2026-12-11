@@ -298,6 +298,27 @@ export function getDataRoot(env: NodeJS.ProcessEnv = process.env): string {
   );
 }
 
+/**
+ * Canonical form of a workspace path for equality checks. Separators, repeated
+ * slashes, trailing slashes and Windows drive-letter case can differ between
+ * writers, so sessions are compared by this form instead of the raw string.
+ */
+export function normalizeWorkspaceId(workspaceId: string): string {
+  let normalized = workspaceId.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  if (normalized.length > 1 && normalized.endsWith("/") && !/^[A-Za-z]:\/$/.test(normalized)) {
+    normalized = normalized.slice(0, -1);
+  }
+  // Windows paths are case-insensitive by default.
+  if (/^[A-Za-z]:/.test(normalized)) {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+export function sameWorkspaceId(a: string, b: string): boolean {
+  return a === b || normalizeWorkspaceId(a) === normalizeWorkspaceId(b);
+}
+
 export class SessionStore {
   private readonly root: string;
   private readonly maxSessions: number;
@@ -769,7 +790,8 @@ export class SessionStore {
   }
 
   private matchesWorkspace(session: { workspaceId?: string }): boolean {
-    return this.workspaceId === undefined || session.workspaceId === this.workspaceId;
+    if (this.workspaceId === undefined) return true;
+    return session.workspaceId !== undefined && sameWorkspaceId(session.workspaceId, this.workspaceId);
   }
 
   private isLegacyUnscoped(session: { workspaceId?: string }): boolean {

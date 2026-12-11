@@ -3,7 +3,11 @@ import { Box, Text } from "ink";
 import { TUI_COLORS as C } from "../theme.ts";
 import { CardFrame } from "./CardFrame.tsx";
 import type { PendingQuestionState } from "../state.ts";
-import { askUserOptionRows, formatAskUserOptionRow } from "../ask-user-card-metrics.ts";
+import {
+  askUserOptionRows,
+  formatAskUserOptionRow,
+  formatAskUserOtherRow,
+} from "../ask-user-card-metrics.ts";
 
 type AskUserPanelProps = {
   question: PendingQuestionState;
@@ -47,6 +51,13 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
               </Text>
             );
           })}
+          <Text
+            color={question.cursor === options.length ? C.running : C.assistant}
+            bold={question.cursor === options.length}
+            wrap="truncate-end"
+          >
+            {formatAskUserOtherRow(question.cursor === options.length, options.length)}
+          </Text>
         </Box>
       ) : null}
       <Box gap={1}>
@@ -55,6 +66,8 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
             <Text color={C.running} bold>↑/↓ Move</Text>
             <Text color={C.muted}>·</Text>
             <Text color={C.assistant}>Enter Answer</Text>
+            <Text color={C.muted}>·</Text>
+            <Text color={C.assistant}>O Other</Text>
             <Text color={C.muted}>·</Text>
           </>
         ) : null}

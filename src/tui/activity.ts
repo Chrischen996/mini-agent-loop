@@ -1,6 +1,7 @@
 import type { ChatMessage, PendingPermissionState } from "./state.ts";
 import { statusLabel } from "./claude-style.ts";
 import { toolVisualName } from "./tool-lines.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
 import { CLAUDE_SPINNER_FRAMES, SPINNER_INTERVAL_MS, getSpinnerFrame, spinnerTipLabel } from "./loading.ts";
 
 /** Breathing-light period + color helpers, re-exported so components and the
@@ -97,7 +98,7 @@ export function activityPresentation(
   if (!runningTool) {
     for (let index = state.messages.length - 1; index >= 0; index--) {
       const message = state.messages[index];
-      if (message?.kind === "tool_call" && message.status === "running") {
+      if (message?.kind === "tool_call" && message.status === "running" && !isAskUserToolName(message.name)) {
         runningTool = message;
         break;
       }

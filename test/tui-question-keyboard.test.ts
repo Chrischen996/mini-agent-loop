@@ -77,6 +77,28 @@ it("routes Enter to answer and Esc to dismiss", async () => {
   }
 });
 
+it("routes O and the synthetic row digit to the other decision", async () => {
+  const harness: Harness = {
+    decisions: [],
+    actions: [],
+    pendingQuestion: { options: ["a", "b"], cursor: 2 },
+  };
+  const view = mount(harness);
+  try {
+    await settle();
+    view.stdin.write("o");
+    await settle();
+    view.stdin.write("3");
+    await settle();
+    assert.deepEqual(harness.decisions, [
+      { kind: "other" },
+      { kind: "other" },
+    ]);
+  } finally {
+    view.cleanup();
+  }
+});
+
 it("swallows stray characters while the option list owns the keyboard", async () => {
   const harness: Harness = {
     decisions: [],

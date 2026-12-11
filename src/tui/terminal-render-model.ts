@@ -20,6 +20,7 @@ import { noticeRenderLines } from "./notice-lines.ts";
 import { buildStatusSegments } from "./status-line.ts";
 import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import { isSubagentProtocolText, isSubagentToolName, subagentRenderLines } from "./subagent-lines.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
 import { activityPresentation, activityRowColor, formatActivity, loadingGlyph } from "./activity.ts";
 import { TUI_BRAND_NAME } from "./brand.ts";
 import { welcomePanelRenderLines, type WelcomePanelData } from "./welcome-panel.ts";
@@ -185,6 +186,9 @@ export function buildTerminalRenderLines(
       // protocol-level tool call would otherwise duplicate the same action
       // and expose its internal task schema in the transcript.
       if (isSubagentToolName(message.name)) continue;
+      // The pending-question card already surfaces the `ask_user` content;
+      // the raw tool row would only repeat it with its argument payload.
+      if (isAskUserToolName(message.name)) continue;
       // Claude Code's main-screen transcript uses compact activity rows; the
       // bordered tool card remains available in fullscreen mode.
       lines.push(...toolCardRenderLines(message, index));

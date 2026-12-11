@@ -6,6 +6,7 @@
 // these are plain functions over the state shape.
 
 import { contentAsString } from "../../content.ts";
+import { isAskUserToolName } from "../../communication/ask-user.ts";
 import type { AgentMessage, MessageContent } from "../../types.ts";
 import { isTodoRevisionNewer, nextTodoRevision, type TodoItem, type TodoViewMode } from "../../todo.ts";
 import { compactText } from "../text-utils.ts";
@@ -186,6 +187,7 @@ export function chatMessagesFromAgentHistory(history: readonly AgentMessage[]): 
         messages.push({ kind: "assistant", text, ...(reasoning ? { reasoning } : {}) });
       }
       for (const call of toolCalls) {
+        if (isAskUserToolName(call.name)) continue;
         const card: Extract<ChatMessage, { kind: "tool_call" }> = {
           kind: "tool_call",
           id: call.id,

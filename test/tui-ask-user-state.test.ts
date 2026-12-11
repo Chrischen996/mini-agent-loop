@@ -39,10 +39,12 @@ describe("question state", () => {
   it("moves the cursor with wrap-around", () => {
     const down = tuiReducer(withQuestion(), { type: "MOVE_QUESTION_CURSOR", delta: 1 });
     assert.equal(down.pendingQuestion?.cursor, 1);
-    const wrapped = tuiReducer(withQuestion({ cursor: 2 }), { type: "MOVE_QUESTION_CURSOR", delta: 1 });
+    const other = tuiReducer(withQuestion({ cursor: 2 }), { type: "MOVE_QUESTION_CURSOR", delta: 1 });
+    assert.equal(other.pendingQuestion?.cursor, 3);
+    const wrapped = tuiReducer(withQuestion({ cursor: 3 }), { type: "MOVE_QUESTION_CURSOR", delta: 1 });
     assert.equal(wrapped.pendingQuestion?.cursor, 0);
     const back = tuiReducer(withQuestion({ cursor: 0 }), { type: "MOVE_QUESTION_CURSOR", delta: -1 });
-    assert.equal(back.pendingQuestion?.cursor, 2);
+    assert.equal(back.pendingQuestion?.cursor, 3);
   });
 
   it("ignores cursor moves without options", () => {

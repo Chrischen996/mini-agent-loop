@@ -3,6 +3,7 @@ import { toolArgumentSummary } from "./claude-style.ts";
 import { CODE_GUTTER, markdownRowText, markdownRuleText, parseMarkdownLines, stripInlineMarkdown } from "./markdown-lines.ts";
 import { highlightCodeLine, type CodeSpan } from "./code-highlight.ts";
 import { isSubagentProtocolText, isSubagentToolName, subagentRenderLines } from "./subagent-lines.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
 import { noticeRenderLines } from "./notice-lines.ts";
 import { toolVisualName, toolVisualStatusIcon } from "./tool-lines.ts";
 import { buildToolResultRows } from "./tool-result-lines.ts";
@@ -320,6 +321,8 @@ export function messagePhysicalRows(
   const { width } = options;
   if (message.kind === "assistant" && isSubagentProtocolText(message.text)) return [];
   if (message.kind === "tool_call" && isSubagentToolName(message.name)) return [];
+  // The pending-question card owns the `ask_user` content; drop the protocol row.
+  if (message.kind === "tool_call" && isAskUserToolName(message.name)) return [];
   const rows: PhysicalRow[] = [blankRow(`message-${index}-gap`)];
   switch (message.kind) {
     case "user": {

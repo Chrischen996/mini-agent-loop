@@ -136,6 +136,19 @@ export function buildSubagentBatchParameters(ctx: SubagentSchemaContext): JsonSc
       action: { type: "string", enum: ["submit", "status", "result", "wait"], description: "Async job action. Defaults to submit in async mode." },
       jobId: { type: "string", description: "Existing async job identifier for status/result/wait." },
       waitTimeoutMs: { type: "integer", minimum: 0, description: "Maximum time to wait for completion; defaults to 30000ms." },
+      growth: {
+        type: "object",
+        description: "Compile a bounded parent-planned growth DAG instead of supplying tasks manually. Children depend on their parent's result; waves are limited and truncated by maxTotalChildren.",
+        properties: {
+          rootTask: { type: "string", minLength: 1, description: "Root task given to the first growth sub-agent." },
+          growthFactor: { type: "integer", minimum: 2, maximum: 10, description: "Children spawned per parent in each wave." },
+          maxWaves: { type: "integer", minimum: 1, maximum: 5, description: "Maximum number of growth waves, including the root." },
+          maxTotalChildren: { type: "integer", minimum: 1, maximum: 10, description: "Hard cap on the total number of sub-agents in the DAG." },
+          isolation: { type: "string", enum: ["none", "worktree"], description: "Filesystem isolation applied to every generated sub-agent." },
+        },
+        required: ["rootTask", "growthFactor", "maxWaves", "maxTotalChildren"],
+        additionalProperties: false,
+      },
       tasks: {
         type: "array",
         items: {

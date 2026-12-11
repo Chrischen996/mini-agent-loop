@@ -11,9 +11,11 @@ import {
   buildGapRetryPrompt,
   decideNextRound,
   DEFAULT_MAX_ROUNDS,
+  normalizeJudgements,
+  parseJudgements,
   type CriterionJudgement,
 } from "./loop.ts";
-import { buildSpecVerifyPrompt, parseJudgements, verdictCoversAll } from "./spec.ts";
+import { buildSpecVerifyPrompt, verdictCoversAll } from "./spec.ts";
 
 export type RunCoder = (prompt: string) => Promise<string>;
 export type RunReview = (prompt: string) => Promise<string>;
@@ -54,7 +56,7 @@ export async function runRequirementLoop(opts: LoopOptions): Promise<LoopResult>
     const parsed = parseJudgements(verdictText);
     const judgements = verdictCoversAll(parsed, opts.criteria)
       ? parsed!
-      : normalize(parsed, opts.criteria);
+      : normalizeJudgements(parsed, opts.criteria);
 
     const decision = decideNextRound(judgements, round, maxRounds, opts.criteria);
     if (decision.kind === "done") {
@@ -68,17 +70,31 @@ export async function runRequirementLoop(opts: LoopOptions): Promise<LoopResult>
   }
 }
 
-/** Fill in any criterion the verdict left out as failing, keeping parsed evidence. */
-function normalize(
-  parsed: CriterionJudgement[] | undefined,
-  criteria: string[],
-): CriterionJudgement[] {
-  return criteria.map(
-    (criterion) =>
-      parsed?.find((j) => j.criterion.trim() === criterion.trim()) ?? {
-        criterion,
-        passed: false,
-        evidence: parsed ? "missing from verdict" : "review verdict could not be parsed",
-      },
-  );
+/**
+ * Judge one review verdict against the criteria and decide the next step.
+ *
+ * Shared by the round loop above and the gap-continuation executor so both
+ * apply the same rules: an unparseable or incomplete verdict never counts as
+ * a pass, and the round budget decides retry vs. gap report.
+ */
+export function judgeReviewRound(input: {
+  verdictText: string;
+  criteria: string[];
+  round: number;
+  maxRounds?: number;
+}): { judgements: CriterionJudgement[]; result: LoopResult } {
+  const { verdictText, criteria, round } = input;
+  const maxRounds = input.maxRounds ?? DEFAULT_MAX_ROUNDS;
+  const parsed = parseJudgements(verdictText);
+  const judgements = verdictCoversAll(parsed, criteria)
+    ? parsed!
+    : normalizeJudgements(parsed, criteria);
+  const decision = decideNextRound(judgements, round, maxRounds, criteria);
+  if (decision.kind === "done") {
+    return { judgements, result: { kind: "done", rounds: round, judgements } };
+  }
+  // Both a retry and an exhausted budget mean the criteria still fail. A
+  // single-round caller reports the gaps; the loop above decides on its own.
+  return { judgements, result: { kind: "gap-report", rounds: round, gaps: decision.gaps } };
 }
+

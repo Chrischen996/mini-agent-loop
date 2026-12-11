@@ -1,6 +1,11 @@
 import type { ExecutionPlan } from "../plan/types.ts";
 import type { PendingModeRequestState, PendingPermissionState, PendingQuestionState } from "./state.ts";
-import { askUserCardRows, askUserOptionRows, formatAskUserOptionRow } from "./ask-user-card-metrics.ts";
+import {
+  askUserCardRows,
+  askUserOptionRows,
+  formatAskUserOptionRow,
+  formatAskUserOtherRow,
+} from "./ask-user-card-metrics.ts";
 import type { RenderLine } from "./render-lines.ts";
 import { PICKER_HEADING_PREFIX } from "./render-lines.ts";
 import {
@@ -132,7 +137,17 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
         { width, tone: index === question.cursor ? "running" : undefined, bold: index === question.cursor },
       ));
     }
-    rows.push(panelContentLine("ask-user-hint", "↑/↓ Move  ·  Enter Answer  ·  1-9 Pick  ·  Esc Skip", "muted", { width, dim: true }));
+    rows.push(panelContentLine(
+      "ask-user-other",
+      formatAskUserOtherRow(question.cursor === options.length, options.length),
+      "assistant",
+      {
+        width,
+        tone: question.cursor === options.length ? "running" : undefined,
+        bold: question.cursor === options.length,
+      },
+    ));
+    rows.push(panelContentLine("ask-user-hint", "↑/↓ Move  ·  Enter Answer  ·  O Other  ·  Esc Skip", "muted", { width, dim: true }));
   } else {
     // Placeholder where the option list goes, so a free-form card reserves the
     // same ASK_USER_BASE_ROWS as the Ink panel (which shows its title row here).

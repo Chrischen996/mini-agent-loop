@@ -343,6 +343,14 @@ export type SubagentBatchArgs = {
   waitTimeoutMs?: number;
   /** Array of tasks to run in parallel or as a dependency graph. */
   tasks?: SubagentBatchTask[];
+  /** Compile a bounded, parent-planned growth DAG into `tasks`. */
+  growth?: {
+    rootTask: string;
+    growthFactor: number;
+    maxWaves: number;
+    maxTotalChildren: number;
+    isolation?: "none" | "worktree";
+  };
   /**
    * Maximum concurrent subagents. When undefined or 0, all tasks run
    * concurrently (original behavior). When set, batches are processed

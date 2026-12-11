@@ -18,6 +18,16 @@ import type { ToolResult } from "../tools/types.ts";
 
 export const ASK_USER_TOOL_NAME = "ask_user";
 
+/**
+ * Match the `ask_user` tool call in transcripts, including provider-namespaced
+ * spellings (`functions.ask_user`). Used to keep the protocol tool row out of
+ * the TUI: the pending-question card already surfaces the content.
+ */
+export function isAskUserToolName(name: string | undefined | null): boolean {
+  const normalized = (name ?? "").trim().toLowerCase();
+  return normalized === ASK_USER_TOOL_NAME || /(?:^|[.:/])ask_user$/.test(normalized);
+}
+
 export type AskUserQuestion = {
   /** The question, one or two sentences. */
   question: string;
@@ -107,6 +117,7 @@ export type AskUserKeyDecision =
   | { kind: "select"; index: number }
   | { kind: "digit"; index: number }
   | { kind: "submit" }
+  | { kind: "other" }
   | { kind: "dismiss" }
   | { kind: "none" };
 
@@ -116,6 +127,10 @@ export type AskUserKeyDecision =
  * Number keys pick an option directly (1-9), arrows move the cursor, Enter
  * submits the highlighted option, and Esc dismisses. Free-form questions use
  * the normal prompt input, so this only governs the option list.
+ *
+ * When options exist the card always appends one synthetic "type your own
+ * answer" row after the last option: its 1-based number (digit `N+1`) and
+ * the `o`/`0` keys select it.
  */
 export function resolveAskUserKey(
   ch: string,
@@ -127,8 +142,10 @@ export function resolveAskUserKey(
   if (key.return) return { kind: "submit" };
   if (/^[1-9]$/.test(ch)) {
     const index = Number(ch) - 1;
-    return index < optionCount ? { kind: "digit", index } : { kind: "none" };
+    return index < optionCount ? { kind: "digit", index } : index === optionCount ? { kind: "other" } : { kind: "none" };
   }
+  // `o` / `0`: leave the option list and type a custom answer in the prompt.
+  if (/^[o0]$/i.test(ch)) return { kind: "other" };
   return { kind: "none" };
 }
 

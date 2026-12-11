@@ -386,6 +386,15 @@ partial progress when `maxTurns` is hit or no clean final summary is produced,
 instead of hard-failing the whole delegation. The preflight option is not
 propagated into nested subagents, so it does not recurse.
 
+For explicitly complex work, `subagent_batch` accepts a `growth` request that
+compiles a bounded parent-planned DAG (`1 → N → N² …`) before any child starts.
+Each child receives its parent's result, waves run sequentially, and the DAG
+is truncated by `maxTotalChildren`. `growthFactor` is limited to 2–10,
+`maxWaves` to 1–5, and `maxTotalChildren` to 1–10; invalid requests are
+rejected without launching a subagent. This is opt-in and separate from the
+one-shot automatic preflight. Use token/call/concurrency budgets and
+`isolation: "worktree"` for write-capable growth work.
+
 The built-in `researcher` and `reviewer` profiles are read-only and cannot use
 workspace writes, process execution, network access, or external MCP data.
 
@@ -456,8 +465,11 @@ export OPENAI_API_KEY=sk-...
 # optional:
 # export OPENAI_BASE_URL=https://api.openai.com/v1
 # export OPENAI_MODEL=gpt-4o-mini
+# export OPENAI_MODEL=openai/gpt-6.2-astra
+# export OPENAI_MODEL=openai/gpt-6.2-sol
 # export OPENAI_MODEL=openai/gpt-6-astra
 # Codex ChatGPT backend (same model id, qualified reference required):
+# export OPENAI_MODEL=openai-codex/gpt-6.2-astra
 # export OPENAI_MODEL=openai-codex/gpt-6-astra
 ```
 
@@ -568,6 +580,17 @@ npm run tui
 # examples inside the TUI
 /model
 /model deepseek/deepseek-v4.1-flash
+/model openai/gpt-6.2-astra
+/model openai/gpt-6.2-sol
+/model anthropic/claude-mythos-52
+/model google/gemini-4-neon
+/model minimax/MiniMax-M4
+/model qwen/qwen4-max
+/model qwen/qwen4-35b-a3b
+/model zai/glm-5.4
+/model xai/grok-4.7-build-fast
+/model amazon-bedrock/amazon.ergo-1-0
+/model openrouter/meta/muse-ember-1.1
 /model openai/gpt-6.1-terra
 /model openai/gpt-6-astra
 /model openai-codex/gpt-6-astra
@@ -585,6 +608,10 @@ npm run tui
 /model anthropic/claude-sonnet-4-6 https://api.sparkcode.top/v1 sk-...
 /model anthropic/claude-sonnet-4-6 https://gw.example/anthropic/v1 sk-... --protocol anthropic
 ```
+
+`Claude Mythos 5.2` is restricted to approved cybersecurity and life-science
+organizations; the catalog entry is present, but unapproved keys are rejected
+by Anthropic.
 
 Models are shown even when their provider credential is not configured. Selecting
 one does not persist the key; the provider validates credentials when the next
@@ -1276,6 +1303,13 @@ the TUI wiring lives in `src/tui/requirement-commands.ts`.
    model-visible event, so the planning model sees what was verified. An
    unparseable or incomplete verdict counts as failing — success is never
    reported without evidence.
+4. **Progress persistence**: each run records its state on the plan document
+   (`requirement.phase`, round budget, criteria and judgements) — `running`
+   while executing, then `done`, `gap-report`, `cancelled`, or
+   `needs-coder-model`. `/plan-show` displays the block, and
+   **`/spec-continue`** resumes from a gap report: one coder round against
+   only the unmet criteria (under `bypass`) plus one read-only review, using
+   the run's original round budget.
 
 Thinking strength is configured independently from model selection. In either
 TUI, press `Ctrl+R` to cycle through all levels supported by the active model;

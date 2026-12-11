@@ -164,6 +164,40 @@ it("free-form answer without options submits nothing", async () => {
   }
 });
 
+it("other clears the question without submitting a canned answer", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({ cursor: 2 }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "other" });
+    assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION"]);
+    assert.deepEqual(harness.submitted, []);
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("answer on the other row does not submit a canned answer", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({ cursor: 2 }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "answer" });
+    assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION"]);
+    assert.deepEqual(harness.submitted, []);
+  } finally {
+    view.cleanup();
+  }
+});
+
 it("does nothing when no question is pending", async () => {
   const harness: Harness = { actions: [], submitted: [] };
   const { view, resolve } = mountQuestion(harness);

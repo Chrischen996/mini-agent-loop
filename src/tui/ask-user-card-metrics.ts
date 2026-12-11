@@ -17,6 +17,7 @@
  *   │ <question text>       <- question           (1)
  *   │ ❯ 1. option A         <- option rows        (min(options, VISIBLE))
  *   │   2. option B
+ *   │   3. Other (type your own answer)
  *   │ ↑/↓ Move · Enter…     <- hint               (1)
  *   │ <reason>              <- reason, optional   (0 or 1)
  *   └─────────────────────   <- border bottom      (1)
@@ -26,7 +27,9 @@
  * free-form question, renders a placeholder where the option list would go.
  * Both paths therefore land on the same total:
  *
- *   ASK_USER_BASE_ROWS (5) + min(options, VISIBLE) + (reason ? 1 : 0)
+ *   ASK_USER_BASE_ROWS (5) + min(options, VISIBLE)
+ *     + (options.length ? 1 : 0)  <- synthetic Other row
+ *     + (reason ? 1 : 0)
  */
 
 /** Shape needed for row math, satisfied by `PendingQuestionState` and `AskUserQuestion`. */
@@ -55,8 +58,9 @@ export const ASK_USER_BASE_ROWS = 5;
  */
 export function askUserCardRows(question: AskUserCardShape | undefined): number {
   if (!question) return 0;
-  const optionCount = Math.min(question.options?.length ?? 0, ASK_USER_VISIBLE_OPTIONS);
-  return ASK_USER_BASE_ROWS + optionCount + (question.reason ? 1 : 0);
+  const optionsLength = question.options?.length ?? 0;
+  const optionCount = Math.min(optionsLength, ASK_USER_VISIBLE_OPTIONS);
+  return ASK_USER_BASE_ROWS + optionCount + (optionsLength > 0 ? 1 : 0) + (question.reason ? 1 : 0);
 }
 
 /**
@@ -89,4 +93,15 @@ export function formatAskUserOptionRow(
 ): string {
   const checkbox = multiSelect ? (checked ? "[x] " : "[ ] ") : "";
   return `${active ? "❯ " : "  "}${checkbox}${index + 1}. ${option}`;
+}
+
+/** Synthetic row appended after the option list: answer by typing. */
+export const ASK_USER_OTHER_LABEL = "Other (type your own answer)";
+
+/**
+ * The synthetic "type your own answer" row. Always rendered last, pinned
+ * below the sliding option window; its 1-based number follows the options.
+ */
+export function formatAskUserOtherRow(active: boolean, optionsLength: number): string {
+  return `${active ? "❯ " : "  "}${optionsLength + 1}. ${ASK_USER_OTHER_LABEL}`;
 }

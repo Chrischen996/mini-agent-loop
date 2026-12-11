@@ -87,6 +87,25 @@ export function decideNextRound(
     : { kind: "gap-report", gaps };
 }
 
+/**
+ * Fill in any criterion the verdict left out as failing, keeping the parsed
+ * evidence. A missing or unparseable verdict must never read as a pass, so
+ * this is the single normalization used by every caller.
+ */
+export function normalizeJudgements(
+  parsed: CriterionJudgement[] | undefined,
+  criteria: string[],
+): CriterionJudgement[] {
+  return criteria.map(
+    (criterion) =>
+      parsed?.find((j) => j.criterion.trim() === criterion.trim()) ?? {
+        criterion,
+        passed: false,
+        evidence: parsed ? "missing from verdict" : "review verdict could not be parsed",
+      },
+  );
+}
+
 /** Prompt for a retry round: the coder sees only the failing criteria. */
 export function buildGapRetryPrompt(task: string, gaps: CriterionJudgement[]): string {
   const lines = gaps.map((g, i) => `${i + 1}. ${g.criterion}\n   Reviewer evidence: ${g.evidence || "(none)"}`);

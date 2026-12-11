@@ -3,6 +3,7 @@ import { markdownRowText, parseMarkdownLines } from "./markdown-lines.ts";
 import { toolArgumentSummary } from "./claude-style.ts";
 import { noticeRenderLines } from "./notice-lines.ts";
 import { isSubagentProtocolText, isSubagentToolName } from "./subagent-lines.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
 import { toolVisualName, toolVisualStatusIcon } from "./tool-lines.ts";
 import { buildToolResultRows, TOOL_RESULT_MAX_LINES, toolResultRowText } from "./tool-result-lines.ts";
 import { streamingPreviewTail } from "./text-utils.ts";
@@ -41,7 +42,7 @@ function messageRows(message: ChatMessage, width: number, focused: boolean): str
     return ["", ...rowsFor(`${marker} ${body}`, width)];
   }
   if (message.kind === "tool_call") {
-    if (isSubagentToolName(message.name)) return [];
+    if (isSubagentToolName(message.name) || isAskUserToolName(message.name)) return [];
     const argument = toolArgumentSummary(message.name, message.rawArgs, message.args).replace(/^\$\s*/, "");
     const head = `${toolVisualStatusIcon(message.status)} ${toolVisualName(message.name)}${argument ? `(${argument})` : ""}`;
     const preview = message.result ? buildToolResultRows(message.result, TOOL_RESULT_MAX_LINES).map(toolResultRowText) : [];

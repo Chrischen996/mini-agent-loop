@@ -41,6 +41,7 @@ import type {
   SubagentToolOptions,
 } from "./types.ts";
 import { calculateSubagentCost } from "./cost.ts";
+import { planGrowthWaves, validateGrowthRequest } from "./growth.ts";
 import { claimAsyncBatchWorker, getAsyncBatchWorkerOptions, readAsyncBatch, resumeAsyncBatches, setAsyncBatchWorkerPid, submitAsyncBatch, validateAsyncDag, waitAsyncBatch } from "./async-batch.ts";
 import { createSubagentTaskId, type SubagentTaskRecord } from "./task-registry.ts";
 import { checkLaunchBudgets } from "./tool-launch.ts";
@@ -698,7 +699,10 @@ ${args.sharedContext}
 
       // ── Build child tool set ────────────────────────────────────
       const childTools = buildChildTools(parentTools, allowedTools, false, profile?.readOnly === true);
-      if (taskRegistry) {
+      // Leaf children (read-only, or already at max depth) cannot spawn sub-agents,
+      // so they get no sub-agent management tools either. Every tool schema is resent each turn.
+      const canSpawnChildren = depth < maxDepth && profile?.readOnly !== true;
+      if (taskRegistry && canSpawnChildren) {
         for (const tool of createSubagentTaskTools(taskRegistry)) {
           if (!childTools.some((existing) => existing.name === tool.name)) childTools.push(tool);
         }
@@ -709,7 +713,7 @@ ${args.sharedContext}
 
       // If the child is allowed to spawn sub-agents itself (depth < maxDepth),
       // add a nested subagent tool with incremented depth.
-      if (depth < maxDepth && profile?.readOnly !== true) {
+      if (canSpawnChildren) {
         // Nested spawns source their worktrees from the original repository
         // (Grok Build-style reparenting), not from an intermediate worktree.
         const nestedWorktreeSourceCwd =
@@ -1442,6 +1446,16 @@ export function createSubagentBatchTool(options: SubagentToolOptions): Tool<Suba
     parameters: buildSubagentBatchParameters({ profileEnum }),
 
     execute: async (args: SubagentBatchArgs, execSignal?: AbortSignal, execution?: ToolExecutionOptions): Promise<import("../tools/types.ts").ToolResult> => {
+      let growth: ReturnType<typeof planGrowthWaves> | undefined;
+      if (args.growth) {
+        const validationError = validateGrowthRequest(args.growth);
+        if (validationError) return { content: validationError, isError: true };
+        if (args.tasks?.length) {
+          return { content: "growth and tasks are mutually exclusive.", isError: true };
+        }
+        growth = planGrowthWaves(args.growth);
+        args = { ...args, tasks: growth.tasks };
+      }
       const ownerSessionId = execution?.sessionId ?? normalizedOptions.parentRuntime?.executionContext?.sessionId;
       const executeAsyncTask = async (task: SubagentBatchTask, dependencyContext: string, taskId: string) => {
         const existing = await normalizedOptions.taskRegistry?.get(taskId, ownerSessionId);
@@ -1708,6 +1722,7 @@ export function createSubagentBatchTool(options: SubagentToolOptions): Tool<Suba
       return {
         content: parts.join("\n\n"),
         isError: hasErrors ? true : undefined,
+        ...(growth ? { structuredContent: { growth: { waves: growth.waves, truncated: growth.truncated } } } : {}),
       };
     },
   };

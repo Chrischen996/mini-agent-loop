@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   ASK_USER_BASE_ROWS,
   ASK_USER_VISIBLE_OPTIONS,
+  ASK_USER_OTHER_LABEL,
   askUserCardRows,
   askUserOptionRows,
   formatAskUserOptionRow,
+  formatAskUserOtherRow,
 } from "../src/tui/ask-user-card-metrics.ts";
 import { askUserRenderLines } from "../src/tui/terminal-overlay-lines.ts";
 import type { PendingQuestionState } from "../src/tui/state.ts";
@@ -27,17 +29,32 @@ describe("askUserCardRows", () => {
   });
 
   it("adds one row per option up to the visible cap", () => {
-    assert.equal(askUserCardRows(pending({ options: ["a", "b"] })), ASK_USER_BASE_ROWS + 2);
+    assert.equal(askUserCardRows(pending({ options: ["a", "b"] })), ASK_USER_BASE_ROWS + 3);
     const many = Array.from({ length: 20 }, (_, i) => `o${i}`);
-    assert.equal(askUserCardRows(pending({ options: many })), ASK_USER_BASE_ROWS + ASK_USER_VISIBLE_OPTIONS);
+    assert.equal(
+      askUserCardRows(pending({ options: many })),
+      ASK_USER_BASE_ROWS + ASK_USER_VISIBLE_OPTIONS + 1,
+    );
   });
 
   it("adds a row for the reason", () => {
     assert.equal(askUserCardRows(pending({ reason: "because" })), ASK_USER_BASE_ROWS + 1);
     assert.equal(
       askUserCardRows(pending({ options: ["a"], reason: "because" })),
-      ASK_USER_BASE_ROWS + 2,
+      ASK_USER_BASE_ROWS + 3,
     );
+  });
+});
+
+describe("askUserOtherRow", () => {
+  it("numbers the synthetic row after the options and marks it active", () => {
+    assert.equal(formatAskUserOtherRow(true, 2), `❯ 3. ${ASK_USER_OTHER_LABEL}`);
+    assert.equal(formatAskUserOtherRow(false, 2), `  3. ${ASK_USER_OTHER_LABEL}`);
+  });
+
+  it("is rendered in both row-model paths", () => {
+    assert.ok(askUserRenderLines(pending({ options: ["a", "b"], cursor: 2 }), 80)
+      .some((line) => line.text.includes(ASK_USER_OTHER_LABEL)));
   });
 });
 

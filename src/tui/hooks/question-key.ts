@@ -55,6 +55,8 @@ export function resolveQuestionKey(
       return { kind: "decision", decision: { kind: "answer" } };
     case "digit":
       return { kind: "decision", decision: { kind: "answer", index: decision.index } };
+    case "other":
+      return { kind: "decision", decision: { kind: "other" } };
     default:
       // "none" / "dismiss" (already handled above): swallow so the prompt
       // never sees a character while the option list has focus.

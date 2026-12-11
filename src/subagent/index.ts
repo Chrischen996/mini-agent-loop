@@ -32,6 +32,8 @@
  */
 
 export { createSubagentTool, createSubagentBatchTool, allocateBatchTokenBudgets } from "./tool.ts";
+export { planGrowthWaves, validateGrowthRequest, MAX_GROWTH_WAVES, MAX_GROWTH_TOTAL_CHILDREN } from "./growth.ts";
+export type { GrowthPlan, GrowthPlanOptions } from "./growth.ts";
 export { claimAsyncBatchWorker, getAsyncBatchWorkerOptions, pendingAsyncBatchJobs, readAsyncBatch, resumeAsyncBatches, setAsyncBatchWorkerPid, submitAsyncBatch, validateAsyncDag, waitAsyncBatch } from "./async-batch.ts";
 export { SubagentTaskRegistry, createSubagentTaskId } from "./task-registry.ts";
 export type { SubagentTaskRecord, SubagentTaskStatus, SubagentWaitResult } from "./task-registry.ts";

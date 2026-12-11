@@ -7,6 +7,7 @@ import type { Api, ThinkingLevelMap, ModelThinkingLevel, Model as PiModel } from
 import type { ToolCallFormat } from "./hermes/types.ts";
 import { KIMI_K3_MODELS } from "./kimi-k3-models.ts";
 import { GPT6_ASTRA_MODELS } from "./openai-gpt6-astra.ts";
+import { LATEST_MODELS } from "./latest-models.ts";
 import { TOKENROUTER_MODELS, tokenrouterProvider } from "./tokenrouter-models.ts";
 import { ORCAROUTER_MODELS, orcarouterProvider } from "./orcarouter-models.ts";
 import type { CustomProviderProfile } from "./profile-store.ts";
@@ -299,7 +300,7 @@ function mergeBuiltInModels(
 
 const BUILT_IN_MODELS = mergeBuiltInModels(
   piRuntime.getModels(),
-  [...KIMI_K3_MODELS, ...TOKENROUTER_MODELS, ...ORCAROUTER_MODELS, ...GPT6_ASTRA_MODELS],
+  [...KIMI_K3_MODELS, ...TOKENROUTER_MODELS, ...ORCAROUTER_MODELS, ...GPT6_ASTRA_MODELS, ...LATEST_MODELS],
 ).map(toModelRef);
 
 // The project-owned fallback is outside pi-ai's generated provider catalog,
@@ -628,6 +629,15 @@ const LEGACY_MODEL_ALIASES: Record<string, string> = {
   "claude-fable-5.2": "anthropic/claude-fable-5-2",
   "anthropic/claude-fable-5.2": "anthropic/claude-fable-5-2",
   "fable-5.2": "anthropic/claude-fable-5-2",
+  "claude-mythos-5.2": "anthropic/claude-mythos-52",
+  "anthropic/claude-mythos-5.2": "anthropic/claude-mythos-52",
+  "claude-mythos-5-2": "anthropic/claude-mythos-52",
+  "anthropic/claude-mythos-5-2": "anthropic/claude-mythos-52",
+  "mythos-5.2": "anthropic/claude-mythos-52",
+  "mythos-52": "anthropic/claude-mythos-52",
+  "grok-4.7-fast": "xai/grok-4.7-build-fast",
+  "xai/grok-4.7-fast": "xai/grok-4.7-build-fast",
+  "grok-47-fast": "xai/grok-4.7-build-fast",
 };
 
 export function resolveModel(modelId: string, baseUrl?: string, protocol?: LlmGatewayProtocol): ModelRef {

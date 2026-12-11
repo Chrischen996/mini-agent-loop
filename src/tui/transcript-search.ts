@@ -17,6 +17,7 @@
 
 import type { ChatMessage, ThinkingDisplayMode, TuiState } from "./state.ts";
 import { noticeMessage, pruneTranscriptAndDictionaries } from "./state.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
 import {
   estimateViewportContentHeight,
   MessageHeightCache,
@@ -74,7 +75,7 @@ function searchableFields(message: ChatMessage): string[] {
     case "error":
       return [message.text];
     case "tool_call":
-      return [message.name, message.args, message.result ?? ""];
+      return isAskUserToolName(message.name) ? [] : [message.name, message.args, message.result ?? ""];
     case "subagent_call":
       return [message.task, message.profile ?? "", message.result ?? ""];
   }

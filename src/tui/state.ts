@@ -268,7 +268,7 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
         ...state,
         pendingQuestion: {
           ...question,
-          cursor: moveAskUserCursor(question.cursor, action.delta, question.options.length),
+          cursor: moveAskUserCursor(question.cursor, action.delta, question.options.length + 1),
         },
       };
     }

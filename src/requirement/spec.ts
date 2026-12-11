@@ -3,7 +3,7 @@
  * the self-review prompt. Pure functions only; the TUI wiring lives elsewhere.
  */
 
-import { parseJudgements, type CriterionJudgement } from "./loop.ts";
+import type { CriterionJudgement } from "./loop.ts";
 
 /** Appended to `/specdev <需求>` so the planning model clarifies first, then emits a spec. */
 export const SPEC_CLARIFY_SUFFIX = [
@@ -92,5 +92,3 @@ export function verdictCoversAll(
   if (!judgements) return false;
   return criteria.every((c) => judgements.some((j) => j.criterion.trim() === c.trim() && j.passed));
 }
-
-export { parseJudgements };

@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     criteria. The per-criterion PASS/FAIL verdict (with reviewer evidence) is
     appended to the main session history as a model-visible event; an
     unparseable or incomplete verdict counts as failing, never as success.
+  - Progress is persisted on the plan document (`requirement.phase`: running,
+    done, gap-report, cancelled, needs-coder-model) and shown by `/plan-show`;
+    `/spec-continue` resumes from a gap report with one coder round against
+    only the unmet criteria plus one read-only review, within the original
+    round budget.
 
 ### Fixed
 

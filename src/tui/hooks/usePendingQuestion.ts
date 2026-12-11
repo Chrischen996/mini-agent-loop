@@ -17,6 +17,7 @@ export type QuestionDecision =
   | { kind: "move"; delta: number }
   | { kind: "select"; index: number }
   | { kind: "answer"; index?: number }
+  | { kind: "other" }
   | { kind: "dismiss" };
 
 export type UsePendingQuestionOptions = {
@@ -53,6 +54,10 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
       const questionOptions = pending.options ?? [];
       if (questionOptions.length === 0) return;
       const chosen = index ?? pending.cursor;
+      if (chosen >= questionOptions.length) {
+        dispatch({ type: "CLEAR_QUESTION" });
+        return;
+      }
       const answer = formatAskUserAnswer(
         { question: pending.question, options: questionOptions, multiSelect: pending.multiSelect },
         pending.multiSelect && pending.selected.length > 0 ? pending.selected : [chosen],
@@ -83,6 +88,10 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
           title: "Question skipped",
           text: "The model will continue without an answer.",
         });
+        return;
+      }
+      if (decision.kind === "other") {
+        dispatch({ type: "CLEAR_QUESTION" });
         return;
       }
       submitAnswer(pending, decision.index);

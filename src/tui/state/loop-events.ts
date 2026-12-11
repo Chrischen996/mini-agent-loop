@@ -14,6 +14,7 @@ import { computeCommitBoundary } from "../stream-commit.ts";
 import { compactText } from "../text-utils.ts";
 import { isTodoRevisionNewer, TODO_WRITE_TOOL_NAME } from "../../todo.ts";
 import { MODE_REQUEST_TOOL_NAME } from "../../tools/mode-request.ts";
+import { isAskUserToolName } from "../../communication/ask-user.ts";
 import {
   appendStreamingParts,
   appendStreamingPreview,
@@ -349,6 +350,9 @@ export function reduceLoopEvent(
         if (event.call.name === TODO_WRITE_TOOL_NAME) {
           return { ...state, status: "Updating todos…", spinnerMessage: undefined };
         }
+        if (isAskUserToolName(event.call.name)) {
+          return { ...state };
+        }
         const rawArgs = (event.call.arguments ?? {}) as Record<string, unknown>;
         const args = compactText(JSON.stringify(rawArgs), 120, "…");
         const startedAt = Date.now();
@@ -399,6 +403,9 @@ export function reduceLoopEvent(
             ...state,
             status: event.result.isError ? "Todo update failed" : "Todos updated",
           };
+        }
+        if (isAskUserToolName(event.call.name)) {
+          return { ...state };
         }
         // The mode-request tool's own name contains "permission", which the
         // generic status translator maps to "Waiting for permission". Give it

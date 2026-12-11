@@ -26,12 +26,11 @@ import type { LlmConfig } from "../llm/index.ts";
 import type { AgentMessage } from "../types.ts";
 import type { PermissionManager, PermissionMode } from "../permissions.ts";
 import type { Dispatch, MutableRefObject } from "react";
-import type { PlanRequirementState } from "../plan/document.ts";
+import type { PlanDocument, PlanRequirementState } from "../plan/document.ts";
 import { loadPlanDocument, updatePlanDocument } from "../plan/index.ts";
 import { buildSpecExecutionPrompt, parseAcceptanceCriteria, SPEC_CLARIFY_SUFFIX } from "../requirement/spec.ts";
-import { DEFAULT_MAX_ROUNDS } from "../requirement/loop.ts";
+import { DEFAULT_MAX_ROUNDS, type CriterionJudgement } from "../requirement/loop.ts";
 import { runRequirementLoop, type LoopResult } from "../requirement/session.ts";
-import type { CriterionJudgement } from "../requirement/loop.ts";
 import { loadProfileStore, resolveProfileStorePath } from "../profile-store.ts";
 import type { TuiAction } from "./state.ts";
 
@@ -266,14 +265,76 @@ export async function persistRequirementState(
   }
 }
 
+/** Resolved inputs of a spec execution, after the shared guards passed. */
+export type SpecRunContext = {
+  deps: SpecRunDeps;
+  document: PlanDocument;
+  requirement: string;
+  criteria: string[];
+  /** Round the execution starts at (0 for a fresh run, last round + 1 to continue). */
+  startRound: number;
+  maxRounds: number;
+  /** Name of the coder model, for the start notice. */
+  coderModel: string;
+  notify: (title: string, text: string) => void;
+  /** Switch the session permission mode, keeping the UI in sync. */
+  useMode: (mode: PermissionMode) => void;
+  /** Run one sub-agent turn and return its report, throwing on error. */
+  callSubagent: (profile: "coder" | "reviewer", task: string) => Promise<string>;
+};
+
+/** Guards that run after the plan loaded; `stop` aborts with a notice. */
+export type SpecRunPreparation =
+  | { criteria: string[]; startRound: number; maxRounds: number }
+  | { stop: string };
+
+export type SpecRunOptions = {
+  /** Extra guard after loading the plan (used by the gap continuation). */
+  prepare?: (document: PlanDocument) => SpecRunPreparation;
+  /** Title of the start notice. */
+  startTitle: string;
+  /** One line describing what is about to run. */
+  startSummary: (input: {
+    criteria: string[];
+    startRound: number;
+    coderModel: string;
+    document: PlanDocument;
+  }) => string;
+  /** Drive the coder/reviewer rounds. */
+  run: (context: SpecRunContext) => Promise<LoopResult>;
+};
+
 /**
- * Execute the saved spec: coder rounds under `bypass`, read-only review rounds,
- * then the verdict written back into the session.
+ * Persist a loop outcome as the plan document's requirement phase.
  *
- * Permission mode is switched per call and always restored in `finally`, so a
- * failed, aborted or partially-completed run cannot leave the session elevated.
+ * `done` keeps the judgements, a gap report keeps the failing criteria, and a
+ * cancellation keeps only the round count — a crash is not a verdict.
  */
-export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
+export function persistLoopOutcome(cwd: string, result: LoopResult): Promise<void> {
+  return persistRequirementState(cwd, (state) => {
+    if (result.kind === "done") {
+      return { ...state, phase: "done", round: result.rounds, judgements: result.judgements };
+    }
+    if (result.kind === "gap-report") {
+      return { ...state, phase: "gap-report", round: result.rounds, judgements: result.gaps };
+    }
+    return { ...state, phase: "cancelled", round: result.rounds };
+  });
+}
+
+/**
+ * Run one `/specdev` execution end to end.
+ *
+ * Both executors share this scaffolding — coder-model guard, plan loading,
+ * start-state persistence, permission switching, error handling, verdict
+ * reporting and the `finally` restore — so neither can drift from the other's
+ * invariants. They differ only in the rounds they drive and in the extra
+ * pre-flight guard they supply.
+ */
+export async function runSpecExecution(
+  deps: SpecRunDeps,
+  options: SpecRunOptions,
+): Promise<void> {
   const { dispatch, cwd } = deps;
   const notify = (title: string, text: string): void => {
     dispatch({ type: "ADD_NOTICE", title, text });
@@ -285,7 +346,7 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
     return;
   }
 
-  let document;
+  let document: PlanDocument | null;
   try {
     document = await loadPlanDocument(cwd);
   } catch (error) {
@@ -298,7 +359,20 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
     notify("Spec", missingSpecNotice());
     return;
   }
-  const criteria = parseAcceptanceCriteria(document.rawMarkdown);
+
+  const prepared: SpecRunPreparation = options.prepare
+    ? options.prepare(document)
+    : {
+        criteria: parseAcceptanceCriteria(document.rawMarkdown),
+        startRound: 0,
+        maxRounds: DEFAULT_MAX_ROUNDS,
+      };
+  if ("stop" in prepared) {
+    deps.setInput("");
+    notify("Spec", prepared.stop);
+    return;
+  }
+  const { criteria, startRound, maxRounds } = prepared;
   if (criteria.length === 0) {
     deps.setInput("");
     notify("Spec", specWithoutCriteriaNotice());
@@ -307,16 +381,17 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
 
   deps.setInput("");
   const requirement = document.prompt;
-  // Record that the run started, so /plan-show can show progress if the
-  // session dies mid-run. Best-effort: a failed write must not stop the spec.
+  // Record that the run started, so /plan-show shows progress if the session
+  // dies mid-run. Best-effort: a failed write must not stop the spec.
   await persistRequirementState(cwd, (state) => ({
     ...state,
     task: requirement,
     criteria,
-    round: 0,
-    maxRounds: DEFAULT_MAX_ROUNDS,
+    round: startRound,
+    maxRounds,
     phase: "running",
   }));
+
   const permissionManager = deps.getPermissionManager();
   const previousMode: PermissionMode = permissionManager.getMode();
 
@@ -338,48 +413,25 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
   };
 
   notify(
-    "Spec run",
-    `Running ${criteria.length} acceptance criterion/criteria with the coder model ${coderConfig.model}.`,
+    options.startTitle,
+    options.startSummary({ criteria, startRound, coderModel: coderConfig.model, document }),
   );
 
   try {
-    // Round 1 hands the coder the requirement together with every criterion,
-    // so it knows what will be judged. Later rounds receive the gap-retry
-    // prompt, which already names only the unmet criteria.
-    let coderRound = 0;
-    const result = await runRequirementLoop({
-      task: requirement,
+    const result = await options.run({
+      deps,
+      document,
+      requirement,
       criteria,
-      runCoder: async (prompt) => {
-        // The executor needs write permissions; the plan-mode default would
-        // reject every edit.
-        useMode("bypass");
-        coderRound += 1;
-        return callSubagent(
-          "coder",
-          coderRound === 1 ? buildSpecExecutionPrompt(requirement, criteria) : prompt,
-        );
-      },
-      runReview: async (prompt) => {
-        // The reviewer must never be able to modify the workspace, even though
-        // its profile is already read-only.
-        useMode("plan");
-        return callSubagent("reviewer", prompt);
-      },
+      startRound,
+      maxRounds,
+      coderModel: coderConfig.model,
+      notify,
+      useMode,
+      callSubagent,
     });
     const described = describeResult(result, criteria);
-    // Map the loop outcome onto the persisted requirement phases: judgements
-    // for a full pass, the failing criteria for a gap report, and only the
-    // round count for a cancellation.
-    await persistRequirementState(cwd, (state) => {
-      if (result.kind === "done") {
-        return { ...state, phase: "done", round: result.rounds, judgements: result.judgements };
-      }
-      if (result.kind === "gap-report") {
-        return { ...state, phase: "gap-report", round: result.rounds, judgements: result.gaps };
-      }
-      return { ...state, phase: "cancelled", round: result.rounds };
-    });
+    await persistLoopOutcome(cwd, result);
     appendVerdictToHistory(deps, requirement, criteria, described);
     notify(described.title, `${described.summary}\n\n${described.detail}`);
   } catch (error) {
@@ -406,4 +458,45 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
       // Persistence is best-effort; the verdict is already in memory.
     }
   }
+}
+
+/**
+ * Execute the saved spec: coder rounds under `bypass`, read-only review rounds,
+ * then the verdict written back into the session.
+ *
+ * Permission mode is switched per call and always restored in `finally`, so a
+ * failed, aborted or partially-completed run cannot leave the session elevated.
+ */
+export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
+  await runSpecExecution(deps, {
+    startTitle: "Spec run",
+    startSummary: ({ criteria, coderModel }) =>
+      `Running ${criteria.length} acceptance criterion/criteria with the coder model ${coderModel}.`,
+    run: async ({ requirement, criteria, useMode, callSubagent }) => {
+      // Round 1 hands the coder the requirement together with every criterion,
+      // so it knows what will be judged. Later rounds receive the gap-retry
+      // prompt, which already names only the unmet criteria.
+      let coderRound = 0;
+      return runRequirementLoop({
+        task: requirement,
+        criteria,
+        runCoder: async (prompt) => {
+          // The executor needs write permissions; the plan-mode default would
+          // reject every edit.
+          useMode("bypass");
+          coderRound += 1;
+          return callSubagent(
+            "coder",
+            coderRound === 1 ? buildSpecExecutionPrompt(requirement, criteria) : prompt,
+          );
+        },
+        runReview: async (prompt) => {
+          // The reviewer must never be able to modify the workspace, even
+          // though its profile is already read-only.
+          useMode("plan");
+          return callSubagent("reviewer", prompt);
+        },
+      });
+    },
+  });
 }
