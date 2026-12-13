@@ -32,6 +32,8 @@ export type UseModelControlsOptions = {
   setAcIndex: (index: number) => void;
   setModelSetup: (state: ModelSetupState | undefined) => void;
   setProfileListState: (state: ProfileListState | null) => void;
+  localRoleLlmConfigsRef: MutableRefObject<Record<string, LlmConfig>>;
+  submitRef: MutableRefObject<(text: string) => Promise<void>>;
   modelSetup: ModelSetupState | undefined;
   acMode: AcMode;
   openModelPicker: () => void;
@@ -53,7 +55,7 @@ export function useModelControls(options: UseModelControlsOptions) {
   const {
     state, llm, llmRef, historyRef, dispatch, setLlm, setInput, setAcMode,
     setAcIndex, setModelSetup, setProfileListState, modelSetup, acMode,
-    openModelPicker, clearAc, persistSessionSnapshot,
+    openModelPicker, clearAc, persistSessionSnapshot, localRoleLlmConfigsRef, submitRef,
   } = options;
 
   const wiring = useMemo<ProfileWiring>(() => ({
@@ -66,10 +68,17 @@ export function useModelControls(options: UseModelControlsOptions) {
     setProfileListState,
     dispatch,
     historyRef,
+    onRoleConfigured: (role, config) => {
+      localRoleLlmConfigsRef.current = { ...localRoleLlmConfigsRef.current, [role]: config };
+    },
+    submitSpecdev: () => {
+      void submitRef.current("/specdev").catch(() => undefined);
+    },
     persistSession: persistSessionSnapshot,
   }), [
     llm, setLlm, setModelSetup, setAcMode, setInput, setAcIndex,
     setProfileListState, dispatch, historyRef, persistSessionSnapshot,
+    localRoleLlmConfigsRef, submitRef,
   ]);
 
   const reportActivationFailure = useCallback((error: unknown) => {
@@ -90,8 +99,8 @@ export function useModelControls(options: UseModelControlsOptions) {
         void activateSavedModelProfile(profileName, wiring).catch(reportActivationFailure);
       },
       commitModelSetup: (setup, apiKey) => commitModelSetup(setup, apiKey, wiring),
-      startModelSetup: (model, modelOverrides, setupOptions) =>
-        startModelSetup(model, modelOverrides, wiring, setupOptions),
+      startModelSetup: (model, modelOverrides, formOptions) =>
+        startModelSetup(model, modelOverrides, wiring, formOptions),
     }, selectOptions);
   }, [wiring, openModelPicker, reportActivationFailure]);
 

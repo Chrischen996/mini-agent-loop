@@ -77,7 +77,9 @@ export function missingCoderModelNotice(profileNames: readonly string[]): string
     "No coder model is set for this conversation.",
     "The executor never falls back to the planning model.",
     "",
-    "Set one with: /model-role coder <profile>",
+    "Set one with: /specdev-model <provider/model> [base-url] [api-key]",
+    "The form will ask for the base URL, API key and thinking level.",
+    "Or reuse a saved profile with: /model-role coder <profile>",
     "",
     `Saved profiles (${resolveProfileStorePath()}):`,
     choices,
@@ -86,7 +88,7 @@ export function missingCoderModelNotice(profileNames: readonly string[]): string
 
 /** Notice shown when a bare `/specdev` has no saved spec to execute. */
 export function missingSpecNotice(): string {
-  return "No saved spec. Run /specdev <requirement> first.";
+  return ["No saved spec.", SPEC_USAGE].join("\n");
 }
 
 /** Notice shown when the saved plan has no acceptance criteria. */
@@ -103,6 +105,22 @@ export function specContinueNotReadyNotice(): string {
     "Nothing to continue: the last spec run did not end with a gap report.",
     "A bare /specdev starts a fresh run; a continuation happens automatically",
     "when the previous run ended with failing criteria.",
+  ].join("\n");
+}
+
+/** Notice shown when a saved spec has not been approved for execution. */
+export function specNotApprovedNotice(status: PlanDocument["status"]): string {
+  return [
+    `The saved spec is not approved for execution (status: ${status}).`,
+    "Approve it with /plan-approve, then run a bare /specdev.",
+  ].join("\n");
+}
+
+/** Notice shown when the original round budget has already been spent. */
+export function specRoundBudgetExhaustedNotice(round: number, maxRounds: number): string {
+  return [
+    `The spec round budget is already spent (${round}/${maxRounds}).`,
+    "Re-run /specdev <requirement> to start a new run with a fresh budget.",
   ].join("\n");
 }
 
@@ -162,6 +180,19 @@ export function formatVerdict(criteria: string[], judgements: CriterionJudgement
     .join("\n");
 }
 
+/** Verdict lines for gap reports: list only the criteria that still fail. */
+export function formatGaps(criteria: string[], gaps: CriterionJudgement[]): string {
+  const lines: string[] = [];
+  for (const gap of gaps) {
+    if (gap.passed) continue;
+    const index = criteria.findIndex((criterion) => criterion.trim() === gap.criterion.trim());
+    if (index < 0) continue;
+    const evidence = gap.evidence?.trim();
+    lines.push(`${index + 1}. [FAIL] ${gap.criterion}${evidence ? ` — ${evidence}` : ""}`);
+  }
+  return lines.join("\n");
+}
+
 /** Result shape reported back into the session. */
 export function describeResult(result: LoopResult, criteria: string[]): {
   status: "completed" | "gaps" | "cancelled";
@@ -183,7 +214,7 @@ export function describeResult(result: LoopResult, criteria: string[]): {
       status: "gaps",
       title: "Spec gaps",
       summary: `${gaps} acceptance criterion/criteria still fail after ${result.rounds} round(s).`,
-      detail: formatVerdict(criteria, result.gaps.map((gap) => ({ ...gap, passed: false }))),
+      detail: formatGaps(criteria, result.gaps),
     };
   }
   return {
@@ -227,9 +258,14 @@ export function appendVerdictToHistory(
 export async function checkCoderModelBinding(deps: SpecRunDeps): Promise<boolean> {
   if (deps.localRoleLlmConfigsRef.current.coder) return true;
   deps.setInput("");
-  // Mark the saved plan (when one exists) so /plan-show can explain why the
-  // run is paused; the notice below must still be shown either way.
-  await persistRequirementState(deps.cwd, (state) => ({ ...state, phase: "needs-coder-model" }));
+  // Do not overwrite a persisted gap report: the binding can be restored and
+  // the saved continuation state must still be available. An existing run that
+  // was not awaiting approval is marked paused so /plan-show explains it.
+  await persistRequirementState(deps.cwd, (state) => (
+    state.phase === "gap-report"
+      ? state
+      : { ...state, phase: "needs-coder-model" }
+  ));
   let profileNames: string[] = [];
   try {
     const store = await loadProfileStore();
@@ -289,6 +325,8 @@ export type SpecRunPreparation =
   | { stop: string };
 
 export type SpecRunOptions = {
+  /** Skip the approved-plan gate (used only by an already-approved continuation). */
+  requireApproval?: boolean;
   /** Extra guard after loading the plan (used by the gap continuation). */
   prepare?: (document: PlanDocument) => SpecRunPreparation;
   /** Title of the start notice. */
@@ -318,7 +356,7 @@ export function persistLoopOutcome(cwd: string, result: LoopResult): Promise<voi
     if (result.kind === "gap-report") {
       return { ...state, phase: "gap-report", round: result.rounds, judgements: result.gaps };
     }
-    return { ...state, phase: "cancelled", round: result.rounds };
+    return { ...state, phase: "cancelled", round: result.rounds, judgements: undefined };
   });
 }
 
@@ -340,12 +378,6 @@ export async function runSpecExecution(
     dispatch({ type: "ADD_NOTICE", title, text });
   };
 
-  const coderConfig = deps.localRoleLlmConfigsRef.current.coder;
-  if (!coderConfig) {
-    await checkCoderModelBinding(deps);
-    return;
-  }
-
   let document: PlanDocument | null;
   try {
     document = await loadPlanDocument(cwd);
@@ -357,6 +389,23 @@ export async function runSpecExecution(
   if (!document) {
     deps.setInput("");
     notify("Spec", missingSpecNotice());
+    return;
+  }
+
+  const approvalGate = options.requireApproval === false
+    ? undefined
+    : document.status === "approved"
+      ? undefined
+      : specNotApprovedNotice(document.status);
+  if (approvalGate) {
+    deps.setInput("");
+    notify("Spec", approvalGate);
+    return;
+  }
+
+  const coderConfig = deps.localRoleLlmConfigsRef.current.coder;
+  if (!coderConfig) {
+    await checkCoderModelBinding(deps);
     return;
   }
 
@@ -444,7 +493,11 @@ export async function runSpecExecution(
     };
     // A crash is not a verdict: record it as not-passing, never as success.
     appendVerdictToHistory(deps, requirement, criteria, described);
-    await persistRequirementState(cwd, (state) => ({ ...state, phase: "cancelled" }));
+    await persistRequirementState(cwd, (state) => ({
+      ...state,
+      phase: "cancelled",
+      judgements: undefined,
+    }));
     notify(described.title, `${described.summary}\n\n${described.detail}`);
   } finally {
     // Restore on every exit path: success, failure, cancellation.

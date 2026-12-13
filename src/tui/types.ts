@@ -12,6 +12,11 @@ export type ModelSetupState = {
   protocol?: LlmGatewayProtocol;
   /** Field to restore when the user declines the delete confirmation. */
   resumeField?: "baseUrl" | "apiKey";
+  /**
+   * Post-commit action for workflows that need a dedicated role model before
+   * they can continue (currently `/specdev`).
+   */
+  onComplete?: { kind: "specdev-coder" };
   error?: string;
 };
 

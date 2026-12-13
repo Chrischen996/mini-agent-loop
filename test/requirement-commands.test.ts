@@ -4,11 +4,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  describeResult,
+  formatGaps,
   missingCoderModelNotice,
   missingSpecNotice,
   parseRequirementCommand,
   runSpecCommand,
+  specNotApprovedNotice,
   specContinueNotReadyNotice,
+  specRoundBudgetExhaustedNotice,
   specNotSavedNotice,
   specSavedNotice,
   specWithoutCriteriaNotice,
@@ -172,6 +176,31 @@ describe("requirement notices", () => {
     assert.match(notice, /gap report|failing criteria/i);
     assert.match(notice, /\/specdev/);
   });
+
+  it("explains approval and round-budget blockers", () => {
+    assert.match(specNotApprovedNotice("pending"), /\/plan-approve/);
+    assert.match(specRoundBudgetExhaustedNotice(2, 2), /budget.*spent|2\/2/i);
+  });
+});
+
+describe("gap verdict formatting", () => {
+  const criteria = ["first criterion", "second criterion", "third criterion"];
+
+  it("lists only failing criteria in a gap report", () => {
+    const described = describeResult({
+      kind: "gap-report",
+      rounds: 2,
+      gaps: [
+        { criterion: criteria[0]!, passed: true, evidence: "ok" },
+        { criterion: criteria[1]!, passed: false, evidence: "missing" },
+      ],
+    }, criteria);
+
+    assert.match(described.summary, /1 acceptance criterion/);
+    assert.deepEqual(described.detail.split("\n"), ["2. [FAIL] second criterion — missing"]);
+    assert.doesNotMatch(described.detail, /first criterion/);
+    assert.equal(formatGaps(criteria, []), "");
+  });
 });
 
 describe("runSpecCommand", () => {
@@ -180,6 +209,7 @@ describe("runSpecCommand", () => {
     const previousStore = process.env.MINI_AGENT_MODEL_CONFIG;
     process.env.MINI_AGENT_MODEL_CONFIG = path.join(cwd, "models.json");
     try {
+      await createAndSavePlan(cwd, "ship it", "## 验收标准\n- [ ] writes src/a.ts", { autoApprove: true });
       const actions: TuiAction[] = [];
       const inputs: string[] = [];
       let toolCalls = 0;
@@ -197,6 +227,7 @@ describe("runSpecCommand", () => {
       assert.equal(toolCalls, 0, "the executor must never run without a coder model");
       const texts = noticeTexts(actions);
       assert.equal(texts.length, 1, `expected exactly one notice, got ${texts.length}`);
+      assert.match(texts[0]!, /\/specdev-model/);
       assert.match(texts[0]!, /\/model-role coder/);
       assert.deepEqual(inputs, [""], "the command input is cleared");
     } finally {
@@ -232,7 +263,7 @@ describe("runSpecCommand", () => {
   it("stops with the no-criteria notice when the saved plan has no 验收标准", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-nocriteria-"));
     try {
-      await createAndSavePlan(cwd, "ship it", ["## 需求", "- 做一个东西", "", "## 文件", "- src/a.ts"].join("\n"));
+      await createAndSavePlan(cwd, "ship it", ["## 需求", "- 做一个东西", "", "## 文件", "- src/a.ts"].join("\n"), { autoApprove: true });
       const actions: TuiAction[] = [];
       let toolCalls = 0;
       await runSpecCommand(specRunDeps({
@@ -263,7 +294,7 @@ describe("runSpecCommand", () => {
         "",
         "## 验收标准",
         ...criteria.map((criterion) => `- [ ] ${criterion}`),
-      ].join("\n"));
+      ].join("\n"), { autoApprove: true });
 
       const actions: TuiAction[] = [];
       const calls: SubagentCall[] = [];
@@ -345,7 +376,7 @@ describe("runSpecCommand", () => {
       await createAndSavePlan(cwd, "ship it", [
         "## 验收标准",
         ...criteria.map((criterion) => `- [ ] ${criterion}`),
-      ].join("\n"));
+      ].join("\n"), { autoApprove: true });
 
       const actions: TuiAction[] = [];
       const manager = new PermissionManager("plan");
@@ -390,7 +421,7 @@ describe("runSpecCommand", () => {
   it("restores the original permission mode when the tool call throws", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-throw-"));
     try {
-      await createAndSavePlan(cwd, "ship it", ["## 验收标准", "- [ ] writes src/a.ts"].join("\n"));
+      await createAndSavePlan(cwd, "ship it", ["## 验收标准", "- [ ] writes src/a.ts"].join("\n"), { autoApprove: true });
       const actions: TuiAction[] = [];
       const manager = new PermissionManager("plan");
       const historyRef: { current: AgentMessage[] } = { current: [] };
@@ -531,15 +562,43 @@ describe("finalizePlanCapture for /spec", () => {
 
 describe("runSpecCommand plan persistence", () => {
   /** Save a plan carrying the given acceptance criteria. */
-  async function saveSpecPlan(cwd: string, criteria: string[]): Promise<void> {
+  async function saveSpecPlan(
+    cwd: string,
+    criteria: string[],
+    opts: { autoApprove?: boolean } = {},
+  ): Promise<void> {
     await createAndSavePlan(cwd, "ship it", [
       "## 需求",
       "- 实现 ship it",
       "",
       "## 验收标准",
       ...criteria.map((criterion) => `- [ ] ${criterion}`),
-    ].join("\n"));
+    ].join("\n"), { autoApprove: opts.autoApprove ?? true });
   }
+
+  it("refuses to execute a spec that has not been approved", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-unapproved-"));
+    try {
+      await saveSpecPlan(cwd, ["writes src/a.ts"], { autoApprove: false });
+      const actions: TuiAction[] = [];
+      let toolCalls = 0;
+
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+
+      assert.equal(toolCalls, 0, "an unapproved spec must not run coder subagents");
+      assert.match(noticeTexts(actions).join("\n"), /\/plan-approve/);
+      assert.equal((await loadPlanDocument(cwd))?.requirement, undefined);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
 
   it("persists phase 'running' before the loop and 'done' with all judgements after a full pass", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-done-"));
@@ -676,7 +735,77 @@ describe("runSpecCommand plan persistence", () => {
       const doc = await loadPlanDocument(cwd);
       assert.ok(doc?.requirement);
       assert.equal(doc!.requirement!.phase, "cancelled");
+      assert.equal(doc!.requirement!.judgements, undefined, "a crash must not keep stale judgements");
     } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runSpecContinueCommand guards", () => {
+  async function saveGapState(cwd: string, round: number, maxRounds: number): Promise<void> {
+    await createAndSavePlan(cwd, "ship it", [
+      "## 需求",
+      "- 实现 ship it",
+      "",
+      "## 验收标准",
+      "- [ ] writes src/a.ts",
+    ].join("\n"), { autoApprove: true });
+    await updatePlanDocument(cwd, (doc) => {
+      doc.requirement = {
+        task: "ship it",
+        criteria: ["writes src/a.ts"],
+        round,
+        maxRounds,
+        phase: "gap-report",
+        judgements: [{ criterion: "writes src/a.ts", passed: false, evidence: "missing" }],
+      };
+    });
+  }
+
+  it("stops before launching subagents when the round budget is spent", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-budget-"));
+    try {
+      await saveGapState(cwd, 2, 2);
+      const actions: TuiAction[] = [];
+      let toolCalls = 0;
+
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+
+      assert.equal(toolCalls, 0);
+      assert.match(noticeTexts(actions).join("\n"), /budget.*spent/i);
+      assert.equal((await loadPlanDocument(cwd))?.requirement?.phase, "gap-report");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a gap report when the coder model is not bound", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-nocoder-"));
+    const previousStore = process.env.MINI_AGENT_MODEL_CONFIG;
+    process.env.MINI_AGENT_MODEL_CONFIG = path.join(cwd, "models.json");
+    try {
+      await saveGapState(cwd, 1, 2);
+      const actions: TuiAction[] = [];
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions,
+        localRoleLlmConfigsRef: { current: {} },
+      }));
+
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.phase, "gap-report");
+      assert.match(noticeTexts(actions).join("\n"), /\/model-role coder/);
+    } finally {
+      if (previousStore === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
+      else process.env.MINI_AGENT_MODEL_CONFIG = previousStore;
       await rm(cwd, { recursive: true, force: true });
     }
   });

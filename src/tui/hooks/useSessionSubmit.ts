@@ -194,6 +194,11 @@ export function useSessionSubmit(options: UseSessionSubmitOptions) {
 
     const cascade = await runCommandCascade(o.commandCascadeContextRef.current, trimmed);
     if (cascade.handled) return;
+    if ("ownsForegroundCommand" in cascade && cascade.ownsForegroundCommand) {
+      // The cascade already ran the local command to completion and any
+      // concurrent submissions were queued by the command layer itself.
+      return;
+    }
     const planTurnOverride = cascade.planTurnOverride;
 
     const pendingImgs = planTurnOverride ? [] : [...o.pendingImagesRef.current];

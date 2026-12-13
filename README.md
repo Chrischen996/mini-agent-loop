@@ -25,10 +25,11 @@ model control:
 - **Per-role subagent models** — pin a different model for each subagent role in
   a single conversation with `/model-role`, with full connections persisted in
   session snapshots and restored on resume.
-- **Requirement spec loop** — `/spec` clarifies a requirement into saved
-  acceptance criteria and `/spec-run` implements it with the bound coder model,
-  reviewing every criterion with a read-only reviewer before reporting the
-  verdict back into the session.
+- **Requirement spec loop** — `/specdev <requirement>` clarifies a requirement
+  into saved acceptance criteria, and a bare `/specdev` implements it with the
+  bound coder model, reviewing every criterion with a read-only reviewer before
+  reporting the verdict back into the session. `/specdev-model` configures a
+  dedicated coder with its Base URL, API key, and thinking level.
 
 See [Persistent thread goals](#persistent-thread-goals),
 [Terminal TUI](#terminal-tui), and [Configuration](#configuration) for details.
@@ -1214,8 +1215,9 @@ variables to configure the defaults. `MINI_AGENT_MAX_TURNS` or an explicit
 `maxTurns` opts a caller into the legacy hard-stop path for compatibility.
 TUI supports plan workflow slash commands: `/plan`, `/plan-show`, `/plan-approve`,
 `/plan-reject`, `/plan-run`, `/plan-retry`, `/plan-history`, `/plan-archive`.
-`/spec` and `/spec-run` extend the same saved-plan store with a requirement
-confirmation and criterion-checked execution loop — see
+`/specdev [<requirement>]` extends the same saved-plan store with a requirement
+confirmation and criterion-checked execution loop; `/specdev-model` configures
+its dedicated coder model — see
 [Requirement spec loop](#requirement-spec-loop).
 Terminal input follows the Claude Code-style priority order: `Tab`/`↑↓` first
 operate the active command, argument, file, model, or profile picker; when no
@@ -1279,37 +1281,47 @@ Successful `--plan-execute` runs auto-archive a completed copy to
 
 ### Requirement spec loop
 
-`/spec` and `/spec-run` add a criterion-checked execution loop on top of the
+`/specdev [<requirement>]` adds a criterion-checked execution loop on top of the
 saved-plan store. The pure decision helpers live in `src/requirement/`
 (prompt building, acceptance-criteria parsing, the coder→review round loop);
-the TUI wiring lives in `src/tui/requirement-commands.ts`.
+the TUI wiring lives in `src/tui/requirement-commands.ts`. The exact single-token
+`/specdev run` and `/specdev continue` forms remain execute aliases; any other
+text after `/specdev` is treated as the requirement. The old `/spec`,
+`/spec-run`, and `/spec-continue` commands are no longer recognized.
 
-1. **`/spec <requirement>`** runs a plan-mode turn whose prompt asks the
+1. **`/specdev <requirement>`** runs a plan-mode turn whose prompt asks the
    planning model to clarify first, then emit a spec with a `## 需求` and a
    `## 验收标准` section (one checkable criterion per line). The capture is
    tagged `kind: "spec"`; if the turn only asked clarifying questions — that
    is, the answer contains no acceptance criteria — nothing is saved and the
    notice explains what a spec still needs.
-2. **`/spec-run`** executes the saved spec against its criteria. It refuses to
-   start when no coder model is bound (`/model-role coder <profile>`): the
-   executor never falls back to the planning model. Each round runs the
-   `coder` sub-agent under `bypass` permissions and the read-only `reviewer`
-   sub-agent under `plan` permissions; the previous permission mode is
-   restored in a `finally`, on success, failure and cancellation alike. With
-   default `maxRounds = 2`, a failing round retries with only the unmet
-   criteria before reporting the remaining gap.
+2. **Bare `/specdev`** executes the saved spec if it is approved. It refuses to
+   start a fresh run when the saved plan is still pending or rejected, and it
+   refuses to start when no coder model is bound. Run
+   `/specdev-model <provider/model> [base-url] [api-key]` to configure a
+   dedicated coder: the TUI asks for the Base URL, API key and thinking level,
+   binds the result to the `coder` role without switching the planning model,
+   and resumes `/specdev` automatically. A saved profile can also be reused
+   with `/model-role coder <profile>`; the executor never falls back to the
+   planning model. Each round runs the `coder` sub-agent under `bypass`
+   permissions and the read-only `reviewer` sub-agent under `plan` permissions;
+   the previous permission mode is restored in a `finally`, on success, failure
+   and cancellation alike. With default `maxRounds = 2`, a failing round retries
+   with only the unmet criteria before reporting the remaining gap. A gap
+   continuation resumes automatically from the saved state, but never starts a
+   round beyond `maxRounds`.
 3. **Verdict write-back**: the per-criterion PASS/FAIL list (with the
    reviewer's evidence) is appended to the main session history as a
-   model-visible event, so the planning model sees what was verified. An
-   unparseable or incomplete verdict counts as failing — success is never
-   reported without evidence.
+   model-visible event, so the planning model sees what was verified. Gap
+   reports list only the failing criteria; unparseable or incomplete verdicts
+   count as failing, and a cancelled run keeps no stale verdict.
 4. **Progress persistence**: each run records its state on the plan document
    (`requirement.phase`, round budget, criteria and judgements) — `running`
    while executing, then `done`, `gap-report`, `cancelled`, or
-   `needs-coder-model`. `/plan-show` displays the block, and
-   **`/spec-continue`** resumes from a gap report: one coder round against
-   only the unmet criteria (under `bypass`) plus one read-only review, using
-   the run's original round budget.
+   `needs-coder-model`. `/plan-show` displays the block. A missing coder model
+   records `needs-coder-model` without destroying an existing `gap-report`
+   continuation; a bare `/specdev` resumes from that gap report once a coder
+   model is bound again.
 
 Thinking strength is configured independently from model selection. In either
 TUI, press `Ctrl+R` to cycle through all levels supported by the active model;

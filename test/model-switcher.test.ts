@@ -26,7 +26,10 @@ function callbacks(calls: string[]): ModelSwitcherCallbacks {
     openProfileList: (names) => { calls.push(`profile-list:${names?.join(",") ?? "all"}`); },
     activateSavedProfile: (name) => { calls.push(`activate:${name}`); },
     commitModelSetup: async () => { calls.push("commit"); },
-    startModelSetup: (_model, _overrides, options) => { calls.push(options?.forceSetup ? "setup:forced" : "setup"); },
+    startModelSetup: (_model, _overrides, options) => {
+      const suffix = options?.onComplete?.kind === "specdev-coder" ? ":specdev-coder" : "";
+      calls.push(`${options?.forceSetup ? "setup:forced" : "setup"}${suffix}`);
+    },
   };
 }
 
@@ -99,5 +102,18 @@ describe("model selection reuses saved profiles", () => {
     selectModel(MODEL, {}, callbacks(calls), { forceSetup: true });
 
     assert.deepEqual(calls, ["setup:forced"]);
+  });
+
+  it("still opens the forced setup form when gateway overrides are supplied", async () => {
+    const calls: string[] = [];
+
+    selectModel(
+      MODEL,
+      { baseUrl: "https://gateway.example/v1", apiKey: "sk-test" },
+      callbacks(calls),
+      { forceSetup: true, onComplete: { kind: "specdev-coder" } },
+    );
+
+    assert.deepEqual(calls, ["setup:forced:specdev-coder"]);
   });
 });

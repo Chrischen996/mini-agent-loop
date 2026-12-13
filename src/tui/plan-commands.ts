@@ -116,8 +116,9 @@ export async function parsePlanTurnOverride(
   if (trimmed === "/plan-archive") {
     setInput("");
     try {
-      const { archivedPath, document } = await archiveCurrentPlan(cwd);
-      dispatch({ type: "SET_TODO_PLAN", plan: document });
+      const { archivedPath, document } = await archiveCurrentPlan(cwd, { clearCurrent: true });
+      // The plan no longer backs the Todo panel once archived.
+      dispatch({ type: "SET_TODO_PLAN", plan: undefined });
       dispatch({
         type: "ADD_NOTICE",
         title: "Plan archived",

@@ -111,6 +111,32 @@ describe("model setup reuses configured provider credentials", () => {
     assert.equal(applied.model, base.model, "model config must not switch until the form is committed");
   });
 
+  it("carries the specdev coder target through the setup form", async () => {
+    const model = getAllModels().find((candidate) => candidate.provider === "xai" && candidate.id === "grok-build-0.1");
+    assert.ok(model);
+
+    let opened: ModelSetupState | undefined;
+    const deps: ProfileManagerDeps = {
+      llm: makeLlmConfig({ apiKey: "sk-old", baseUrl: "https://old.example/v1", model: "gpt-4o-mini" }),
+      setLlm: () => undefined,
+      setModelSetup: (setup) => { opened = setup; },
+      setAcMode: () => undefined,
+      setInput: () => undefined,
+      setAcIndex: () => undefined,
+      setProfileListState: () => undefined,
+      dispatch: () => undefined,
+      historyRef: { current: [] },
+    };
+
+    await startModelSetup(model, {}, deps, {
+      forceSetup: true,
+      onComplete: { kind: "specdev-coder" },
+    });
+
+    assert.deepEqual(opened?.onComplete, { kind: "specdev-coder" });
+    assert.equal(opened?.requireExplicitApiKey, true);
+  });
+
   it("honors an explicit --api-key override as the forceSetup prefill", async () => {
     const model = getAllModels().find((candidate) => candidate.provider === "xai" && candidate.id === "grok-build-0.1");
     assert.ok(model);

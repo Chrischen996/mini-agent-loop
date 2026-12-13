@@ -225,7 +225,9 @@ export function Overlays({
   if (acMode === "model-setup" && modelSetup) {
     return (
       <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
-        <Text color={C.primary} bold wrap="truncate-end">⚙ Configure model</Text>
+        <Text color={C.primary} bold wrap="truncate-end">
+          {modelSetup.onComplete?.kind === "specdev-coder" ? "⚙ Configure spec coder model" : "⚙ Configure model"}
+        </Text>
         <Text wrap="truncate-end">Model: {modelSetup.model.provider}/{modelSetup.model.id}</Text>
         <Text dimColor wrap="truncate-end">Base URL: {modelSetup.field === "baseUrl" ? "editing" : modelSetup.baseUrl}</Text>
         <Text dimColor wrap="truncate-end">API key: {modelSetup.field === "apiKey" ? "editing" : modelSetup.apiKey ? "saved" : "missing"}</Text>

@@ -22,6 +22,10 @@ export type ProfileManagerDeps = {
   historyRef: { current: AgentMessage[] };
   /** Persist the adapted transcript immediately after a model switch. */
   persistSession?: (history: AgentMessage[], llm: LlmConfig) => Promise<void>;
+  /** Bind a freshly configured model to a per-conversation subagent role. */
+  onRoleConfigured?: (role: string, config: LlmConfig) => void;
+  /** Resume a workflow that was waiting for its dedicated model. */
+  submitSpecdev?: () => void;
 };
 
 export type ModelSetupOptions = {
@@ -37,6 +41,8 @@ export type ModelSetupOptions = {
    * user only has to confirm it.
    */
   forceSetup?: boolean;
+  /** Run a follow-up workflow after the setup form commits. */
+  onComplete?: ModelSetupState["onComplete"];
 };
 
 /**
@@ -74,6 +80,7 @@ export function startModelSetup(
     field: "baseUrl",
     ...(forceSetup ? { requireExplicitApiKey: true } : {}),
     ...(overrides.protocol ? { protocol: overrides.protocol } : {}),
+    ...(options.onComplete ? { onComplete: options.onComplete } : {}),
   });
   // Keep the default in modelSetup as the fallback, but leave the field empty
   // so a pasted gateway URL replaces it instead of being appended to it.
@@ -161,17 +168,20 @@ export async function commitModelSetup(
     const newLlmConfig = options.thinkingLevel !== undefined
       ? withThinkingLevel(switched, options.thinkingLevel)
       : switched;
-    setLlm(newLlmConfig);
-    dispatch({ type: "MODEL_CHANGED", modelName: setup.model.id });
+    const bindsSpecdevCoder = setup.onComplete?.kind === "specdev-coder";
+    if (!bindsSpecdevCoder) {
+      setLlm(newLlmConfig);
+      dispatch({ type: "MODEL_CHANGED", modelName: setup.model.id });
 
-    // Adapt existing conversation history for the new model's capabilities
-    if (historyRef.current.length > 1) {
-      historyRef.current = adaptHistoryForModel(historyRef.current, {
-        targetCapabilities: newLlmConfig.capabilities,
-        sourceCapabilities: llm.capabilities,
-      });
+      // Adapt existing conversation history for the new model's capabilities
+      if (historyRef.current.length > 1) {
+        historyRef.current = adaptHistoryForModel(historyRef.current, {
+          targetCapabilities: newLlmConfig.capabilities,
+          sourceCapabilities: llm.capabilities,
+        });
+      }
+      await deps.persistSession?.(historyRef.current, newLlmConfig);
     }
-    await deps.persistSession?.(historyRef.current, newLlmConfig);
 
     setModelSetup(undefined);
     setAcMode(null);
@@ -195,6 +205,16 @@ export async function commitModelSetup(
       });
     } catch {
       // non-fatal: model is already switched in memory
+    }
+    if (bindsSpecdevCoder) {
+      deps.onRoleConfigured?.("coder", newLlmConfig);
+      await deps.persistSession?.(historyRef.current, llm);
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Spec coder model",
+        text: `Bound ${newLlmConfig.provider}/${newLlmConfig.model} to the coder role; resuming /specdev.`,
+      });
+      deps.submitSpecdev?.();
     }
   } catch (error) {
     setModelSetup({ ...setup, apiKey: apiKey.trim(), error: error instanceof Error ? error.message : String(error) });

@@ -1,5 +1,12 @@
 # Requirement Spec Loop Implementation Plan
 
+> **Current command note:** this historical plan used `/spec`, `/spec-run`, and
+> `/spec-continue`. The implemented TUI command is now the unified
+> `/specdev [<requirement>]`: with a requirement it clarifies and saves a spec;
+> bare `/specdev` chooses a fresh run or a gap continuation from saved state.
+> The exact `/specdev run` and `/specdev continue` forms are compatibility
+> aliases. The old dash commands are no longer recognized.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add `/spec`, `/spec-run`, and `/spec-continue` so the current model confirms a requirement, a `coder` subagent implements it, and the current model reviews acceptance criteria for at most two rounds.

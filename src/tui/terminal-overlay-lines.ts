@@ -444,7 +444,14 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   if (state.mode === "model-setup" && state.modelSetup) {
     const setup = state.modelSetup;
     return [
-      { key: "autocomplete-model-setup-title", text: "Configure model", prefix: "⚙ ", style: "assistant", tone: "running", bold: true },
+      {
+        key: "autocomplete-model-setup-title",
+        text: setup.onComplete?.kind === "specdev-coder" ? "Configure spec coder model" : "Configure model",
+        prefix: "⚙ ",
+        style: "assistant",
+        tone: "running",
+        bold: true,
+      },
       { key: "autocomplete-model-setup-model", text: `Model: ${setup.model.provider}/${setup.model.id}`, style: "muted" },
       { key: "autocomplete-model-setup-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
       { key: "autocomplete-model-setup-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },

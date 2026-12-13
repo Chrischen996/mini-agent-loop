@@ -5,7 +5,9 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { Dispatch } from "react";
 import { loadLlmConfigFromEnv, type LlmConfig } from "../src/llm/index.ts";
+import { makeLlmConfig } from "../src/llm/index.ts";
 import { createInitialState, type TuiAction } from "../src/tui/state.ts";
+import { createAndSavePlan } from "../src/plan/index.ts";
 import {
   runCommandCascade,
   type CommandCascadeContext,
@@ -61,6 +63,7 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
     planCaptureRef: { current: null },
     execCaptureRef: { current: null },
     diffFilesRef: { current: [] },
+    foregroundCommandRunningRef: { current: false },
     resizeRefreshRef: { current: 80 },
     sessionManagerRef: { current: null },
     acModeRef: { current: null },
@@ -284,15 +287,110 @@ describe("runCommandCascade", () => {
   });
 
   it("stops a bare /specdev with a coder-model hint instead of falling back to the current model", async () => {
+    const { mkdtemp } = await import("node:fs/promises");
+    const planCwd = await mkdtemp(path.join(tmpdir(), "mini-agent-cascade-specdev-nocoder-"));
+    await createAndSavePlan(
+      planCwd,
+      "ship it",
+      "## 验收标准\n- [ ] writes src/a.ts",
+      { autoApprove: true, approvedBy: "test" },
+    );
     let toolCalls = 0;
-    const h = await makeHarness({ runDirectToolRef: async () => { toolCalls += 1; } });
+    const h = await makeHarness({
+      cwd: planCwd,
+      runDirectToolRef: async () => { toolCalls += 1; },
+    });
     try {
       const result = await runCommandCascade(h.ctx, "/specdev");
       assert.equal(result.handled, true);
       assert.equal(toolCalls, 0);
-      const notice = h.notices().find((entry) => entry.title === "Spec");
-      assert.match(notice?.text ?? "", /\/model-role coder/);
+      const notice = h.notices().find((entry) => entry.title === "Spec coder model required");
+      assert.match(notice?.text ?? "", /\/specdev-model/);
+      assert.equal(h.input(), "/specdev-model ");
     } finally {
+      await h.cleanup();
+      await rm(planCwd, { recursive: true, force: true });
+    }
+  });
+
+  it("routes /specdev-model into the forced credential form with a resume target", async () => {
+    const calls: Array<{
+      reference: string;
+      overrides: Record<string, unknown> | undefined;
+      options: Record<string, unknown> | undefined;
+    }> = [];
+    const h = await makeHarness({
+      selectModelRef: (reference, overrides, options) => {
+        calls.push({ reference, overrides, options });
+      },
+    });
+    try {
+      const result = await runCommandCascade(
+        h.ctx,
+        "/specdev-model openai/gpt-5.2 https://gateway.example/v1 sk-test",
+      );
+      assert.equal(result.handled, true);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0]!.reference, "openai/gpt-5.2");
+      assert.deepEqual(calls[0]!.overrides, {
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "sk-test",
+      });
+      assert.deepEqual(calls[0]!.options, {
+        forceSetup: true,
+        onComplete: { kind: "specdev-coder" },
+      });
+      assert.equal(h.input(), "");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("shows usage for a bare /specdev-model command", async () => {
+    const h = await makeHarness();
+    try {
+      const result = await runCommandCascade(h.ctx, "/specdev-model");
+      assert.equal(result.handled, true);
+      assert.match(h.notices()[0]?.text ?? "", /Usage: \/specdev-model/);
+      assert.equal(h.input(), "/specdev-model ");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("serialises bare /specdev while a foreground command is running", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let toolCalls = 0;
+    const { mkdtemp } = await import("node:fs/promises");
+    const planCwd = await mkdtemp(path.join(tmpdir(), "mini-agent-cascade-specdev-"));
+    await createAndSavePlan(
+      planCwd,
+      "ship it",
+      "## 验收标准\n- [ ] writes src/a.ts",
+      { autoApprove: true, approvedBy: "test" },
+    );
+    const h = await makeHarness({
+      cwd: planCwd,
+      localRoleLlmConfigsRef: { current: { coder: makeLlmConfig({ apiKey: "k", baseUrl: "http://localhost/v1", model: "coder-faux" }) } },
+      runDirectToolRef: async () => {
+        toolCalls += 1;
+        await gate;
+        return { result: { content: "ok", isError: false } };
+      },
+    });
+    try {
+      const first = runCommandCascade(h.ctx, "/specdev");
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.equal(h.ctx.foregroundCommandRunningRef.current, true);
+      const second = await runCommandCascade(h.ctx, "/specdev");
+      assert.deepEqual(second, { handled: true, ownsForegroundCommand: true });
+      release();
+      await first;
+      assert.equal(h.ctx.foregroundCommandRunningRef.current, false);
+      assert.equal(toolCalls, 4, "only the first invocation drives coder/reviewer rounds");
+    } finally {
+      release();
       await h.cleanup();
     }
   });

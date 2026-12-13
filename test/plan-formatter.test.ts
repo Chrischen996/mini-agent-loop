@@ -24,6 +24,34 @@ describe("parsePlan", () => {
     assert.equal(summary.steps[1]!.text, "Step two");
   });
 
+  it("excludes acceptance-criteria checkbox bullets from steps", () => {
+    // Spec-style plans mix executable steps with `- [ ]` acceptance criteria;
+    // the criteria must not become Todo items.
+    const summary = parsePlan("spec task", [
+      "需求如下：",
+      "1. Edit src/auth.ts",
+      "2. Update the README",
+      "## 验收标准",
+      "- [ ] tests pass with npm test",
+      "- [x] no writes outside src/",
+      "- [ ] report lists every changed file",
+    ].join("\n"));
+    assert.equal(summary.stepCount, 2);
+    assert.equal(summary.steps.length, 2);
+    assert.deepEqual(summary.steps.map((step) => step.text), [
+      "Edit src/auth.ts",
+      "Update the README",
+    ]);
+    // Criteria text still participates in file extraction for the plan summary.
+    assert.ok(summary.raw.includes("- [ ] tests pass with npm test"));
+  });
+
+  it("excludes checkbox bullets numbered as steps", () => {
+    const summary = parsePlan("t", "1. [ ] a criterion\n2. real step");
+    assert.equal(summary.stepCount, 1);
+    assert.equal(summary.steps[0]!.text, "real step");
+  });
+
   it("detects file paths", () => {
     const summary = parsePlan("t", "1. Edit src/auth.ts\n2. Read config.json");
     assert.deepStrictEqual(summary.files, ["src/auth.ts", "config.json"]);

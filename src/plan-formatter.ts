@@ -58,6 +58,8 @@ function detectTool(text: string): string | undefined {
 /**
  * Parse a plan text block into a structured PlanSummary.
  * Handles both numbered lists (1., 2., ...) and bullet lists (-, *, •).
+ * Acceptance-criteria checkbox lines (`- [ ] …` / `- [x] …`) are criteria,
+ * not executable steps, and are excluded from `steps`.
  */
 export function parsePlan(prompt: string, rawPlan: string): PlanSummary {
   const lines = rawPlan.split("\n");
@@ -77,6 +79,10 @@ export function parsePlan(prompt: string, rawPlan: string): PlanSummary {
     if (!match) continue;
 
     const text = match[1]!;
+    // Skip checkbox criteria (`- [ ] x`, `1. [x] x`): they are verifiable
+    // conditions judged after execution, not plan steps the Todo panel runs.
+    if (/^\[[ xX]\]\s*/.test(text)) continue;
+
     const files = extractFiles(text);
     const tool = detectTool(text);
 

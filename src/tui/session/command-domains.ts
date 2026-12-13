@@ -493,29 +493,54 @@ export async function handlePlanAndModelCommands(
     };
   }
   if (requirementCommand?.kind === "execute") {
+    if (ctx.foregroundCommandRunningRef.current) {
+      setInput("");
+      return {
+        handled: { handled: true, ownsForegroundCommand: true },
+        planTurnOverride: null,
+      };
+    }
+    ctx.foregroundCommandRunningRef.current = true;
     setInput("");
     // Fresh run or gap continuation is a property of the saved state.
-    let phase: string | undefined;
     try {
-      const current = await loadPlanDocument(ctx.cwd);
-      phase = current?.requirement?.phase;
-    } catch {
-      phase = undefined;
-    }
-    const execDeps = {
-      cwd: ctx.cwd,
-      dispatch,
-      setInput,
-      historyRef,
-      localRoleLlmConfigsRef,
-      getPermissionManager,
-      runDirectToolRef,
-      persistSessionSnapshot,
-    };
-    if (phase === "gap-report") {
-      await runSpecContinueCommand(execDeps);
-    } else {
-      await runSpecCommand(execDeps);
+      let current = null;
+      try {
+        current = await loadPlanDocument(ctx.cwd);
+      } catch {
+        current = null;
+      }
+      const phase = current?.requirement?.phase;
+      const execDeps = {
+        cwd: ctx.cwd,
+        dispatch,
+        setInput,
+        historyRef,
+        localRoleLlmConfigsRef,
+        getPermissionManager,
+        runDirectToolRef,
+        persistSessionSnapshot,
+      };
+      if (current && !localRoleLlmConfigsRef.current.coder &&
+        (current.status === "approved" || phase === "gap-report")) {
+        setInput("/specdev-model ");
+        dispatch({
+          type: "ADD_NOTICE",
+          title: "Spec coder model required",
+          text: [
+            "Bare /specdev needs a dedicated coder model.",
+            "Enter `/specdev-model <provider/model> [base-url] [api-key]`; the form will ask for the base URL, API key and thinking level, then continue the spec run automatically.",
+          ].join("\n"),
+        });
+        return { handled: { handled: true }, planTurnOverride: null };
+      }
+      if (phase === "gap-report") {
+        await runSpecContinueCommand(execDeps);
+      } else {
+        await runSpecCommand(execDeps);
+      }
+    } finally {
+      ctx.foregroundCommandRunningRef.current = false;
     }
     return { handled: { handled: true }, planTurnOverride: null };
   }
@@ -550,6 +575,38 @@ export async function handlePlanAndModelCommands(
     }
     setInput("");
     dispatch({ type: "LOOP_EVENT", event: { type: "done", messages: historyRef.current } });
+    return { handled: { handled: true }, planTurnOverride };
+  }
+
+  // /specdev-model <model> [url] [key] [--protocol ...]: configure the dedicated
+  // coder model with the standard credential form, then resume `/specdev`.
+  const specdevModelMatch = trimmed.match(/^\/specdev-model(?:\s+([\s\S]*))?$/i);
+  if (specdevModelMatch) {
+    const parsed = parseModelCommand(specdevModelMatch[1] ?? "");
+    if (!parsed.reference) {
+      setInput("/specdev-model ");
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Spec coder model",
+        text: "Usage: /specdev-model <provider/model> [base-url] [api-key] [--protocol openai|anthropic]",
+      });
+      return { handled: { handled: true }, planTurnOverride };
+    }
+    const match = findExactModelReferenceMatch(parsed.reference, getAllModels());
+    if (match?.ambiguous) {
+      setInput("/specdev-model ");
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Spec coder model",
+        text: `Model "${parsed.reference}" is ambiguous. Use a provider-qualified reference, for example provider/${parsed.reference}.`,
+      });
+      return { handled: { handled: true }, planTurnOverride };
+    }
+    setInput("");
+    selectModelRef(parsed.reference, parsed.overrides, {
+      forceSetup: true,
+      onComplete: { kind: "specdev-coder" },
+    });
     return { handled: { handled: true }, planTurnOverride };
   }
 

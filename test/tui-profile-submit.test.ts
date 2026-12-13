@@ -112,6 +112,7 @@ describe("handleProfileSubmit", () => {
       model: { provider: "anthropic", id: "claude-sonnet-4" },
       apiKey: "sk-test",
       field: "baseUrl",
+      onComplete: { kind: "specdev-coder" },
     } as unknown as ModelSetupState;
 
     const urlStep = makeHarness({ acMode: "model-setup", setup: base });
@@ -119,11 +120,13 @@ describe("handleProfileSubmit", () => {
     assert.equal(urlStep.setup()?.field, "apiKey");
     assert.equal(urlStep.setup()?.baseUrl, "https://api.anthropic.com");
     assert.equal(urlStep.input(), "sk-test");
+    assert.deepEqual(urlStep.setup()?.onComplete, { kind: "specdev-coder" });
 
     const keyStep = makeHarness({ acMode: "model-setup", setup: { ...base, field: "apiKey" } });
     assert.deepEqual(await handleProfileSubmit({ ...keyStep.deps, trimmed: "sk-live" }), { handled: true });
     assert.equal(keyStep.setup()?.field, "effort");
     assert.equal(keyStep.setup()?.apiKey, "sk-live");
+    assert.deepEqual(keyStep.setup()?.onComplete, { kind: "specdev-coder" });
     assert.equal(keyStep.acMode(), "effort-picker");
   });
 

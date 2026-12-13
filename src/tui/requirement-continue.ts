@@ -25,6 +25,7 @@ import { buildSpecVerifyPrompt, parseAcceptanceCriteria } from "../requirement/s
 import { judgeReviewRound, type LoopResult } from "../requirement/session.ts";
 import {
   runSpecExecution,
+  specRoundBudgetExhaustedNotice,
   specContinueNotReadyNotice,
   type SpecRunDeps,
 } from "./requirement-commands.ts";
@@ -54,6 +55,9 @@ function deriveGaps(
  */
 export async function runSpecContinueCommand(deps: SpecRunDeps): Promise<void> {
   await runSpecExecution(deps, {
+    // A gap report is already an approved run paused by failed criteria; do not
+    // re-require approval after the user restored a missing coder binding.
+    requireApproval: false,
     // A continuation only makes sense after a gap report; anything else means
     // there is nothing to resume.
     prepare: (document) => {
@@ -64,10 +68,15 @@ export async function runSpecContinueCommand(deps: SpecRunDeps): Promise<void> {
       const criteria = requirementState.criteria.length > 0
         ? requirementState.criteria
         : parseAcceptanceCriteria(document.rawMarkdown);
+      const maxRounds = requirementState.maxRounds || DEFAULT_MAX_ROUNDS;
+      const startRound = requirementState.round + 1;
+      if (startRound > maxRounds) {
+        return { stop: specRoundBudgetExhaustedNotice(requirementState.round, maxRounds) };
+      }
       return {
         criteria,
-        startRound: requirementState.round + 1,
-        maxRounds: requirementState.maxRounds || DEFAULT_MAX_ROUNDS,
+        startRound,
+        maxRounds,
       };
     },
     startTitle: "Spec continue",

@@ -22,6 +22,8 @@ export type ModelSelectOptions = {
    * only activated from the configured side.
    */
   forceSetup?: boolean;
+  /** Run a follow-up workflow after the setup form commits. */
+  onComplete?: { kind: "specdev-coder" };
 };
 
 /**
@@ -60,7 +62,7 @@ export function selectModel(
       }
     }
 
-    if (hasGatewayOverrides(overrides)) {
+    if (hasGatewayOverrides(overrides) && !forceSetup) {
       void commitModelSetup(
         {
           model,
@@ -68,12 +70,17 @@ export function selectModel(
           apiKey: overrides.apiKey!,
           field: "apiKey",
           ...(overrides.protocol ? { protocol: overrides.protocol } : {}),
+          ...(options.onComplete ? { onComplete: options.onComplete } : {}),
         },
         overrides.apiKey!,
       );
       return;
     }
-    startModelSetup(model, overrides, forceSetup ? { forceSetup: true } : undefined);
+    const setupOptions = {
+      ...(forceSetup ? { forceSetup: true } : {}),
+      ...(options.onComplete ? { onComplete: options.onComplete } : {}),
+    };
+    startModelSetup(model, overrides, Object.keys(setupOptions).length > 0 ? setupOptions : undefined);
   };
 
   const match = findExactModelReferenceMatch(reference, getAllModels());

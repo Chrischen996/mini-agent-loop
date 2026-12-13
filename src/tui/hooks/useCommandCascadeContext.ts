@@ -57,6 +57,7 @@ export type UseCommandCascadeContextOptions = {
   planCaptureRef: MutableRefObject<PlanCapture | null>;
   execCaptureRef: MutableRefObject<{ mode: "run" | "retry" } | null>;
   diffFilesRef: MutableRefObject<string[]>;
+  foregroundCommandRunningRef: MutableRefObject<boolean>;
   resizeRefreshRef: MutableRefObject<number>;
   sessionManagerRef: MutableRefObject<SessionManager | null>;
   acModeRef: MutableRefObject<AcMode>;
@@ -109,7 +110,7 @@ export function useCommandCascadeContext(
     cwd, state, dispatch, setInput, termWidth, feedHeight, getSealedStaticCount,
     llm, llmRef, historyRef, activeTodosRef, localRoleLlmConfigsRef,
     pendingImagesRef, skillNamesRef, thinkingPolicyModeRef, sessionProvenanceRef,
-    workspaceSnapshotRef, planCaptureRef, execCaptureRef, diffFilesRef,
+    workspaceSnapshotRef, planCaptureRef, execCaptureRef, diffFilesRef, foregroundCommandRunningRef,
     resizeRefreshRef, sessionManagerRef, acModeRef, modelPickerSectionRef,
     allToolsRef, mcpStatuses, mcpTools, setMcpDetails, setMcpDetailsScroll,
     modelContextWindows, systemPromptContext, getBgManager, getPermissionManager,
@@ -145,6 +146,7 @@ export function useCommandCascadeContext(
     planCaptureRef,
     execCaptureRef,
     diffFilesRef,
+    foregroundCommandRunningRef,
     resizeRefreshRef,
     sessionManagerRef,
     acModeRef,

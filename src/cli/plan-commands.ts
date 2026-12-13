@@ -98,7 +98,7 @@ export async function runEarlyPlanCommands(cwd: string, flags: EarlyPlanFlags): 
 
   if (flags.planArchive) {
     try {
-      const { archivedPath, document } = await archiveCurrentPlan(cwd);
+      const { archivedPath, document } = await archiveCurrentPlan(cwd, { clearCurrent: true });
       console.error(`[plan] archived id=${document.id} to ${archivedPath}`);
     } catch (err) {
       console.error(err instanceof Error ? err.message : err);

@@ -39,6 +39,8 @@ import {
 /** The input was consumed locally; no agent turn should run. */
 export type CascadeResult =
   | { handled: true }
+  /** Local command owns a foreground task; submit must not start another turn. */
+  | { handled: true; ownsForegroundCommand: true }
   | { handled: false; planTurnOverride: PlanOverrideResult | null | undefined };
 
 /** Sentinel returned when a local command consumed the input. */
@@ -76,6 +78,8 @@ export type CommandCascadeContext = {
   planCaptureRef: MutableRefObject<PlanCapture | null>;
   execCaptureRef: MutableRefObject<{ mode: "run" | "retry" } | null>;
   diffFilesRef: MutableRefObject<string[]>;
+  /** Serialises long-running foreground commands such as bare `/specdev`. */
+  foregroundCommandRunningRef: MutableRefObject<boolean>;
   resizeRefreshRef: MutableRefObject<number>;
   sessionManagerRef: MutableRefObject<SessionManager | null>;
   acModeRef: MutableRefObject<AcMode>;

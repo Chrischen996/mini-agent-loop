@@ -583,6 +583,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     setAcIndex,
     setModelSetup,
     setProfileListState,
+    localRoleLlmConfigsRef,
+    submitRef: handleSubmitRef,
     modelSetup,
     acMode,
     openModelPicker,
@@ -717,6 +719,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   // Slash-command dispatch context. Rebuilt per render so the cascade always
   // sees the live callbacks; `handleSubmit` reads it at submit time.
+  const foregroundCommandRunningRef = useRef(false);
   const commandCascadeContext = useCommandCascadeContext({
     cwd,
     state,
@@ -738,6 +741,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     planCaptureRef,
     execCaptureRef,
     diffFilesRef,
+    foregroundCommandRunningRef,
     resizeRefreshRef,
     sessionManagerRef,
     acModeRef,

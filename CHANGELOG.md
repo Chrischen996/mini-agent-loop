@@ -32,25 +32,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     flag on `/api/config`; `goal_updated` events stream in NDJSON.
   - CLI: `--goal <objective> [--goal-token-budget N]`, `--goal clear`,
     `--goal pause|resume|complete`, and `--goal-status`.
-- Requirement spec loop (`/spec`, `/spec-run`) across the TUI, built on the
-  saved-plan store and `src/requirement/` pure helpers:
-  - `/spec <requirement>` runs a plan-mode clarification turn whose capture is
-    tagged `kind: "spec"`; a turn that only asks clarifying questions (no
+- Requirement spec loop (`/specdev [<requirement>]`) across the TUI, built on
+  the saved-plan store and `src/requirement/` pure helpers:
+  - `/specdev <requirement>` runs a plan-mode clarification turn whose capture
+    is tagged `kind: "spec"`; a turn that only asks clarifying questions (no
     `## 验收标准` section) saves nothing and says what a spec still needs.
-  - `/spec-run` refuses to run without a bound coder model
-    (`/model-role coder <profile>`) — the executor never falls back to the
-    planning model. Coder rounds run under `bypass`, read-only reviewer rounds
-    under `plan`, and the previous permission mode is restored in a `finally`
-    on every exit path.
+  - Bare `/specdev` executes the saved spec only after approval and refuses to
+    run without a bound coder model — the executor never falls back to the
+    planning model. `/specdev-model <provider/model> [base-url] [api-key]`
+    collects the Base URL, API key and thinking level in the TUI, binds the
+    result to the `coder` role without switching the planning model, and
+    resumes `/specdev`; `/model-role coder <profile>` can reuse a saved profile.
+    Coder rounds run under
+    `bypass`, read-only reviewer rounds under `plan`, and the previous
+    permission mode is restored in a `finally` on every exit path.
   - Default `maxRounds = 2`; a failing round retries with only the unmet
-    criteria. The per-criterion PASS/FAIL verdict (with reviewer evidence) is
-    appended to the main session history as a model-visible event; an
-    unparseable or incomplete verdict counts as failing, never as success.
+    criteria and a gap continuation never starts a round beyond that budget.
+    The per-criterion PASS/FAIL verdict (with reviewer evidence) is appended to
+    the main session history as a model-visible event; gap reports list only
+    failing criteria, unparseable or incomplete verdicts count as failing, and
+    cancelled runs retain no stale verdict.
   - Progress is persisted on the plan document (`requirement.phase`: running,
     done, gap-report, cancelled, needs-coder-model) and shown by `/plan-show`;
-    `/spec-continue` resumes from a gap report with one coder round against
-    only the unmet criteria plus one read-only review, within the original
-    round budget.
+    bare `/specdev` resumes from a gap report with one coder round against only
+    the unmet criteria plus one read-only review. A missing coder model records
+    `needs-coder-model` without destroying the gap-report continuation.
 
 ### Fixed
 
