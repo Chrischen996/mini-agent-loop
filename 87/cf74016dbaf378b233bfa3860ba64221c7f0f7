@@ -1,0 +1,230 @@
+src/tui/session/command-cascade.ts
+  s_715b0771c1c681::t_23c07a2e8bdc08 42-43,81-82
+test/tui-terminal-autocomplete-controller.test.ts
+  s_715b0771c1c681::t_a2706662dc2fd2 184
+README.zh-CN.md
+  s_715b0771c1c681::t_a9ec80ac237692 782
+  s_715b0771c1c681::t_f7c0f0e037b761 785
+  s_715b0771c1c681::t_07cc790c61f2ce 16
+  s_715b0771c1c681::t_d295ec36f42e7f 741,784,786-787
+test/model-switcher.test.ts
+  s_715b0771c1c681::t_05a05911fabe19 29-32
+  s_715b0771c1c681::t_26f9ec3ecd6d67 106-116,118
+  s_715b0771c1c681::t_59ca8b93ee9760 117
+test/plan-tui-commands.test.ts
+  s_715b0771c1c681::t_dd8055c9bfa1e7 49-52
+src/tui/requirement-commands.ts
+  s_715b0771c1c681::t_c7790baa06fbfa 91
+  s_715b0771c1c681::t_e3053024fa4b8a 328-329
+  s_715b0771c1c681::t_d3af737442cd5d 111-126,183-195,217,261-268,359,395-402,496-500
+  s_715b0771c1c681::t_2ed3141bf89e39 403-410
+  s_715b0771c1c681::t_fabd1e5c4ff5a6 80-82
+  s_715b0771c1c681::t_bc017de31d12d4 411
+src/tui/hooks/useCommandCascadeContext.ts
+  s_715b0771c1c681::t_23c07a2e8bdc08 60,113,149
+test/tui-profile-manager.test.ts
+  s_715b0771c1c681::t_fbca8c7fa8d646 114-139
+src/tui/types.ts
+  s_715b0771c1c681::t_9323e57e701291 15-19
+src/tui/model-switcher.ts
+  s_715b0771c1c681::t_32f57d087f0d58 25-26,65,79-83
+  s_715b0771c1c681::t_9c12d3a6ecfa4e 73
+AGENTS.md
+  s_715b0771c1c681::t_eb5de550ad8a42 11
+src/tui/AgentSessionApp.tsx
+  s_715b0771c1c681::t_ecc5ba0ad51f74 586-587
+  s_715b0771c1c681::t_23c07a2e8bdc08 722,744
+test/tui-profile-submit.test.ts
+  s_715b0771c1c681::t_ab7cf1d847c3f9 115,123,129
+test/tui-command-cascade.test.ts
+  s_715b0771c1c681::t_e3cddba02870ec 310,349-360
+  s_715b0771c1c681::t_23c07a2e8bdc08 8,10,66,311,313-315,361-391,393
+  s_715b0771c1c681::t_3268b1aa15e4cc 316-318,320-348
+  s_715b0771c1c681::t_9cc7af01a56386 319
+  s_715b0771c1c681::t_6ca2077e53a66a 312
+  s_715b0771c1c681::t_f379e6df7da758 290-297,299-302,307-309
+src/tui/hooks/useSessionSubmit.ts
+  s_715b0771c1c681::t_849fb81c6a7936 197-201
+src/tui/slash-commands.ts
+  s_715b0771c1c681::t_ac6fb11163e994 109
+src/cli/plan-commands.ts
+  s_715b0771c1c681::t_c7790baa06fbfa 101
+test/requirement-commands.test.ts
+  s_715b0771c1c681::t_f325460f84b252 7-8,13,15,179-203,565-569,576,579-602,738,744-812
+  s_715b0771c1c681::t_e33428662da731 230
+  s_715b0771c1c681::t_bc9b4b9cc36c66 266,297,379,424
+  s_715b0771c1c681::t_6377ec13df2abb 212
+src/tui/profile-manager.ts
+  s_715b0771c1c681::t_b2c7affefc89bf 44-45,83
+  s_715b0771c1c681::t_4365de1256604f 210
+  s_715b0771c1c681::t_e7a65ba336bd66 25-28
+  s_715b0771c1c681::t_8d4259a54b8ac0 171-183,209,211
+  s_715b0771c1c681::t_7b96f89f6e869f 212-216
+  s_715b0771c1c681::t_4c5061900252eb 217
+  s_715b0771c1c681::t_5f0bffeb9fd975 218
+test/profile-commit-effort.test.ts
+  s_715b0771c1c681::t_87ea917bfb079f 97-101,103-115,119-134,136
+  s_715b0771c1c681::t_0cb6149a1c5582 102,116-118,135
+src/tui/requirement-continue.ts
+  s_715b0771c1c681::t_ca0394a5af19c0 28,58-60,71-75,78-79
+src/tui/session/command-domains.ts
+  s_715b0771c1c681::t_f20398ded93c45 507,509,511,513,524-536
+  s_715b0771c1c681::t_b1fbfb305410d4 606-607
+  s_715b0771c1c681::t_e9d1e055513c84 581-582,584,586-594,605,608-609
+  s_715b0771c1c681::t_23c07a2e8bdc08 496-503,508,510,512,514-523,537-543
+  s_715b0771c1c681::t_b747f7d220bd85 583,585
+  s_715b0771c1c681::t_eda21a128e2a3a 595-604
+  s_715b0771c1c681::t_f249b1e2e5e122 610-612
+scripts/simulate-specdev.ts
+  s_715b0771c1c681::t_d13428b7a24f03 9
+  s_715b0771c1c681::t_437fed5e97fa72 329-334
+  s_715b0771c1c681::t_21a71292a8bd56 190,247
+  s_715b0771c1c681::t_48b35e6ae35c1c 3-4,16,80,87,131-134
+  s_715b0771c1c681::t_87bd3ccf1998b6 173-189,191-208,234-246
+  s_715b0771c1c681::t_85dc2c3e26861f 250-267,300-313,320-325
+  s_715b0771c1c681::t_5af751955df215 210
+  s_715b0771c1c681::t_90b9a04c4ef82e 270-274,284,292-297
+  s_715b0771c1c681::t_d507116dc70cb7 135-136
+  s_715b0771c1c681::t_55eb838fb2be5e 248-249
+  s_715b0771c1c681::t_08bccb2f717a9f 268-269
+src/tui/components/Overlays.tsx
+  s_715b0771c1c681::t_c2c2272d884047 228-230
+src/server/routes/plan-document.ts
+  s_715b0771c1c681::t_c7790baa06fbfa 179
+src/tui/hooks/useModelControls.ts
+  s_715b0771c1c681::t_8c5370f1f56898 75
+  s_715b0771c1c681::t_d405df8cedcae6 102
+  s_715b0771c1c681::t_efa27b03004b73 35-36,58,71-74,76,81
+  s_715b0771c1c681::t_aa5ad05e226b71 103
+src/tui/terminal-overlay-lines.ts
+  s_715b0771c1c681::t_a0b233d0a86e07 447-454
+docs/superpowers/plans/2026-12-10-requirement-spec-loop.md
+  s_715b0771c1c681::t_9784abbf4d9a94 3-9
+README.md
+  s_715b0771c1c681::t_f296e24e5ac760 28-30,1218,1284,1287-1290,1292,1298-1299,1306-1312,1315-1317,1321-1324
+  s_715b0771c1c681::t_64b7024a994e73 1219-1220
+  s_715b0771c1c681::t_b26b19ef9f9302 31-32
+  s_715b0771c1c681::t_837b3f8c79ef93 1300-1305
+CHANGELOG.md
+  s_715b0771c1c681::t_e346d2a235ceaa 35-38,40,47-48,50-54,57-59
+  s_715b0771c1c681::t_4ce791cfecfad1 41-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "87cf74016dbaf378b233bfa3860ba64221c7f0f7",
+  "prompts": {},
+  "sessions": {
+    "s_715b0771c1c681": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26e13-eaa4-7013-b503-66747e01d6b1",
+        "model": "aizhongzhuan/gpt-6.3-astra"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05a05911fabe19": 9,
+    "t_07cc790c61f2ce": 9,
+    "t_0b3e7be2623a05": 3,
+    "t_0cb6149a1c5582": 9,
+    "t_0d779398fc535a": 3,
+    "t_111d0e10e619c7": 7,
+    "t_116433c9efe1c5": 3,
+    "t_16dd73dabe6d82": 3,
+    "t_193cfdf20d0407": 3,
+    "t_2094843a13f972": 3,
+    "t_21a71292a8bd56": 4,
+    "t_21ca37df7f0df0": 3,
+    "t_23c07a2e8bdc08": 3,
+    "t_26f9ec3ecd6d67": 9,
+    "t_2a09097523239b": 3,
+    "t_2b142dd56c56d3": 3,
+    "t_2ed3141bf89e39": 9,
+    "t_3268b1aa15e4cc": 9,
+    "t_32f57d087f0d58": 9,
+    "t_35bda14fbd7881": 7,
+    "t_3aa07866f77681": 3,
+    "t_3b396c0adb4bce": 9,
+    "t_4365de1256604f": 7,
+    "t_437fed5e97fa72": 3,
+    "t_47a4489eae799a": 3,
+    "t_48b35e6ae35c1c": 4,
+    "t_491a3422d61ded": 3,
+    "t_4c5061900252eb": 7,
+    "t_4ce791cfecfad1": 9,
+    "t_50a19dff8397e6": 3,
+    "t_55afc5d495d538": 3,
+    "t_57dedf60af0b19": 9,
+    "t_59ca8b93ee9760": 9,
+    "t_5af751955df215": 4,
+    "t_5e69ef7227b3ea": 3,
+    "t_6377ec13df2abb": 9,
+    "t_64b7024a994e73": 9,
+    "t_6ca2077e53a66a": 9,
+    "t_6edb7284cf648d": 9,
+    "t_7b96f89f6e869f": 9,
+    "t_7d97e3194699bc": 3,
+    "t_81b1e8da82b455": 3,
+    "t_8237da55b91020": 7,
+    "t_837b3f8c79ef93": 9,
+    "t_849fb81c6a7936": 3,
+    "t_85dc2c3e26861f": 3,
+    "t_864d1d61e316ef": 3,
+    "t_87bd3ccf1998b6": 4,
+    "t_87d20b718b50a6": 3,
+    "t_87ea917bfb079f": 9,
+    "t_8c5370f1f56898": 9,
+    "t_8d4259a54b8ac0": 9,
+    "t_90b9a04c4ef82e": 4,
+    "t_9323e57e701291": 7,
+    "t_946ee628076944": 3,
+    "t_9784abbf4d9a94": 3,
+    "t_9c12d3a6ecfa4e": 7,
+    "t_9cc7af01a56386": 9,
+    "t_a0b233d0a86e07": 9,
+    "t_a2706662dc2fd2": 9,
+    "t_a9ec80ac237692": 9,
+    "t_aa5ad05e226b71": 9,
+    "t_ab7cf1d847c3f9": 9,
+    "t_ac6fb11163e994": 7,
+    "t_b1fbfb305410d4": 9,
+    "t_b26b19ef9f9302": 9,
+    "t_b2c7affefc89bf": 9,
+    "t_b4aac07c79e1ae": 3,
+    "t_b747f7d220bd85": 11,
+    "t_bc9b4b9cc36c66": 3,
+    "t_c2480ab5310090": 3,
+    "t_c2c2272d884047": 9,
+    "t_c7790baa06fbfa": 3,
+    "t_ca0394a5af19c0": 3,
+    "t_d13428b7a24f03": 3,
+    "t_d295ec36f42e7f": 3,
+    "t_d3af737442cd5d": 3,
+    "t_d405df8cedcae6": 7,
+    "t_dd8055c9bfa1e7": 9,
+    "t_e3053024fa4b8a": 3,
+    "t_e33428662da731": 9,
+    "t_e346d2a235ceaa": 3,
+    "t_e3cddba02870ec": 11,
+    "t_e490317480c36e": 9,
+    "t_e7a65ba336bd66": 7,
+    "t_e97e54cd267a20": 3,
+    "t_e9d1e055513c84": 7,
+    "t_eb5de550ad8a42": 9,
+    "t_ecc5ba0ad51f74": 7,
+    "t_eda21a128e2a3a": 9,
+    "t_efa27b03004b73": 7,
+    "t_f20398ded93c45": 9,
+    "t_f296e24e5ac760": 3,
+    "t_f325460f84b252": 3,
+    "t_f379e6df7da758": 9,
+    "t_f5168906d6152d": 10,
+    "t_f54f6f0d7e171d": 10,
+    "t_f7c0f0e037b761": 9,
+    "t_fabd1e5c4ff5a6": 9,
+    "t_fbca8c7fa8d646": 9,
+    "t_fcbb651989968b": 3
+  }
+}
