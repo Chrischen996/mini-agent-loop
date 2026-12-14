@@ -12,6 +12,7 @@ import { imagePart, textPart } from "../content.ts";
 import { documentTextPart } from "../attachments.ts";
 import type { DocumentStore } from "../documents.ts";
 import { validateReferencedPaths } from "../workspace.ts";
+import { expandAtRefsText } from "../at-refs.ts";
 
 export function sniffImageMime(buffer: Buffer): ImageMimeType | undefined {
   if (
@@ -124,6 +125,12 @@ export function messageIdAtBoundary(messages: AgentMessage[], visibleCount: numb
 
 export function buildModelPrompt(input: {
   prompt: string;
+  /**
+    * Prompt text actually sent to the model (e.g. after @file/@folder
+    * expansion). Falls back to the thinking-stripped `prompt` when omitted;
+    * `displayPrompt` always reflects what the user typed.
+    */
+  modelText?: string;
   referencedPaths: string[];
   hasImages: boolean;
 }): {
@@ -143,7 +150,7 @@ export function buildModelPrompt(input: {
     else displayPrompt = "";
   }
 
-  let base = text;
+  let base = input.modelText ?? text;
   if (!base) {
     if (refs.length > 0) base = DEFAULT_REFERENCE_PROMPT;
     else if (input.hasImages) base = DEFAULT_IMAGE_PROMPT;
@@ -223,6 +230,11 @@ export async function parseMessageRequest(
 
   const built = buildModelPrompt({
     prompt,
+    // @file/@folder in the user-typed web prompt expand against the session
+    // workspace before the model sees it (mainstream agent-CLI convention);
+    // the display prompt stays exactly as typed. Unreadable references stay
+    // literal so the agent's read tool remains the fallback.
+    modelText: await expandAtRefsText(prompt, workspace),
     referencedPaths,
     hasImages: images.length > 0,
   });

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Uniform `@path` reference expansion at every user-typed prompt boundary
+  (Claude Code `@file`/`@folder` / Gemini CLI at-mention convention). New
+  `src/at-refs.ts` shared expander: files are inlined as `[File: …]` blocks,
+  directories are listed as `[Directory: …]` entries, unreadable or
+  workspace-escaping references stay literal so the `read` tool remains the
+  fallback, and expansion is idempotent. Wired into the one-shot CLI prompt
+  (including detached goal/subagent workers), TUI mid-turn steering
+  (`/now`, Ctrl+Enter), the `/bg` task text, goal objectives (`/goal`,
+  `--goal`), and the server message API; the TUI composer tokenizer was
+  unified onto the same parser.
 - Persistent thread goals (Codex-style), opt-in via `MINI_AGENT_GOALS=1`
   across CLI, TUI, and Web server:
   - One goal per session: objective, status (`active`, `paused`, `blocked`,
@@ -37,12 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `/specdev <requirement>` runs a plan-mode clarification turn whose capture
     is tagged `kind: "spec"`; a turn that only asks clarifying questions (no
     `## 验收标准` section) saves nothing and says what a spec still needs.
-  - Bare `/specdev` executes the saved spec only after approval and refuses to
-    run without a bound coder model — the executor never falls back to the
-    planning model. `/specdev-model <provider/model> [base-url] [api-key]`
-    collects the Base URL, API key and thinking level in the TUI, binds the
-    result to the `coder` role without switching the planning model, and
-    resumes `/specdev`; `/model-role coder <profile>` can reuse a saved profile.
+  - Bare `/specdev` always asks which coder subagent model to use before any
+    spec or approval check, with options
+    for saved profiles, a newly configured model, the already bound coder, or
+    cancellation. It executes only after approval and refuses to run without a
+    coder model — the executor never falls back to the planning model.
+    `/specdev-model <provider/model> [base-url] [api-key]` collects the Base
+    URL, API key and thinking level in the TUI, binds the result to the `coder`
+    role without switching the planning model, and resumes the confirmed run.
     Coder rounds run under
     `bypass`, read-only reviewer rounds under `plan`, and the previous
     permission mode is restored in a `finally` on every exit path.

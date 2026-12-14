@@ -119,6 +119,10 @@ flowchart TB
 
 终端 TUI 是主要的交互客户端。HTTP 服务器把同一套智能体内核开放给程序化调用，详见 [HTTP 服务器](#http-服务器)。
 
+### 文件与文件夹引用
+
+所有界面都接受用户输入中的主流 `@path` 引用（与 Claude Code `@file`/`@folder`、Gemini CLI at-mention 约定一致）：模型看到提示词之前，客户端会先展开每个 `@path` —— 文件内容以内联的 `[File: …]` 代码块注入，目录则列出 `[Directory: …]` 条目。无法读取或逃出工作区的引用保持字面量不变，由 agent 的 `read` 工具兜底。展开是幂等的，覆盖所有用户输入边界：TUI 主提示词、回合中途转向（`/now`、Ctrl+Enter）、`/bg <task>`、目标 objectives（`/goal`、`--goal`）、一次性 CLI 提示词，以及服务器消息 API。
+
 ## 模型与扩展
 
 内置目录包含来自多个提供商的适配模型。在 TUI 中使用 `/model` 搜索并选择。你只需提供该提供商的 API 密钥；私有网关可通过模型提供商 API 或 `MINI_AGENT_MODELS` 添加。模型选择与自定义网关设置参见[提供商与模型](#提供商与模型)。
@@ -782,7 +786,7 @@ CLI 一次性运行接受 `--mode plan|bypass`（默认 `plan`）。原有的 `a
 `/specdev [<需求>]` 在保存计划存储之上增加逐条验收的执行循环，`/specdev-model` 用于配置它的专用 coder 模型。纯逻辑辅助函数位于 `src/requirement/`（提示词构建、验收标准解析、coder→review 轮次循环）；TUI 接线位于 `src/tui/requirement-commands.ts`。精确的 `/specdev run` 与 `/specdev continue` 仍作为执行别名；`/specdev` 后的其他文本都会视为需求本身。旧的 `/spec`、`/spec-run`、`/spec-continue` 命令不再被识别。
 
 1. **`/specdev <需求>`** 运行一个 plan 模式回合，提示词要求规划模型先澄清，再输出带 `## 需求` 和 `## 验收标准` 章节（每行一条可判定标准）的规格。捕获会标记 `kind: "spec"`；如果回合只提出了澄清问题——即回答中没有验收标准——则不保存任何内容，并提示说明规格还缺少什么。
-2. **裸 `/specdev`** 执行已保存且已批准的规格。若保存的计划仍是 pending 或 rejected，则拒绝开始新的运行；若没有绑定 coder 模型也拒绝启动。运行 `/specdev-model <provider/model> [base-url] [api-key]` 可配置专用 coder：TUI 会依次询问 Base URL、API Key 和思考等级，只把结果绑定到 `coder` 角色而不切换规划模型，然后自动继续 `/specdev`。也可以用 `/model-role coder <profile>` 复用已保存档案；执行者绝不回退到规划模型。每轮在 `bypass` 权限下运行 `coder` 子代理，在 `plan` 权限下运行只读的 `reviewer` 子代理；无论成功、失败还是取消，都在 `finally` 中恢复原权限模式。默认 `maxRounds = 2`，失败轮次只带未达标标准重试，最后报告剩余差距。差距续跑会根据保存状态自动恢复，但绝不会超出 `maxRounds`。
+2. **裸 `/specdev`** 无条件先弹出模型选择问题，再检查 spec 或审批状态。选项包括复用已保存档案、配置新的专用 coder、继续使用已绑定 coder，以及取消。选择新模型会打开 `/specdev-model <provider/model> [base-url] [api-key]`：TUI 依次询问 Base URL、API Key 和思考等级，只把结果绑定到 `coder` 角色而不切换规划模型，然后自动继续已确认的运行。若保存的计划仍是 pending 或 rejected，则拒绝开始新的运行；没有 coder 模型时也拒绝执行，绝不回退到规划模型。每轮在 `bypass` 权限下运行 `coder` 子代理，在 `plan` 权限下运行只读的 `reviewer` 子代理；无论成功、失败还是取消，都在 `finally` 中恢复原权限模式。默认 `maxRounds = 2`，失败轮次只带未达标标准重试，最后报告剩余差距。差距续跑会根据保存状态自动恢复，但绝不会超出 `maxRounds`。
 3. **结论写回**：逐条 PASS/FAIL 结论（含 reviewer 证据）会作为模型可见事件追加到主会话历史，让规划模型看到验收了什么。差距报告只列出未通过的标准；无法解析或不完整的结论按未通过处理，取消的运行不会保留旧结论。
 4. **进度持久化**：每次运行会把状态写入计划文档（`requirement.phase`、轮次预算、标准与判定）——执行中为 `running`，结束后为 `done`、`gap-report`、`cancelled` 或 `needs-coder-model`。`/plan-show` 会展示该块。缺少 coder 模型会记录 `needs-coder-model`，但不会覆盖已有 `gap-report` 续跑状态；再次绑定 coder 后，裸 `/specdev` 会从该差距报告继续。
 

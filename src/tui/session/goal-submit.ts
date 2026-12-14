@@ -19,6 +19,7 @@ import {
   type GoalFeatureConfig,
   type GoalSessionContext,
 } from "../../goal/index.ts";
+import { expandAtRefsText } from "../../at-refs.ts";
 import { loadGlobalGoalWorkerLimitFromEnv } from "../../runtime/limits.ts";
 import type { SubagentTaskRegistry } from "../../subagent/task-registry.ts";
 import type { TuiAction } from "../state.ts";
@@ -89,25 +90,33 @@ export async function handleGoalSubmit(
       return { kind: "handled" };
     }
 
-    const updated = command.kind === "clear"
+    // A new goal objective is user-typed text: expand @file/@folder
+    // references once, at set-time. The objective is persisted and re-injected
+    // into every turn through goal steering, so expanding it here keeps the
+    // stored goal model-ready (the expansion is idempotent, so later
+    // prompt boundaries see no @refs left to resolve).
+    const setCommand = command.kind === "set"
+      ? { ...command, objective: await expandAtRefsText(command.objective, deps.projectCwd) }
+      : command;
+    const updated = setCommand.kind === "clear"
       ? await goalSession.manager.setFromUser({ clear: true })
-      : command.kind === "set"
+      : setCommand.kind === "set"
         ? await goalSession.manager.setFromUser({
-            objective: command.objective,
-            ...(command.tokenBudget !== undefined ? { tokenBudget: command.tokenBudget } : {}),
+            objective: setCommand.objective,
+            ...(setCommand.tokenBudget !== undefined ? { tokenBudget: setCommand.tokenBudget } : {}),
           })
-        : await goalSession.manager.setFromUser({ status: command.status });
+        : await goalSession.manager.setFromUser({ status: setCommand.status });
     notice(deps, "Goal", goalNotice(updated));
 
     // `--bg`: hand the goal to a detached worker in an isolated worktree
     // (bypass permissions). The foreground stays free; the session mutex keeps
     // this loop from double-steering the same goal.
-    if (command.kind === "set" && command.background && updated) {
+    if (setCommand.kind === "set" && setCommand.background && updated) {
       try {
         const launch = await launchBackgroundGoal({
           cwd: deps.projectCwd,
           ownerSessionId: deps.conversationId(),
-          objective: command.objective,
+          objective: setCommand.objective,
           registry: deps.registry,
           store: goalSession.store,
           concurrencyLimit: loadGlobalGoalWorkerLimitFromEnv(),
@@ -122,8 +131,8 @@ export async function handleGoalSubmit(
     // Kick off execution right away: `setFromUser` has already armed the
     // "created"/"edited" steering intent, so the first model call sees the
     // goal context and goalRuntime drives automatic continuations.
-    if (command.kind === "set" && updated) {
-      return { kind: "kickoff", prompt: kickoffPromptFor(command) };
+    if (setCommand.kind === "set" && updated) {
+      return { kind: "kickoff", prompt: kickoffPromptFor(setCommand) };
     }
   } catch (error) {
     notice(deps, "Goal", errorText(error));

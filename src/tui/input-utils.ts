@@ -1,3 +1,5 @@
+import { isTokenStart, takeAtPath } from "../at-refs.ts";
+
 /** Strip terminal control chars while keeping newlines, tabs, and Unicode text. */
 export function sanitizeInput(value: string): string {
   return value
@@ -10,9 +12,6 @@ export type FileAcTrigger = {
   fragment: string;
   replaceFn: (chosen: string) => string;
 };
-
-/** Path atom: letters (incl. CJK), digits, and common filename punctuation. */
-const PATH_ATOM_RE = /[\p{L}\p{N}._/\\()+\-]+/uy;
 
 export function extractFileAcTrigger(input: string): FileAcTrigger | null {
   const atTrigger = extractAtFileAcTrigger(input);
@@ -54,16 +53,7 @@ export function extractBareFileAcTrigger(input: string): FileAcTrigger | null {
 }
 
 /** Collect every @path token; skip email-like word@word. */
-export function parseAtRefs(input: string): string[] {
-  const refs: string[] = [];
-  for (let i = 0; i < input.length; i++) {
-    if (input[i] !== "@" || !isTokenStart(input, i)) continue;
-    const path = takeAtPath(input, i + 1);
-    if (path) refs.push(path);
-    i += path.length;
-  }
-  return refs;
-}
+export { parseAtRefs } from "../at-refs.ts";
 
 export type AcMode =
   | "command"
@@ -160,39 +150,3 @@ function extractAtFileAcTrigger(input: string): FileAcTrigger | null {
   return null;
 }
 
-function isTokenStart(input: string, index: number): boolean {
-  return index === 0 || /\s/.test(input[index - 1]!);
-}
-
-/** Read one @ref: first atom, then space-separated pieces that still look like a path. */
-function takeAtPath(input: string, start: number): string {
-  const first = matchPathAtom(input, start);
-  if (!first) return "";
-  let end = start + first.length;
-
-  while (end < input.length && isSpace(input[end]!)) {
-    let next = end + 1;
-    while (next < input.length && isSpace(input[next]!)) next++;
-    const atom = matchPathAtom(input, next);
-    if (!atom || !isPathContinuation(atom)) break;
-    end = next + atom.length;
-  }
-
-  return input.slice(start, end);
-}
-
-function matchPathAtom(input: string, start: number): string {
-  if (start >= input.length) return "";
-  PATH_ATOM_RE.lastIndex = start;
-  const match = PATH_ATOM_RE.exec(input);
-  return match && match.index === start ? match[0] : "";
-}
-
-/** Continue after a space only for filename-like pieces, not English words. */
-function isPathContinuation(atom: string): boolean {
-  return /[./\\()+]|\P{ASCII}/u.test(atom);
-}
-
-function isSpace(ch: string): boolean {
-  return ch === " " || ch === "\t";
-}

@@ -66,6 +66,8 @@ export type StatusLineInput = {
   /** Compact goal status segment, for example `Goal 12K/50K`. */
   goalStatus?: string;
   cacheReadTokens?: number;
+  /** Tokens written to the prompt cache this turn (cache miss/write). */
+  cacheWriteTokens?: number;
   promptTokens?: number;
   /** Total row budget. Optional segments are dropped when the row would not fit. */
   width?: number;
@@ -228,11 +230,31 @@ export function buildStatusSegments(input: StatusLineInput): StatusSegment[] {
     ? { role: "context", text: contextUsage, color: C.muted, dim: true }
     : undefined;
 
-  const cacheLabel = input.cacheReadTokens !== undefined && input.cacheReadTokens > 0
-    ? input.promptTokens !== undefined && input.promptTokens > 0
-      ? `Cache ${Math.round((input.cacheReadTokens / input.promptTokens) * 100)}% (${formatTokenCount(input.cacheReadTokens)})`
-      : `Cache ${formatTokenCount(input.cacheReadTokens)}`
+  // Calibration invariant: only render a Cache readout when numerator and
+  // denominator are paired (both present and positive). Without a prompt
+  // count the percentage would be wrong and a bare token count would show a
+  // stale numerator from a different turn. The percentage is clamped to
+  // 0-100 because OpenAI-compatible gateways have been seen to report
+  // cached_tokens larger than prompt_tokens.
+  const cacheReadTokens = input.cacheReadTokens !== undefined && input.cacheReadTokens > 0
+    ? input.cacheReadTokens
     : undefined;
+  const cacheWriteTokens = input.cacheWriteTokens !== undefined && input.cacheWriteTokens > 0
+    ? input.cacheWriteTokens
+    : undefined;
+  const cacheHitRate = cacheReadTokens !== undefined
+    && input.promptTokens !== undefined
+    && input.promptTokens > 0
+    ? Math.min(100, Math.max(0, Math.round((cacheReadTokens / input.promptTokens) * 100)))
+    : undefined;
+  // A read hit renders as a percentage. A write-only turn (the first turn of
+  // a session, or a re-write after invalidation) has no hit rate yet; showing
+  // its write volume distinguishes "cache is warming" from "cache is off".
+  const cacheLabel = cacheHitRate !== undefined && cacheReadTokens !== undefined
+    ? `Cache ${cacheHitRate}% (${formatTokenCount(cacheReadTokens)})`
+    : cacheReadTokens === undefined && cacheWriteTokens !== undefined
+      ? `Cache W ${formatTokenCount(cacheWriteTokens)}`
+      : undefined;
   const showCache = Boolean(cacheLabel) && (input.width === undefined || input.width >= STATUS_CACHE_MIN_WIDTH);
 
   const normalizedThinking = thinkingLevelLabel(String(input.thinkingLevel ?? ""));

@@ -63,6 +63,7 @@ export type PendingModeRequestState = {
 export type PendingQuestionState = {
   question: string;
   options?: string[];
+  actions?: string[];
   multiSelect?: boolean;
   reason?: string;
   /** Highlighted option index; unused for free-form questions. */
@@ -194,6 +195,8 @@ export type TuiState = {
   contextTokens: number;
   /** Cache hit tokens from last assistant response. */
   cacheReadTokens?: number;
+  /** Cache write tokens from last assistant response. */
+  cacheWriteTokens?: number;
   /** Pending images attached via /image command. */
   pendingImages: ImageAttachment[];
   /** Global default for how thinking blocks are shown. */

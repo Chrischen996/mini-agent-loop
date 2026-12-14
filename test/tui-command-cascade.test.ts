@@ -269,14 +269,12 @@ describe("runCommandCascade", () => {
     }
   });
 
-  it("executes a bare /specdev from the saved state (fresh run without a gap report)", async () => {
-    // A bound coder model lets the execute path reach the plan document; the
-    // harness has none, so the missing-spec notice is the observable outcome.
+  it("executes a confirmed /specdev when nothing is saved", async () => {
     const h = await makeHarness({
       localRoleLlmConfigsRef: { current: { coder: {} } as never },
     });
     try {
-      const result = await runCommandCascade(h.ctx, "/specdev");
+      const result = await runCommandCascade(h.ctx, "/specdev-confirm");
       assert.equal(result.handled, true);
       assert.equal(h.ctx.planCaptureRef.current, null);
       const notice = h.notices().find((entry) => entry.title === "Spec");
@@ -286,7 +284,22 @@ describe("runCommandCascade", () => {
     }
   });
 
-  it("stops a bare /specdev with a coder-model hint instead of falling back to the current model", async () => {
+  it("asks for the coder model even when no spec is saved", async () => {
+    const h = await makeHarness();
+    try {
+      const result = await runCommandCascade(h.ctx, "/specdev");
+      assert.equal(result.handled, true);
+      const question = h.actions.flatMap((action) =>
+        action.type === "LOOP_EVENT" && action.event.type === "user_question" ? [action.event] : [],
+      )[0];
+      assert.ok(question);
+      assert.match(question!.question, /Which development subagent model/);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("asks which coder subagent model a bare /specdev should use", async () => {
     const { mkdtemp } = await import("node:fs/promises");
     const planCwd = await mkdtemp(path.join(tmpdir(), "mini-agent-cascade-specdev-nocoder-"));
     await createAndSavePlan(
@@ -304,9 +317,13 @@ describe("runCommandCascade", () => {
       const result = await runCommandCascade(h.ctx, "/specdev");
       assert.equal(result.handled, true);
       assert.equal(toolCalls, 0);
-      const notice = h.notices().find((entry) => entry.title === "Spec coder model required");
-      assert.match(notice?.text ?? "", /\/specdev-model/);
-      assert.equal(h.input(), "/specdev-model ");
+      const question = h.actions.flatMap((action) =>
+        action.type === "LOOP_EVENT" && action.event.type === "user_question" ? [action.event] : [],
+      )[0];
+      assert.ok(question);
+      assert.match(question!.question, /Which development subagent model/);
+      assert.ok(question!.options?.includes("Configure a new dedicated coder model (Base URL, API key, thinking level)"));
+      assert.ok(question!.options?.includes("Cancel /specdev"));
     } finally {
       await h.cleanup();
       await rm(planCwd, { recursive: true, force: true });
@@ -346,6 +363,38 @@ describe("runCommandCascade", () => {
     }
   });
 
+  it("also asks before reusing an already bound coder model", async () => {
+    const { mkdtemp } = await import("node:fs/promises");
+    const planCwd = await mkdtemp(path.join(tmpdir(), "mini-agent-cascade-specdev-bound-"));
+    await createAndSavePlan(
+      planCwd,
+      "ship it",
+      "## 验收标准\n- [ ] writes src/a.ts",
+      { autoApprove: true, approvedBy: "test" },
+    );
+    let toolCalls = 0;
+    const h = await makeHarness({
+      cwd: planCwd,
+      localRoleLlmConfigsRef: { current: { coder: makeLlmConfig({ apiKey: "k", baseUrl: "http://localhost/v1", model: "coder-faux" }) } },
+      runDirectToolRef: async () => {
+        toolCalls += 1;
+        return { result: { content: "ok", isError: false } };
+      },
+    });
+    try {
+      await runCommandCascade(h.ctx, "/specdev");
+      assert.equal(toolCalls, 0, "the question must be answered before execution");
+      const question = h.actions.flatMap((action) =>
+        action.type === "LOOP_EVENT" && action.event.type === "user_question" ? [action.event] : [],
+      )[0];
+      assert.ok(question?.options?.includes("Continue with the already bound coder model"));
+      assert.ok(question?.actions?.includes("/specdev-confirm"));
+    } finally {
+      await h.cleanup();
+      await rm(planCwd, { recursive: true, force: true });
+    }
+  });
+
   it("shows usage for a bare /specdev-model command", async () => {
     const h = await makeHarness();
     try {
@@ -380,11 +429,14 @@ describe("runCommandCascade", () => {
       },
     });
     try {
-      const first = runCommandCascade(h.ctx, "/specdev");
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      assert.equal(h.ctx.foregroundCommandRunningRef.current, true);
+      const first = runCommandCascade(h.ctx, "/specdev-confirm");
+      for (let attempt = 0; attempt < 50 && toolCalls === 0; attempt += 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 1));
+      }
+      assert.ok(toolCalls > 0, "the first spec run reached the coder before the second submit");
       const second = await runCommandCascade(h.ctx, "/specdev");
-      assert.deepEqual(second, { handled: true, ownsForegroundCommand: true });
+      assert.equal(second.handled, true);
+      assert.ok(second.handled && "ownsForegroundCommand" in second && second.ownsForegroundCommand);
       release();
       await first;
       assert.equal(h.ctx.foregroundCommandRunningRef.current, false);
@@ -392,6 +444,7 @@ describe("runCommandCascade", () => {
     } finally {
       release();
       await h.cleanup();
+      await rm(planCwd, { recursive: true, force: true });
     }
   });
 

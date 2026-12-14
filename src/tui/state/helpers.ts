@@ -119,6 +119,7 @@ export function createInitialState(modelName: string, layoutMode: TuiLayoutMode 
     usedTokens: 0,
     contextTokens: 0,
     cacheReadTokens: undefined,
+    cacheWriteTokens: undefined,
     thinkingMode: "summary",
     permissionMode: "plan",
     pendingPermission: undefined,

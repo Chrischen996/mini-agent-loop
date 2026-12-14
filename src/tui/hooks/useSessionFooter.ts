@@ -128,6 +128,7 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
       goalStatus: o.goalStatus,
       thinkingLevel: o.llm.thinkingLevel ?? (o.llm.reasoning ? "medium" : "off"),
       cacheReadTokens: o.state.cacheReadTokens,
+      cacheWriteTokens: o.state.cacheWriteTokens,
     },
     panels: {
       tasksPaneOpen: o.tasksPaneOpen,

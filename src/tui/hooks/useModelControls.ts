@@ -72,7 +72,7 @@ export function useModelControls(options: UseModelControlsOptions) {
       localRoleLlmConfigsRef.current = { ...localRoleLlmConfigsRef.current, [role]: config };
     },
     submitSpecdev: () => {
-      void submitRef.current("/specdev").catch(() => undefined);
+      void submitRef.current("/specdev-confirm").catch(() => undefined);
     },
     persistSession: persistSessionSnapshot,
   }), [

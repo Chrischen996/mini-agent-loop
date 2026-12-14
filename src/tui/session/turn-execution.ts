@@ -37,6 +37,7 @@ import {
 import { isBackgroundGoalActive, type GoalSessionContext } from "../../goal/index.ts";
 import { isTuiFeatureEnabled } from "../execution-policy.ts";
 import { steeringDisplayText } from "../steering-queue.ts";
+import { expandAtRefsText } from "../../at-refs.ts";
 import { completionMailbox, renderCompletionMessage } from "../../session/completion-mailbox.ts";
 import { finalizeExecCapture, finalizePlanCapture, type PlanOverrideResult } from "../plan-commands.ts";
 import type { PlanCapture } from "../requirement-commands.ts";
@@ -319,9 +320,7 @@ export async function runSessionTurn(
   };
 
   try {
-    let currentUserContent = planTurnOverride
-      ? prompt
-      : await resolveAtRefsRef(prompt, permissionTurn);
+    let currentUserContent = await resolveAtRefsRef(prompt, permissionTurn);
     if (imageParts.length > 0) {
       const contentParts = typeof currentUserContent === "string"
         ? [{ type: "text" as const, text: currentUserContent }]
@@ -376,17 +375,34 @@ export async function runSessionTurn(
           ...((takeSteeringMessages || conversationId)
             ? {
                 getPendingUserMessages: async () => {
+                  // User-typed steering payloads (Ctrl+Enter, `/now`) expand
+                  // @file/@folder references like the main prompt does, so a
+                  // follow-up mid-turn works identically to a fresh turn.
+                  const steerRaw = takeSteeringMessages?.() ?? [];
+                  const steerExpanded = await Promise.all(
+                    steerRaw.map((message) => expandAtRefsText(message, cwd)),
+                  );
+                  const completionMessages = completionMailbox.take(conversationId).map(renderCompletionMessage);
                   const messages = [
-                    ...completionMailbox.take(conversationId).map(renderCompletionMessage),
-                    ...(takeSteeringMessages?.() ?? []),
+                    ...completionMessages,
+                    ...steerExpanded,
                   ];
-                  for (const message of messages) {
+                  for (const message of completionMessages) {
                     dispatch({
                       type: "STEER_MESSAGE",
                       text: message,
                       displayText: steeringDisplayText(message),
                     });
                   }
+                  steerRaw.forEach((raw, index) => {
+                    dispatch({
+                      type: "STEER_MESSAGE",
+                      text: steerExpanded[index]!,
+                      // The transcript shows what the user typed; the model
+                      // receives the expanded content.
+                      displayText: steeringDisplayText(raw),
+                    });
+                  });
                   return messages;
                 },
               }

@@ -119,7 +119,7 @@ export const SLASH_COMMANDS: CommandDef[] = [
 ];
 
 /** Aliases and internal spellings that are handled but not advertised. */
-const UNLISTED_COMMAND_NAMES = new Set(["?", "sh", "plan-edit", "plan-set-file", "plan-force"]);
+const UNLISTED_COMMAND_NAMES = new Set(["?", "sh", "plan-edit", "plan-set-file", "plan-force", "specdev-confirm"]);
 
 export const KNOWN_SLASH_COMMAND_NAMES: ReadonlySet<string> = new Set([
   ...SLASH_COMMANDS.map((command) => command.name),

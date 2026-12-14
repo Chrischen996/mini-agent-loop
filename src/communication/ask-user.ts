@@ -33,6 +33,8 @@ export type AskUserQuestion = {
   question: string;
   /** Optional structured choices; empty means free-form. */
   options?: string[];
+  /** Commands to submit for each option instead of a model-visible answer. */
+  actions?: string[];
   /** Allow more than one option to be selected. */
   multiSelect?: boolean;
   /** Why the model needs the answer, shown as secondary text. */
@@ -105,6 +107,7 @@ export function toPersistedQuestion(
   return {
     question: question.question,
     ...(question.options && question.options.length > 0 ? { options: question.options } : {}),
+    ...(question.actions && question.actions.length > 0 ? { actions: question.actions } : {}),
     ...(question.multiSelect ? { multiSelect: true } : {}),
     ...(question.reason ? { reason: question.reason } : {}),
   };

@@ -78,6 +78,49 @@ it("select decision toggles an option through the reducer action", async () => {
   }
 });
 
+it("action decisions run local cascade commands instead of submitting model text", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({
+      question: "Which coder?",
+      options: ["Use saved: alpha", "Configure dedicated coder", "Cancel"],
+      actions: ["/model-role coder alpha\n/specdev-confirm", "/specdev-model ", ""],
+    }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "answer", index: 0 });
+    for (let attempt = 0; attempt < 20 && harness.submitted.length < 2; attempt += 1) await settle();
+    assert.deepEqual(harness.submitted, ["/model-role coder alpha", "/specdev-confirm"]);
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("an empty action cancels without submitting a model prompt", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({
+      question: "Which coder?",
+      options: ["Cancel"],
+      actions: [""],
+    }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "answer", index: 0 });
+    await settle();
+    assert.deepEqual(harness.actions, [{ type: "CLEAR_QUESTION" }]);
+    assert.deepEqual(harness.submitted, []);
+  } finally {
+    view.cleanup();
+  }
+});
+
 it("dismiss clears the question and adds a notice", async () => {
   const harness: Harness = { actions: [], submitted: [], pendingQuestion: question() };
   const { view, resolve } = mountQuestion(harness);

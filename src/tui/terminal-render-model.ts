@@ -290,6 +290,7 @@ export function buildTerminalRenderLines(
       queuedCount: options.queuedCount,
       mcpStatus: options.mcpStatus,
       cacheReadTokens: state.cacheReadTokens,
+      cacheWriteTokens: state.cacheWriteTokens,
       promptTokens: state.contextTokens,
       width,
     });

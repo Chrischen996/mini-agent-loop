@@ -143,6 +143,19 @@ model turn.
 The Terminal TUI is the primary interactive client. The HTTP server exposes the
 same agent loop for programmatic use; see [HTTP Server](#http-server).
 
+### File and folder references
+
+Every interface accepts mainstream `@path` references in user-typed prompt
+text, following the Claude Code `@file`/`@folder` and Gemini CLI at-mention
+conventions: before the model sees the prompt, the client expands each
+`@path` — file contents are inlined in a `[File: …]` block, directories
+are listed as `[Directory: …]` entries. References that cannot be read or
+escape the workspace stay literal in the text so the agent's `read` tool
+remains the fallback. Expansion is idempotent and applies at every
+user-typed boundary: the TUI prompt, mid-turn steering (`/now`,
+Ctrl+Enter), `/bg <task>`, goal objectives (`/goal`, `--goal`), the
+one-shot CLI prompt, and the server message API.
+
 ## Models and Extensions
 
 The built-in catalog includes adapted models from multiple providers. In the
@@ -1295,15 +1308,16 @@ text after `/specdev` is treated as the requirement. The old `/spec`,
    tagged `kind: "spec"`; if the turn only asked clarifying questions — that
    is, the answer contains no acceptance criteria — nothing is saved and the
    notice explains what a spec still needs.
-2. **Bare `/specdev`** executes the saved spec if it is approved. It refuses to
-   start a fresh run when the saved plan is still pending or rejected, and it
-   refuses to start when no coder model is bound. Run
-   `/specdev-model <provider/model> [base-url] [api-key]` to configure a
-   dedicated coder: the TUI asks for the Base URL, API key and thinking level,
-   binds the result to the `coder` role without switching the planning model,
-   and resumes `/specdev` automatically. A saved profile can also be reused
-   with `/model-role coder <profile>`; the executor never falls back to the
-   planning model. Each round runs the `coder` sub-agent under `bypass`
+2. **Bare `/specdev`** always opens a model-choice question first, before any
+   spec or approval check. The choices list saved profiles, configuring a new dedicated
+   coder, continuing with an already bound coder, and cancelling. Choosing a new
+   model opens `/specdev-model <provider/model> [base-url] [api-key]`: the TUI
+   asks for the Base URL, API key and thinking level, binds the result to the
+   `coder` role without switching the planning model, and resumes the confirmed
+   run automatically. It refuses to start a fresh run when the saved plan is
+   still pending or rejected, and it refuses to execute without a coder model;
+   the executor never falls back to the planning model. Each round runs the
+   `coder` sub-agent under `bypass`
    permissions and the read-only `reviewer` sub-agent under `plan` permissions;
    the previous permission mode is restored in a `finally`, on success, failure
    and cancellation alike. With default `maxRounds = 2`, a failing round retries

@@ -58,6 +58,18 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
         dispatch({ type: "CLEAR_QUESTION" });
         return;
       }
+      const hasAction = pending.actions !== undefined && chosen < pending.actions.length;
+      if (hasAction) {
+        const action = pending.actions![chosen]!;
+        dispatch({ type: "CLEAR_QUESTION" });
+        const commands = action.split("\n").map((command) => command.trim()).filter(Boolean);
+        void (async () => {
+          for (const command of commands) {
+            await handleSubmitRef.current(command);
+          }
+        })();
+        return;
+      }
       const answer = formatAskUserAnswer(
         { question: pending.question, options: questionOptions, multiSelect: pending.multiSelect },
         pending.multiSelect && pending.selected.length > 0 ? pending.selected : [chosen],

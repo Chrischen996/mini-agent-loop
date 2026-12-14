@@ -71,6 +71,7 @@ export type SessionFooterProps = {
     goalStatus: string | undefined;
     thinkingLevel: ModelThinkingLevel;
     cacheReadTokens: number | undefined;
+    cacheWriteTokens: number | undefined;
   };
 
   panels: {
@@ -176,6 +177,7 @@ export function SessionFooter({
         permissionMode={state.permissionMode}
         thinkingLevel={status.thinkingLevel}
         cacheReadTokens={status.cacheReadTokens}
+        cacheWriteTokens={status.cacheWriteTokens}
         promptTokens={state.contextTokens}
       />
 

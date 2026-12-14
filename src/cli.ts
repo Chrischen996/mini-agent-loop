@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { imagePart, textPart } from "./content.ts";
 import type { ImageMimeType } from "./types.ts";
+import { expandAtRefsText } from "./at-refs.ts";
 import { loadLlmConfigFromEnv, switchLlmModel } from "./llm/index.ts";
 import { MaxTurnsExceededError, RunStoppedError, previewContent, runAgentLoop, type AgentRuntimeRef, type LoopEvent } from "./loop.ts";
 import { loadInstructionBundle } from "./agents-md.ts";
@@ -418,8 +419,13 @@ async function main(): Promise<void> {
   // `--goal <objective>` with no positional prompt uses the objective as the
   // turn prompt, so setting a goal starts work immediately (same semantics as
   // the TUI's `/goal <objective>`). An explicit prompt still wins.
-  const prompt = thinking.prompt || parsed.goal?.objective || "";
+  // @file/@folder references in user-typed text are expanded client-side
+  // before the model sees the prompt (Claude Code / Gemini CLI convention);
+  // unreadable references stay literal so the agent's read tool is the
+  // fallback. Detached goal/subagent workers re-enter here through
+  // `workerRecord.task`, so their objectives expand too.
   const cwd = process.cwd();
+  const prompt = await expandAtRefsText(thinking.prompt || parsed.goal?.objective || "", cwd);
   const discoveredSkills = await discoverWorkspaceSkills(cwd);
   let activeSkillNames = loadSkillNamesFromEnv();
   if (discoveredSkills.skills.length > 0) {
@@ -693,7 +699,12 @@ async function main(): Promise<void> {
       }
       const updated = await goalSession.manager.setFromUser({
         ...(goalIntent.clear ? { clear: true } : {}),
-        ...(goalIntent.objective !== undefined ? { objective: goalIntent.objective } : {}),
+        // Goal objectives are user-typed text: expand @file/@folder references
+        // once, at set-time, so the persisted goal is model-ready on every
+        // turn the steering re-injects it.
+        ...(goalIntent.objective !== undefined
+          ? { objective: await expandAtRefsText(goalIntent.objective, cwd) }
+          : {}),
         ...(status ? { status } : {}),
         ...(goalIntent.tokenBudget !== undefined ? { tokenBudget: goalIntent.tokenBudget } : {}),
       });

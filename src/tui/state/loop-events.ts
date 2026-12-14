@@ -153,8 +153,29 @@ export function reduceLoopEvent(
           .sort((a, b) => a - b);
         const focusedMessageIndex = remapMessageIndex(state.focusedMessageIndex);
         const usedTokens = event.usage?.totalTokens ?? state.usedTokens;
-        const contextTokens = event.usage?.promptTokens ?? state.contextTokens;
-        const cacheReadTokens = event.usage?.cacheReadTokens ?? state.cacheReadTokens;
+        // A usage payload with promptTokens === 0 carries no context
+        // measurement; keep the previous reading instead of zeroing the
+        // Context segment.
+        const hasPromptUsage = event.usage?.promptTokens !== undefined && event.usage.promptTokens > 0;
+        const contextTokens = hasPromptUsage ? event.usage!.promptTokens : state.contextTokens;
+        // Calibration invariant: numerator and denominator in the status
+        // line must come from the SAME turn's usage. When this usage carries
+        // a prompt count but no cache fields (a cache-miss turn), the stale
+        // numerator from the previous turn must be dropped instead of being
+        // paired with the new denominator. A cache payload without a prompt
+        // count cannot be paired either, so it is dropped rather than paired
+        // with an older denominator.
+        const hasCacheUsage = event.usage?.cacheReadTokens !== undefined || event.usage?.cacheWriteTokens !== undefined;
+        const cacheReadTokens = hasPromptUsage
+          ? event.usage?.cacheReadTokens
+          : hasCacheUsage
+            ? undefined
+            : (event.usage?.cacheReadTokens ?? state.cacheReadTokens);
+        const cacheWriteTokens = hasPromptUsage
+          ? event.usage?.cacheWriteTokens
+          : hasCacheUsage
+            ? undefined
+            : (event.usage?.cacheWriteTokens ?? state.cacheWriteTokens);
         const baseNext: TuiState = {
           ...state,
           messages: newMessages,
@@ -188,6 +209,7 @@ export function reduceLoopEvent(
           taskTokens: state.taskTokens + (event.usage?.totalTokens ?? 0),
           contextTokens,
           cacheReadTokens,
+          cacheWriteTokens,
         };
         return pruneTranscriptAndDictionaries(baseNext);
       }
@@ -312,6 +334,10 @@ export function reduceLoopEvent(
           ...state,
           messages,
           contextTokens: event.afterTokens,
+          // The old numerator is paired against a compacted context now; the
+          // hit rate is meaningless until the next real usage arrives.
+          cacheReadTokens: undefined,
+          cacheWriteTokens: undefined,
           contextCompactions: [...state.contextCompactions, compaction],
           status: `Context compacted ${event.beforeTokens} → ${event.afterTokens} tokens`,
         };
@@ -509,6 +535,7 @@ export function reduceLoopEvent(
           pendingQuestion: {
             question: event.question,
             ...(event.options ? { options: event.options } : {}),
+            ...(event.actions ? { actions: event.actions } : {}),
             ...(event.multiSelect ? { multiSelect: true } : {}),
             ...(event.reason ? { reason: event.reason } : {}),
             cursor: 0,

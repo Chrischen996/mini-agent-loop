@@ -15,6 +15,7 @@ import { watch, type FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveWorkspacePath } from "../workspace.ts";
+import { expandAtRefsText } from "../at-refs.ts";
 import { parseCron, nextCronFire, type CronSchedule } from "./cron.ts";
 import { TriggerStore } from "./store.ts";
 import {
@@ -100,13 +101,18 @@ export class TriggerManager extends EventEmitter {
     await this.initialize();
     const prompt = input.prompt?.trim();
     if (!prompt) throw new Error("prompt is required");
+    // Trigger prompts are user-typed and persist until every fire injects
+    // them into a model turn, so @file/@folder references expand once, at
+    // creation, against the trigger's target workspace.
+    const cwd = input.cwd ? await triggerTargetCwd(this.projectCwd, input.cwd) : this.projectCwd;
+    const expandedPrompt = await expandAtRefsText(prompt, cwd);
     const id = this.store.newId();
     const now = new Date().toISOString();
     const definition: TriggerDefinition = {
       id,
       kind: input.kind,
       name: input.name?.trim() || defaultName(input),
-      prompt,
+      prompt: expandedPrompt,
       enabled: true,
       createdAt: now,
       updatedAt: now,
@@ -338,6 +344,12 @@ function defaultName(input: CreateTriggerInput): string {
   if (input.kind === "interval") return `every ${input.intervalSeconds}s`;
   if (input.kind === "file-watch") return `watch ${input.watchPath ?? "?"}`;
   return "webhook trigger";
+}
+
+/** Resolve a trigger's `cwd` against the project root; fall back on failure. */
+async function triggerTargetCwd(projectCwd: string, raw: string): Promise<string> {
+  const resolved = await resolveWorkspacePath(projectCwd, raw);
+  return resolved.ok ? resolved.realTarget : projectCwd;
 }
 
 /** Data-root helper so every entry point resolves the same directory. */

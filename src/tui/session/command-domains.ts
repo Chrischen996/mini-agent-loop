@@ -46,6 +46,7 @@ import { loadPlanDocument } from "../../plan/index.ts";
 import { parseRequirementCommand, runSpecCommand } from "../requirement-commands.ts";
 import { runSpecContinueCommand } from "../requirement-continue.ts";
 import { applyTheme, persistThemeName, formatThemeListText, activeThemeName } from "../theme.ts";
+import { expandAtRefsText } from "../../at-refs.ts";
 
 /** Re-exported so command-cascade.ts keeps its existing public surface. */
 export { HANDLED } from "./command-cascade.ts";
@@ -54,6 +55,15 @@ type CascadeHandler = (
   ctx: CommandCascadeContext,
   trimmed: string,
 ) => Promise<CascadeResult | undefined>;
+
+/**
+ * `/bg` task text is user-typed: expand @file/@folder references with the
+ * same shared core expander as every other prompt boundary, so a
+ * `/bg investigate @src/foo` starts with the content inline.
+ */
+async function expandCommandAtRefs(text: string, ctx: CommandCascadeContext): Promise<string> {
+  return expandAtRefsText(text, ctx.cwd);
+}
 
 /**
  * Session lifecycle: foreign-transcript import, CLI resume, and the session
@@ -113,7 +123,7 @@ export const handleBackgroundCommands: CascadeHandler = async (ctx, trimmed) => 
       dispatch({ type: "ADD_NOTICE", title: "Background task", text: "Background sub-agents are unavailable in this session." });
       return { handled: true };
     }
-    const outcome = await launchBackgroundTask(backgroundSubagent.task);
+    const outcome = await launchBackgroundTask(await expandCommandAtRefs(backgroundSubagent.task, ctx));
     if (outcome.error) {
       dispatch({ type: "ADD_NOTICE", title: "Background task failed", text: outcome.error });
     } else {
@@ -492,7 +502,8 @@ export async function handlePlanAndModelCommands(
       },
     };
   }
-  if (requirementCommand?.kind === "execute") {
+  const specdevConfirmed = /^\/specdev-confirm$/i.test(trimmed);
+  if (requirementCommand?.kind === "execute" || specdevConfirmed) {
     if (ctx.foregroundCommandRunningRef.current) {
       setInput("");
       return {
@@ -500,7 +511,6 @@ export async function handlePlanAndModelCommands(
         planTurnOverride: null,
       };
     }
-    ctx.foregroundCommandRunningRef.current = true;
     setInput("");
     // Fresh run or gap continuation is a property of the saved state.
     try {
@@ -511,6 +521,38 @@ export async function handlePlanAndModelCommands(
         current = null;
       }
       const phase = current?.requirement?.phase;
+      if (!specdevConfirmed) {
+        ctx.foregroundCommandRunningRef.current = true;
+        let profileNames: string[] = [];
+        try {
+          const profiles = await loadProfileStore();
+          profileNames = Object.keys(profiles.profiles).sort();
+        } catch {
+          profileNames = [];
+        }
+        const options = profileNames.map((name) => `Use saved model: ${name}`);
+        options.push("Configure a new dedicated coder model (Base URL, API key, thinking level)");
+        if (localRoleLlmConfigsRef.current.coder) {
+          options.push("Continue with the already bound coder model");
+        }
+        options.push("Cancel /specdev");
+        const actions = profileNames.map((name) => `/model-role coder ${name}\n/specdev-confirm`);
+        actions.push("/specdev-model ");
+        if (localRoleLlmConfigsRef.current.coder) actions.push("/specdev-confirm");
+        actions.push("");
+        dispatch({
+          type: "LOOP_EVENT",
+          event: {
+            type: "user_question",
+            question: "Which development subagent model should /specdev use?",
+            options,
+            actions,
+            reason: "Select a coder subagent model before executing the approved spec.",
+          },
+        });
+        return { handled: { handled: true }, planTurnOverride: null };
+      }
+      ctx.foregroundCommandRunningRef.current = true;
       const execDeps = {
         cwd: ctx.cwd,
         dispatch,
@@ -521,19 +563,6 @@ export async function handlePlanAndModelCommands(
         runDirectToolRef,
         persistSessionSnapshot,
       };
-      if (current && !localRoleLlmConfigsRef.current.coder &&
-        (current.status === "approved" || phase === "gap-report")) {
-        setInput("/specdev-model ");
-        dispatch({
-          type: "ADD_NOTICE",
-          title: "Spec coder model required",
-          text: [
-            "Bare /specdev needs a dedicated coder model.",
-            "Enter `/specdev-model <provider/model> [base-url] [api-key]`; the form will ask for the base URL, API key and thinking level, then continue the spec run automatically.",
-          ].join("\n"),
-        });
-        return { handled: { handled: true }, planTurnOverride: null };
-      }
       if (phase === "gap-report") {
         await runSpecContinueCommand(execDeps);
       } else {

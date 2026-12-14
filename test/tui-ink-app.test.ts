@@ -18,6 +18,7 @@ import { createBashTool } from "../src/tools/bash.ts";
 import { createTodoWriteTool } from "../src/tools/todo-write.ts";
 import type { Tool } from "../src/tools/types.ts";
 import { saveProfile } from "../src/profile-store.ts";
+import { createAndSavePlan } from "../src/plan/index.ts";
 
 let render: typeof import("ink-testing-library").render | undefined;
 try {
@@ -148,6 +149,25 @@ describe("the single Ink terminal", () => {
     view.stdin.write("\r");
     await waitForRender();
   }
+
+  it("asks which coder subagent model bare /specdev should use", async () => {
+    await createAndSavePlan(
+      cwd,
+      "ship it",
+      "## 验收标准\n- [ ] writes src/a.ts",
+      { autoApprove: true, approvedBy: "test" },
+    );
+    const view = open();
+    try {
+      await submit(view, "/specdev");
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /Which development subagent model/);
+      assert.match(frame, /Configure a new dedicated coder model/);
+      assert.match(frame, /Cancel \/specdev/);
+    } finally {
+      view.cleanup();
+    }
+  });
 
   it("keeps subagent role model overrides on the old session after /clear", async () => {
     await saveProfile("test-researcher", {

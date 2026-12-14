@@ -454,6 +454,7 @@ export type LoopEvent =
       type: "user_question";
       question: string;
       options?: string[];
+      actions?: string[];
       multiSelect?: boolean;
       reason?: string;
     }

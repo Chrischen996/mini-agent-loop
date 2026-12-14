@@ -22,6 +22,7 @@ type StatusBarProps = {
   permissionMode: PermissionMode;
   thinkingLevel: ModelThinkingLevel;
   cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   promptTokens?: number;  // Total prompt tokens for accurate cache percentage
 };
 
@@ -29,7 +30,7 @@ type StatusBarProps = {
  * Pure render body, exported for direct-call tests (memo-wrapped components
  * are not callable as functions).
  */
-export function StatusBarStatic({ modelName, tokenEstimate, contextWindow, busy, status = "Ready", queuedCount = 0, bgTaskCount, mcpStatus, goalStatus, permissionMode, thinkingLevel, cacheReadTokens, promptTokens }: StatusBarProps): React.ReactElement {
+export function StatusBarStatic({ modelName, tokenEstimate, contextWindow, busy, status = "Ready", queuedCount = 0, bgTaskCount, mcpStatus, goalStatus, permissionMode, thinkingLevel, cacheReadTokens, cacheWriteTokens, promptTokens }: StatusBarProps): React.ReactElement {
   const segments = buildStatusSegments({
     modelName,
     cwd: undefined,
@@ -43,6 +44,7 @@ export function StatusBarStatic({ modelName, tokenEstimate, contextWindow, busy,
     mcpStatus,
     goalStatus,
     cacheReadTokens,
+    cacheWriteTokens,
     promptTokens,
   } satisfies StatusLineInput);
   const bgTaskLabel = bgTaskCount !== undefined && bgTaskCount > 0

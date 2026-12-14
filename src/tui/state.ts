@@ -219,7 +219,9 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
     case "CLEAR_SPINNER_MESSAGE":
       return { ...state, spinnerMessage: undefined };
     case "MODEL_CHANGED":
-      return { ...state, modelName: action.modelName, status: "Ready", usedTokens: 0, contextTokens: 0 };
+      // Context and cache metrics belong to the previous model's session;
+      // clearing both keeps the Cache readout from surviving the switch.
+      return { ...state, modelName: action.modelName, status: "Ready", usedTokens: 0, contextTokens: 0, cacheReadTokens: undefined, cacheWriteTokens: undefined };
 
     case "SET_STATUS":
       return { ...state, status: action.status };
