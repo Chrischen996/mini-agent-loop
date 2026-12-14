@@ -1,0 +1,212 @@
+src/server/prompt.ts
+  s_715b0771c1c681::t_9feb8a5abfe9a2 128-133,153
+  s_715b0771c1c681::t_6ce0b9804e5d2b 15
+  s_715b0771c1c681::t_d2e996e5c06d5b 233-237
+src/tui/state/types.ts
+  s_715b0771c1c681::t_5853ce6cd53bbd 66
+src/tui/hooks/usePendingQuestion.ts
+  s_715b0771c1c681::t_3f50ca38a6c201 61-63
+  s_715b0771c1c681::t_2243f5d36b5ed1 64,71-72
+  s_715b0771c1c681::t_0d1be8459e55a5 65-70
+src/cli.ts
+  s_715b0771c1c681::t_9b072cb2fa8bd4 10,422-426
+  s_715b0771c1c681::t_b89eba3eda48b6 702-707
+  s_715b0771c1c681::t_2b600addcd0c97 428
+test/tui-command-cascade.test.ts
+  s_715b0771c1c681::t_a841e7648c67d8 297-300,366-397
+  s_715b0771c1c681::t_29c7ea0bd982b7 320-322
+  s_715b0771c1c681::t_c016e013569fb8 324-326
+  s_715b0771c1c681::t_57c300b46e1bcf 432
+  s_715b0771c1c681::t_3d7df358e82ccd 433-436
+  s_715b0771c1c681::t_8d78bf8a930b7b 272,277,287-296
+  s_715b0771c1c681::t_41d8df6bb8716e 302,323,438
+  s_715b0771c1c681::t_b7fb15957a539b 447
+  s_715b0771c1c681::t_dcf1ca7ee97f2d 439
+  s_715b0771c1c681::t_7208845ab3573a 301
+src/tui/input-utils.ts
+  s_715b0771c1c681::t_54c0d312c27f70 1,56
+  s_715b0771c1c681::t_a15b2734e421dc 2
+src/tui/state/loop-events.ts
+  s_715b0771c1c681::t_104ecec629f639 538
+CHANGELOG.md
+  s_715b0771c1c681::t_e553f906b35350 52-57
+  s_715b0771c1c681::t_bcb308ace06a24 50-51
+  s_715b0771c1c681::t_c7bc2157dffb1c 12-21
+test/tui-use-pending-question.test.ts
+  s_715b0771c1c681::t_813f3eb6a3e39e 88,95-96
+  s_715b0771c1c681::t_c7ee6cdd2d38fd 81-87,89-94
+  s_715b0771c1c681::t_448252bd87edc6 97-100,102-123
+  s_715b0771c1c681::t_d70cddd1f36213 101
+test/tui-ink-app.test.ts
+  s_715b0771c1c681::t_94cd444f02da80 21,153-170
+  s_715b0771c1c681::t_bb4a35e3201db4 171
+src/communication/ask-user.ts
+  s_715b0771c1c681::t_b5cd1d4450cae3 36-37,110
+src/tui/hooks/useModelControls.ts
+  s_715b0771c1c681::t_19eb793afb52fd 75
+src/triggers/manager.ts
+  s_715b0771c1c681::t_f21aaa29277f73 349-354
+  s_715b0771c1c681::t_9fba14bb0ed517 18,104-106,115
+  s_715b0771c1c681::t_4e1e783f774c04 107-108
+src/tui/session/turn-execution.ts
+  s_715b0771c1c681::t_c340a6455cbb63 40
+  s_715b0771c1c681::t_c23a283cf26d72 402
+  s_715b0771c1c681::t_5aad30ae214d8f 378-380
+  s_715b0771c1c681::t_56241de67bc1ad 381-384,388,401
+  s_715b0771c1c681::t_456747a265a91b 385,387,390,397-400,403-405
+  s_715b0771c1c681::t_3f381e53b8d217 323
+test/prompt-refs.test.ts
+  s_715b0771c1c681::t_e115de8a461983 41-52
+src/loop.ts
+  s_715b0771c1c681::t_0f64bb0a51335d 457
+README.zh-CN.md
+  s_715b0771c1c681::t_b9d5a474cbeeee 789
+  s_715b0771c1c681::t_ff048fe57a1678 122-125
+src/at-refs.ts
+  s_715b0771c1c681::t_4d93160f96b881 24,29
+  s_715b0771c1c681::t_b6e0d3cdf35993 61,76,84,86-94,106-107,110-112,126,158,163-165
+  s_715b0771c1c681::t_c0b0782d5fcae8 63-65,67,77-83,85,97-104,113-114,116-117,136-156,162
+  s_715b0771c1c681::t_6e771f917a5d33 159-161
+  s_715b0771c1c681::t_1262a2a7a9ba7c 1-23,25-28,30-60,62,66,68-75,95-96,105,108-109,115,118-125,127-135,157,166
+src/tui/slash-commands.ts
+  s_715b0771c1c681::t_0bfae46ea69cca 122
+README.md
+  s_715b0771c1c681::t_510fa4fc21a280 146-158
+  s_715b0771c1c681::t_ca13f37d9c4025 1313-1320
+  s_715b0771c1c681::t_a5f8fcb03394bb 1311-1312
+test/at-refs.test.ts
+  s_715b0771c1c681::t_5fe0658e651338 1-35,38-40,43-68
+  s_715b0771c1c681::t_1c824e612ffd3b 36-37,41-42
+src/tui/session/goal-submit.ts
+  s_715b0771c1c681::t_7c9f0c1b3e9798 22
+  s_715b0771c1c681::t_0312db7fb8150d 93-101,103,105-106,108,114,119,134-135
+src/tui/session/command-domains.ts
+  s_715b0771c1c681::t_9e2194d0b86397 49
+  s_715b0771c1c681::t_07de679a982919 64,66-67,126
+  s_715b0771c1c681::t_508599f24252c7 534-537
+  s_715b0771c1c681::t_0bf4cd850a56ca 505-506,539,541
+  s_715b0771c1c681::t_c9cbc366030c9c 526-532
+  s_715b0771c1c681::t_13bf659dff1dfb 533,538,540,542-554
+  s_715b0771c1c681::t_4c324a40ad790a 524
+  s_715b0771c1c681::t_543fe695582fb0 555
+  s_715b0771c1c681::t_3bac5b7537a1bf 525
+  s_715b0771c1c681::t_65bd5d55725bcc 59-63,65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e3e9bd6fa1564e8ef21511028dd7736d79a5df7",
+  "prompts": {},
+  "sessions": {
+    "s_715b0771c1c681": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26e13-eaa4-7013-b503-66747e01d6b1",
+        "model": "agnes/agnes-3.0-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0312db7fb8150d": 21,
+    "t_06721d14dca20d": 13,
+    "t_07de679a982919": 21,
+    "t_08ce945e3c6a88": 13,
+    "t_0bf4cd850a56ca": 14,
+    "t_0bfae46ea69cca": 14,
+    "t_0d1be8459e55a5": 13,
+    "t_0f64bb0a51335d": 13,
+    "t_104ecec629f639": 13,
+    "t_11b61d7ba0a4a9": 13,
+    "t_1262a2a7a9ba7c": 21,
+    "t_13bf659dff1dfb": 13,
+    "t_16ff78e44cf80c": 13,
+    "t_19eb793afb52fd": 14,
+    "t_1c824e612ffd3b": 21,
+    "t_223e6fb34e74f5": 14,
+    "t_2243f5d36b5ed1": 13,
+    "t_23ddd384890064": 13,
+    "t_29c7ea0bd982b7": 14,
+    "t_2b600addcd0c97": 21,
+    "t_2d26ad95f984a7": 13,
+    "t_328a46755ad7e4": 13,
+    "t_39f78f1c6fb4dc": 13,
+    "t_3a1cfe652f8b06": 21,
+    "t_3bac5b7537a1bf": 13,
+    "t_3d7df358e82ccd": 14,
+    "t_3f381e53b8d217": 21,
+    "t_3f50ca38a6c201": 14,
+    "t_41d8df6bb8716e": 13,
+    "t_4421b96b04de1b": 14,
+    "t_448252bd87edc6": 14,
+    "t_456747a265a91b": 21,
+    "t_49226c58275482": 21,
+    "t_4c324a40ad790a": 17,
+    "t_4d93160f96b881": 21,
+    "t_4e1e783f774c04": 21,
+    "t_508599f24252c7": 13,
+    "t_510fa4fc21a280": 21,
+    "t_543fe695582fb0": 13,
+    "t_54c0d312c27f70": 21,
+    "t_56241de67bc1ad": 21,
+    "t_57c300b46e1bcf": 14,
+    "t_5853ce6cd53bbd": 13,
+    "t_5aad30ae214d8f": 21,
+    "t_5fe0658e651338": 21,
+    "t_62beeba8b7a8fa": 13,
+    "t_65bd5d55725bcc": 21,
+    "t_6ce0b9804e5d2b": 21,
+    "t_6d76d3b0dd33e7": 21,
+    "t_6dc005b6681ffc": 13,
+    "t_6e771f917a5d33": 21,
+    "t_6f38c49c92d1c3": 13,
+    "t_7c9f0c1b3e9798": 21,
+    "t_7d16d568167e46": 13,
+    "t_7d210b269116fb": 13,
+    "t_813f3eb6a3e39e": 14,
+    "t_8ae010285fc8c7": 13,
+    "t_8d78bf8a930b7b": 17,
+    "t_94cd444f02da80": 14,
+    "t_97cef2054878ad": 13,
+    "t_98523e62c9120b": 13,
+    "t_9b072cb2fa8bd4": 21,
+    "t_9e2194d0b86397": 21,
+    "t_9fba14bb0ed517": 21,
+    "t_9feb8a5abfe9a2": 21,
+    "t_a15b2734e421dc": 21,
+    "t_a5f8fcb03394bb": 17,
+    "t_a841e7648c67d8": 14,
+    "t_b5cd1d4450cae3": 13,
+    "t_b6e0d3cdf35993": 21,
+    "t_b7fb15957a539b": 13,
+    "t_b89eba3eda48b6": 21,
+    "t_b9d5a474cbeeee": 17,
+    "t_bcb308ace06a24": 17,
+    "t_befeb3fbcc9468": 13,
+    "t_c016e013569fb8": 14,
+    "t_c0b0782d5fcae8": 21,
+    "t_c23a283cf26d72": 21,
+    "t_c340a6455cbb63": 21,
+    "t_c73f7e92d2b761": 13,
+    "t_c7bc2157dffb1c": 21,
+    "t_c7ee6cdd2d38fd": 13,
+    "t_c9cbc366030c9c": 14,
+    "t_ca13f37d9c4025": 14,
+    "t_cb8302c9a27c63": 13,
+    "t_d1d842b1cb79b0": 13,
+    "t_d2e996e5c06d5b": 21,
+    "t_d830689cff3795": 21,
+    "t_da83c561422595": 13,
+    "t_dcf1ca7ee97f2d": 13,
+    "t_e115de8a461983": 21,
+    "t_e553f906b35350": 14,
+    "t_e8383d964e20eb": 13,
+    "t_ebbd54ce48d4cd": 14,
+    "t_edf491b83049bf": 21,
+    "t_f21aaa29277f73": 21,
+    "t_f74391b60cb874": 13,
+    "t_f807a74352ce91": 13,
+    "t_fa380ba067699f": 13,
+    "t_ff048fe57a1678": 21
+  }
+}
