@@ -471,14 +471,17 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
       // template's plain-prompt fallback, but recursion into this template
       // branch must stay bounded.
       if (/^\/specdev(?:\s|$)/i.test(expandedCommand)) {
-        const nested = await handlePlanAndModelCommands(ctx, expandedCommand);
+        const nested = await handlePlanAndModelCommands(ctx, expandedCommand, trimmed);
         if (nested.handled) return nested.handled;
         return { handled: false, planTurnOverride: nested.planTurnOverride };
       }
       return {
         handled: false,
         planTurnOverride: {
-          displayText: commandInput,
+          // Display what the user typed; the model still receives the
+          // expanded template. Otherwise an inlined @file dumps the whole
+          // document into the transcript.
+          displayText: trimmed,
           prompt: templateCommand.prompt,
         },
       };
@@ -513,6 +516,8 @@ export type PlanModelOutcome = {
 export async function handlePlanAndModelCommands(
   ctx: CommandCascadeContext,
   trimmed: string,
+  /** Text the user typed, when `trimmed` was expanded before parsing. */
+  displayInput: string = trimmed,
 ): Promise<PlanModelOutcome> {
   const {
     dispatch,
@@ -558,7 +563,9 @@ export async function handlePlanAndModelCommands(
     setInput("");
     return {
       planTurnOverride: {
-        displayText: commandInput,
+        // Keep the typed `/specdev ... @file` line in the transcript; the
+        // expanded requirement only goes to the model.
+        displayText: displayInput,
         prompt: requirementCommand.prompt,
         forceMode: "plan",
       },
@@ -643,6 +650,7 @@ export async function handlePlanAndModelCommands(
     planCaptureRef,
     execCaptureRef,
     permissionManager: getPermissionManager(),
+    displayInput,
   });
   if (planTurnOverride === null) {
     return { handled: { handled: true }, planTurnOverride };

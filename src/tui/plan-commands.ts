@@ -36,6 +36,8 @@ export type PlanTurnOverrideDeps = {
   planCaptureRef: { current: PlanCapture | null };
   execCaptureRef: { current: { mode: "run" | "retry" } | null };
   permissionManager: import("../permissions.ts").PermissionManager;
+  /** Text the user typed, for the transcript row when `trimmed` was expanded. */
+  displayInput?: string;
 };
 
 /**
@@ -46,7 +48,7 @@ export async function parsePlanTurnOverride(
   trimmed: string,
   deps: PlanTurnOverrideDeps,
 ): Promise<PlanOverrideResult | null | undefined> {
-  const { cwd, dispatch, setInput, planCaptureRef, execCaptureRef, permissionManager } = deps;
+  const { cwd, dispatch, setInput, planCaptureRef, execCaptureRef, permissionManager, displayInput } = deps;
 
   // /plan-show /plan-approve /plan-reject /plan-history /plan-archive — no agent turn
   if (trimmed === "/plan-show") {
@@ -154,8 +156,9 @@ export async function parsePlanTurnOverride(
     if (switchPermissionMode(permissionManager, "plan")) {
       dispatch({ type: "SET_PERMISSION_MODE", mode: "plan" });
     }
+    const taskDisplay = (displayInput ?? trimmed).trim().replace(/^\/plan\s+/i, "");
     return {
-      displayText: `/plan ${task}`,
+      displayText: `/plan ${taskDisplay || task}`,
       prompt: task + PLAN_ONLY_SUFFIX,
       forceMode: "plan",
     };
@@ -189,7 +192,7 @@ export async function parsePlanTurnOverride(
       dispatch({ type: "SET_PERMISSION_MODE", mode: "bypass" });
     }
     return {
-      displayText: trimmed,
+      displayText: displayInput ?? trimmed,
       prompt: `Execute the approved plan.${executionPromptSuffix}`,
       forceMode: "bypass",
       restoreMode: previousMode,

@@ -287,6 +287,26 @@ describe("runCommandCascade", () => {
       assert.equal(result.handled === false ? result.planTurnOverride?.forceMode : undefined, "plan");
       assert.match(String(result.handled === false ? result.planTurnOverride?.prompt : ""), /Build the cache layer\./);
       assert.match(String(h.ctx.planCaptureRef.current?.prompt ?? ""), /Build the cache layer\./);
+      // The transcript row keeps the typed shortcut; only the model sees the
+      // expanded document.
+      assert.equal(
+        result.handled === false ? result.planTurnOverride?.displayText : undefined,
+        "/dev implement @requirement.md",
+      );
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("shows the typed /specdev @file line instead of the expanded document", async () => {
+    const h = await makeHarness();
+    try {
+      await writeFile(path.join(h.ctx.cwd, "1.md"), "# Long document\n".repeat(200), "utf8");
+      const result = await runCommandCascade(h.ctx, "/specdev @1.md add caching");
+      assert.equal(result.handled, false);
+      const override = result.handled === false ? result.planTurnOverride : undefined;
+      assert.equal(override?.displayText, "/specdev @1.md add caching");
+      assert.match(String(override?.prompt), /# Long document/);
     } finally {
       await h.cleanup();
     }
