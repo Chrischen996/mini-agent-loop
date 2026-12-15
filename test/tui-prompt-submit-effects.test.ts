@@ -28,7 +28,9 @@ function makeHarness(): Harness {
     setAcMode: (mode) => { acMode = mode; calls.push(`ac:${String(mode)}`); },
     acceptCommand: (index) => calls.push(`accept-command:${index}`),
     acceptFile: (index) => calls.push(`accept-file:${index}`),
+    acceptSession: (index) => calls.push(`accept-session:${index}`),
     activateConfiguredProfile: (name) => calls.push(`profile:${name}`),
+    addCustomModel: () => calls.push("add-custom-model"),
     selectModel: (reference) => calls.push(`model:${reference}`),
     recordHistory: (value) => calls.push(`history:${value}`),
     submit: (value) => calls.push(`submit:${value}`),
@@ -67,6 +69,12 @@ describe("applyPromptSubmit", () => {
     assert.deepEqual(h.calls, ["accept-command:2", "accept-file:5"]);
   });
 
+  it("forwards the highlighted session index to the session handler", () => {
+    const h = makeHarness();
+    assert.equal(apply({ kind: "accept-session", index: 3 }, h), true);
+    assert.deepEqual(h.calls, ["accept-session:3"]);
+  });
+
   it("activates the chosen profile without submitting text", () => {
     const h = makeHarness();
     assert.equal(apply({ kind: "activate-profile", name: "work" }, h), true);
@@ -77,6 +85,12 @@ describe("applyPromptSubmit", () => {
     const h = makeHarness();
     assert.equal(apply({ kind: "select-model", reference: "anthropic/claude-sonnet-4" }, h), true);
     assert.deepEqual(h.calls, ["model:anthropic/claude-sonnet-4"]);
+  });
+
+  it("opens the add-custom-model wizard", () => {
+    const h = makeHarness();
+    assert.equal(apply({ kind: "add-custom-model" }, h), true);
+    assert.deepEqual(h.calls, ["add-custom-model"]);
   });
 
   it("records history before submitting a real prompt", () => {

@@ -19,7 +19,7 @@ import type { CommandDef } from "../slash-commands.ts";
 import type { ModelPickerSection } from "../model-picker.ts";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
 import type { PersistedSessionMeta } from "../../session-store.ts";
-import type { ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
+import type { CustomModelSetupState, ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
 import type { ResumeMessageCandidate } from "../session-serialization.ts";
 
 type OverlaysProps = React.ComponentProps<typeof Overlays>;
@@ -43,6 +43,7 @@ export type UseOverlaysPropsOptions = {
   modelQuery: string;
   currentModel: string;
   modelSetup: ModelSetupState | undefined;
+  customModelSetup: CustomModelSetupState | undefined;
   pendingProfileSetup: PendingProfileSetup | null;
   profileListState: ProfileListState | null;
   pickerItemRows: number;
@@ -61,7 +62,7 @@ export function useOverlaysProps(o: UseOverlaysPropsOptions): OverlaysProps {
     acMode, inputStore, acIndex, cmdCandidates, fileCandidates, diffFileCandidates,
     fileFragment, modelCandidates, configuredModelCandidates, modelPickerSection,
     sessionCandidates, sessionCommand, sessionLoading, resumeMessageCandidates,
-    modelContextWindows, modelQuery, currentModel, modelSetup, pendingProfileSetup,
+    modelContextWindows, modelQuery, currentModel, modelSetup, customModelSetup, pendingProfileSetup,
     profileListState, pickerItemRows, termWidth, effortLevels, effortLabels,
     effortPreviewLevel, effortSelectedIndex, onEffortPreview, onEffortConfirm,
     onEffortCancel,
@@ -86,6 +87,7 @@ export function useOverlaysProps(o: UseOverlaysPropsOptions): OverlaysProps {
     modelQuery,
     currentModel,
     ...(modelSetup ? { modelSetup } : {}),
+    ...(customModelSetup ? { customModelSetup } : {}),
     pendingProfileSetup,
     profileListState,
     pickerItemRows,
@@ -105,7 +107,7 @@ export function useOverlaysProps(o: UseOverlaysPropsOptions): OverlaysProps {
     acMode, inputStore, acIndex, cmdCandidates, fileCandidates, diffFileCandidates,
     fileFragment, modelCandidates, configuredModelCandidates, modelPickerSection,
     sessionCandidates, sessionCommand, sessionLoading, resumeMessageCandidates,
-    modelContextWindows, modelQuery, currentModel, modelSetup, pendingProfileSetup,
+    modelContextWindows, modelQuery, currentModel, modelSetup, customModelSetup, pendingProfileSetup,
     profileListState, pickerItemRows, termWidth, effortLevels, effortLabels,
     effortPreviewLevel, effortSelectedIndex, onEffortPreview, onEffortConfirm,
     onEffortCancel,

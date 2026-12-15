@@ -51,7 +51,7 @@ function matchPathAtom(input: string, start: number): string {
 
 /** Continue after a space only for filename-like pieces, not English words. */
 function isPathContinuation(atom: string): boolean {
-  return /[./\\()+]|\P{ASCII}/u.test(atom);
+  return /[./\\()]+/.test(atom);
 }
 
 function isSpace(ch: string): boolean {

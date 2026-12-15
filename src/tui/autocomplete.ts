@@ -3,7 +3,7 @@ import { extractFileAcTrigger, type AcMode, type FileAcTrigger } from "./input-u
 import { modelSearchQuery, parseModelCommand } from "./model-command.ts";
 import type { ModelPickerSection } from "./model-picker.ts";
 
-export const STICKY_AC_MODES = new Set<AcMode>(["model-setup", "profile-name", "profile-list", "role-setup", "effort-picker", "workspace-diff-files"]);
+export const STICKY_AC_MODES = new Set<AcMode>(["model-setup", "custom-model-setup", "profile-name", "profile-list", "role-setup", "effort-picker", "workspace-diff-files"]);
 export const PICKER_AC_MODES = new Set<AcMode>([
   "file",
   "command",
@@ -206,7 +206,7 @@ export function resolveAutocompleteNav(
     tasks?: number;
   },
 ): AutocompleteNavAction {
-  if (acMode === "profile-name" || acMode === "model-setup") {
+  if (acMode === "profile-name" || acMode === "model-setup" || acMode === "custom-model-setup") {
     if (key.escape) return { type: "cancel", clearInput: true };
     return { type: "ignore" };
   }

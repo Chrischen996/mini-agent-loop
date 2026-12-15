@@ -87,7 +87,7 @@ import { useMcpFailureNotice, useMcpStatus } from "./features/mcp-status/index.t
 import { useCopyResolvedText } from "./features/clipboard/index.ts";
 import { useTodoRunConfirmation } from "./features/todo-run-confirm/index.ts";
 import { useBgTaskBadge } from "./features/bg-task-badge/index.ts";
-import { useModelPickerDeleteConfigured } from "./features/model-profile/index.ts";
+import { useAddCustomModel, useModelPickerDeleteConfigured } from "./features/model-profile/index.ts";
 import { useDiagnosticsNoticeSink } from "./features/diagnostics/index.ts";
 import { useKeyboardHandler } from "./hooks/useKeyboardHandler.ts";
 import { useSteering } from "./hooks/useSteering.ts";
@@ -472,6 +472,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     llmRef, historyRef, setLlm, dispatch, persistSession: persistSessionSnapshot,
   });
 
+  const openModelPickerRef = useRef<((query?: string) => void) | undefined>(undefined);
+
   const {
     acMode,
     setAcMode,
@@ -508,6 +510,20 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     listSessions,
     onResumeSession: resumeSelectedSession,
     onModelPickerDeleteConfigured: handleModelPickerDeleteConfigured,
+  });
+  openModelPickerRef.current = openModelPicker;
+
+  const {
+    customModelSetup,
+    startAddCustomModel,
+    submitCustomModel,
+    cancelAddCustomModel,
+  } = useAddCustomModel({
+    setAcMode,
+    setInput,
+    dispatch,
+    onSaved: () => openModelPickerRef.current?.(),
+    onCancelled: () => openModelPickerRef.current?.(),
   });
 
   // Read live acMode inside callbacks whose dependency arrays omit acMode (notably
@@ -605,6 +621,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     state,
     acMode,
     modelSetup,
+    customModelSetup,
     modelPickerSection,
     cmdCandidateCount: cmdCandidates.length,
     fileCandidateCount: fileCandidates.length,
@@ -695,7 +712,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   // ── @file resolver ────────────────────────────────────────────────────────
 
   const resolveAtRefsRef = useCallback(async (text: string, permissionTurn: PermissionTurnContext): Promise<MessageContent> => {
-    return resolveAtRefs(text, permissionTurn, allToolsRef.current, undefined, { sessionId: conversationId, workspaceId: projectCwd, cwd });
+    return resolveAtRefs(text, permissionTurn, allToolsRef.current, undefined, { sessionId: conversationId, workspaceId: projectCwd, cwd }, projectCwd);
   }, [allToolsRef, conversationId, cwd, projectCwd]);
 
   // ── submit handler ────────────────────────────────────────────────────────
@@ -811,6 +828,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     setModelSetup,
     setPendingProfileSetup,
     clearAc,
+    submitCustomModel,
     goalConfig,
     getGoalSession,
     projectCwd,
@@ -954,12 +972,19 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     modelContextWindows,
     modelQuery,
     modelSetup,
+    customModelSetup,
     pendingProfileSetup,
     profileListState,
     setAcMode,
     acceptCommand,
     acceptFile,
+    acceptSession: (index) => {
+      const session = sessionCandidates[index];
+      if (session) resumeSelectedSession(session.id);
+      clearAc();
+    },
     activateConfiguredProfile: activateConfiguredProfileRef,
+    addCustomModel: startAddCustomModel,
     selectModel: (reference) => selectModelRef(reference, {}, { forceSetup: true }),
     getDiffFiles: () => diffFilesRef.current,
     recordHistory: (value) => inputHistoryRef.current.add(value),

@@ -1451,5 +1451,165 @@
 		},
 		"contextWindow": 400000,
 		"maxTokens": 128000
+	},
+	"gpt-6.3-astra": {
+		"id": "gpt-6.3-astra",
+		"name": "GPT-6.3 Astra",
+		"api": "openai-responses",
+		"provider": "openai",
+		"baseUrl": "https://api.openai.com/v1",
+		"compat": {
+			"supportsToolSearch": true
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"off": null,
+			"minimal": "low",
+			"low": "low",
+			"medium": "medium",
+			"high": "high",
+			"xhigh": "xhigh",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 8,
+			"output": 40,
+			"cacheRead": 0.4,
+			"cacheWrite": 10
+		},
+		"contextWindow": 1050000,
+		"maxTokens": 128000
+	},
+	"gpt-6.2-astra-pro": {
+		"id": "gpt-6.2-astra-pro",
+		"name": "GPT-6.2 Astra Pro",
+		"api": "openai-responses",
+		"provider": "openai",
+		"baseUrl": "https://api.openai.com/v1",
+		"compat": {
+			"supportsToolSearch": true
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"off": null,
+			"minimal": "low",
+			"low": "low",
+			"medium": "medium",
+			"high": "high",
+			"xhigh": "xhigh",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 8,
+			"output": 40,
+			"cacheRead": 0.4,
+			"cacheWrite": 10
+		},
+		"contextWindow": 1050000,
+		"maxTokens": 128000
+	},
+	"gpt-6.2-astra": {
+		"id": "gpt-6.2-astra",
+		"name": "GPT-6.2 Astra",
+		"api": "openai-responses",
+		"provider": "openai",
+		"baseUrl": "https://api.openai.com/v1",
+		"compat": {
+			"supportsToolSearch": true
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"off": null,
+			"minimal": "low",
+			"low": "low",
+			"medium": "medium",
+			"high": "high",
+			"xhigh": "xhigh",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 8,
+			"output": 40,
+			"cacheRead": 0.4,
+			"cacheWrite": 10
+		},
+		"contextWindow": 1050000,
+		"maxTokens": 128000
+	},
+	"gpt-6.2-sol-pro": {
+		"id": "gpt-6.2-sol-pro",
+		"name": "GPT-6.2 Sol Pro",
+		"api": "openai-responses",
+		"provider": "openai",
+		"baseUrl": "https://api.openai.com/v1",
+		"compat": {
+			"supportsToolSearch": true
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"off": null,
+			"minimal": "low",
+			"low": "low",
+			"medium": "medium",
+			"high": "high",
+			"xhigh": "xhigh",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 2,
+			"output": 10,
+			"cacheRead": 0.1,
+			"cacheWrite": 2.5
+		},
+		"contextWindow": 1050000,
+		"maxTokens": 128000
+	},
+	"gpt-6.2-sol": {
+		"id": "gpt-6.2-sol",
+		"name": "GPT-6.2 Sol",
+		"api": "openai-responses",
+		"provider": "openai",
+		"baseUrl": "https://api.openai.com/v1",
+		"compat": {
+			"supportsToolSearch": true
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"off": null,
+			"minimal": "low",
+			"low": "low",
+			"medium": "medium",
+			"high": "high",
+			"xhigh": "xhigh",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 2,
+			"output": 10,
+			"cacheRead": 0.1,
+			"cacheWrite": 2.5
+		},
+		"contextWindow": 1050000,
+		"maxTokens": 128000
 	}
 }

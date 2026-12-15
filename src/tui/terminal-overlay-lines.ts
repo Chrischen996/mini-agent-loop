@@ -19,7 +19,7 @@ import type { TerminalAutocompleteState } from "./terminal-autocomplete-controll
 import type { TodoEditorState } from "./todo-editor.ts";
 import { PICKER_SELECTED_MARKER, PICKER_UNSELECTED_MARKER, TODO_EDITOR_DRAFT_HINT, TODO_EDITOR_SELECT_HINT, permissionRiskLabel, toolArgumentSummary } from "./claude-style.ts";
 import { toolVisualName } from "./tool-lines.ts";
-import { configuredModelDetailText, configuredModelRowText } from "./model-picker.ts";
+import { ADD_CUSTOM_MODEL_ROW, configuredModelDetailText, configuredModelRowText } from "./model-picker.ts";
 import { executionStepStatusToTodoStatus, todoIcon } from "./todo-format.ts";
 import { SESSION_PICKER_HINT } from "./session-serialization.ts";
 import { commandUsageColumn } from "./slash-commands.ts";
@@ -359,13 +359,18 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   if (state.mode === "model-picker") {
     const configuredModels = state.configuredModels ?? [];
     const configured = state.modelPickerSection === "configured";
+    const catalogItems = state.models.map((model) => ({
+      key: model,
+      label: model === ADD_CUSTOM_MODEL_ROW
+        ? modelNameLabel("Add custom model", false)
+        : modelNameLabel(model, model === context?.currentModel),
+      detail: model === ADD_CUSTOM_MODEL_ROW
+        ? "discover models from a gateway"
+        : `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`,
+    }));
     const items = configured
       ? configuredModels.map((profile) => ({ key: profile.name, label: configuredModelRowText(profile), detail: configuredModelDetailText(profile) }))
-      : state.models.map((model) => ({
-        key: model,
-        label: modelNameLabel(model, model === context?.currentModel),
-        detail: `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`,
-      }));
+      : catalogItems;
     const { visible, start } = pickerVisibleWindow(items, state.index, pickerPageItems(state.mode, items.length, maxItems));
     const rows: RenderLine[] = [
       { key: "autocomplete-title", text: pickerTitleText(state.mode, { query: state.modelQuery }), prefix: PICKER_HEADING_PREFIX, style: "muted", bold: true },
@@ -472,6 +477,20 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
         style: "muted",
         dim: true,
       },
+    ];
+  }
+  if (state.mode === "custom-model-setup" && state.customModelSetup) {
+    const setup = state.customModelSetup;
+    return [
+      { key: "autocomplete-custom-model-title", text: "Add custom model", prefix: "⚙ ", style: "assistant", tone: "running", bold: true },
+      { key: "autocomplete-custom-model-provider", text: `Provider: ${setup.field === "provider" ? "editing" : setup.provider}`, style: "muted" },
+      { key: "autocomplete-custom-model-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
+      { key: "autocomplete-custom-model-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
+      { key: "autocomplete-custom-model-protocol", text: `Protocol: ${setup.field === "protocol" ? "editing" : setup.protocol}`, style: "muted" },
+      { key: "autocomplete-custom-model-reasoning", text: `Reasoning: ${setup.field === "reasoning" ? "editing" : setup.reasoning ? "yes" : "no"}`, style: "muted" },
+      { key: "autocomplete-custom-model-thinking", text: `Thinking level: ${setup.field === "thinkingLevel" ? "editing" : setup.thinkingLevel}`, style: "muted" },
+      ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
+      { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  reasoning: yes/no  ·  level: off…ultra", style: "muted", dim: true },
     ];
   }
   if (state.mode === "profile-name" && state.pendingProfileSetup) {

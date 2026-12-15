@@ -37,8 +37,10 @@ import {
   TRANSCRIPT_SEARCH_NOTICE_TITLE,
 } from "../transcript-search.ts";
 import { loadImageAttachment } from "../image-attachments.ts";
+import { expandKnownPromptCommand, loadPromptCommandsForCwd, promptCommandDefs } from "../prompt-commands.ts";
 import { parseForeignResumeCommand, parseResumeCommand } from "../session-serialization.ts";
 import { createTuiAgentHistory } from "../system-prompt.ts";
+import { KNOWN_SLASH_COMMAND_NAMES } from "../slash-commands.ts";
 import { SLASH_COMMANDS } from "../components/FileAutocomplete.tsx";
 import { parseModelCommand, modelSubmitNeedsSetup } from "../model-command.ts";
 import { parsePlanTurnOverride } from "../plan-commands.ts";
@@ -242,6 +244,8 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
     thinkingPolicyModeRef,
     sessionProvenanceRef,
     workspaceSnapshotRef,
+    planCaptureRef,
+    execCaptureRef,
     sessionManagerRef,
     mcpStatuses,
     mcpTools,
@@ -258,6 +262,11 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
     setConversationId,
     exit,
   } = ctx;
+
+  let commandInput = trimmed;
+  if (/^\/[a-z][a-z0-9-]*(?:\s|$)/i.test(trimmed) && /@/.test(trimmed)) {
+    commandInput = await expandCommandAtRefs(trimmed, ctx);
+  }
 
   if (/^\/mcp(?:\s+.*)?$/i.test(trimmed)) {
     const command = parseSlashCommand(trimmed);
@@ -423,13 +432,57 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
   }
 
   if (trimmed === "/help" || trimmed === "/?") {
+    let templateDefs: readonly import("../slash-commands.ts").CommandDef[] = [];
+    try {
+      templateDefs = promptCommandDefs(await loadPromptCommandsForCwd(cwd));
+    } catch {
+      templateDefs = [];
+    }
     dispatch({
       type: "ADD_NOTICE",
       title: "Available commands",
-      text: SLASH_COMMANDS.map((command) => `${command.usage.padEnd(28)} ${command.description}`).join("\n"),
+      text: [...SLASH_COMMANDS, ...templateDefs]
+        .map((command) => `${command.usage.padEnd(28)} ${command.description}`)
+        .join("\n"),
     });
     setInput("");
     return { handled: true };
+  }
+
+  // Claude-Code-style template commands: `.mini-agent/commands/<name>.md`
+  // becomes `/name <args>` and expands to a plain agent prompt. Routed after
+  // every built-in family so built-ins keep priority; the expansion returns
+  // as a plan-turn override, so it runs a normal turn with the expanded text.
+  if (trimmed.startsWith("/")) {
+    const templateCommand = await expandKnownPromptCommand(
+      await loadPromptCommandsForCwd(cwd).catch(() => []),
+      commandInput,
+      cwd,
+      KNOWN_SLASH_COMMAND_NAMES,
+    );
+    if (templateCommand) {
+      planCaptureRef.current = null;
+      execCaptureRef.current = null;
+      setInput("");
+      const expandedCommand = templateCommand.prompt.trim();
+      // A shortcut may expand into another built-in command (for example a
+      // custom `/dev` template whose body is `/specdev $ARGUMENTS`). Re-enter
+      // only the plan/model family: built-in slash routing must win over the
+      // template's plain-prompt fallback, but recursion into this template
+      // branch must stay bounded.
+      if (/^\/specdev(?:\s|$)/i.test(expandedCommand)) {
+        const nested = await handlePlanAndModelCommands(ctx, expandedCommand);
+        if (nested.handled) return nested.handled;
+        return { handled: false, planTurnOverride: nested.planTurnOverride };
+      }
+      return {
+        handled: false,
+        planTurnOverride: {
+          displayText: commandInput,
+          prompt: templateCommand.prompt,
+        },
+      };
+    }
   }
 
   const skillCommand = applySkillCommand(trimmed, skillNamesRef.current);
@@ -484,19 +537,28 @@ export async function handlePlanAndModelCommands(
     selectModelRef,
   } = ctx;
 
+  // @file references in slash-command arguments are part of the user's
+  // requirement, not terminal decoration. Expand them before built-in command
+  // parsing so `/specdev implement @requirement.md` and custom shortcuts that
+  // forward `@file` into `/specdev` keep the same inline file content.
+  let commandInput = trimmed;
+  if (/^\/[a-z][a-z0-9-]*(?:\s|$)/i.test(trimmed) && /@/.test(trimmed)) {
+    commandInput = await expandCommandAtRefs(trimmed, ctx);
+  }
+
   // /specdev — the unified requirement workflow. `<requirement>` clarifies the
   // requirement in plan mode and saves its criteria; a bare /specdev executes
   // the saved spec, choosing a fresh run or a gap continuation from the saved
   // state (never from the typed text). Routed before the plan-family parser so
   // a spec capture never starts an agent turn of its own.
-  const requirementCommand = parseRequirementCommand(trimmed);
+  const requirementCommand = parseRequirementCommand(commandInput);
   if (requirementCommand?.kind === "spec") {
     planCaptureRef.current = { prompt: requirementCommand.task, kind: "spec" };
     execCaptureRef.current = null;
     setInput("");
     return {
       planTurnOverride: {
-        displayText: trimmed,
+        displayText: commandInput,
         prompt: requirementCommand.prompt,
         forceMode: "plan",
       },
@@ -574,7 +636,7 @@ export async function handlePlanAndModelCommands(
     return { handled: { handled: true }, planTurnOverride: null };
   }
 
-  const planTurnOverride = await parsePlanTurnOverride(trimmed, {
+  const planTurnOverride = await parsePlanTurnOverride(commandInput, {
     cwd: ctx.cwd,
     dispatch,
     setInput,
@@ -851,17 +913,16 @@ export const handleWorkspaceCommands = async (
     return { handled: true };
   }
 
-  // A leading "/" that is not a known command is a typo, not a prompt.
-  // Sending it to the model wasted a turn and produced a confusing answer.
+  // A leading "/" that is not a known command is a typo or free text. Claude-
+  // Code-style: do not block the submission — note it and let it reach the
+  // model as an ordinary prompt, so a `/deploy the app` style message still works.
   const unknownCommand = parseUnknownSlashCommand(trimmed);
   if (unknownCommand && !planTurnOverride) {
-    setInput("");
     dispatch({
       type: "ADD_NOTICE",
       title: "Unknown command",
-      text: `${unknownCommand} is not a command. Use /help to list the available commands.`,
+      text: `${unknownCommand} is not a command; sending it as a message. Use /help to list the available commands.`,
     });
-    return { handled: true };
   }
 
   return undefined;

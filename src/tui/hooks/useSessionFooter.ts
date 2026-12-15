@@ -17,7 +17,7 @@ import type { LlmConfig } from "../../llm/index.ts";
 import type { AcMode } from "../input-utils.ts";
 import type { PromptQueue } from "../prompt-queue.ts";
 import type { TuiState } from "../state.ts";
-import type { ModelSetupState } from "../types.ts";
+import type { CustomModelSetupState, ModelSetupState } from "../types.ts";
 
 type FooterProps = React.ComponentProps<typeof SessionFooter>;
 
@@ -34,6 +34,7 @@ export type UseSessionFooterOptions = {
   inputHistory: PromptInputProps["inputHistory"];
   acMode: AcMode;
   modelSetup: ModelSetupState | undefined;
+  customModelSetup: CustomModelSetupState | undefined;
   onChange: PromptInputProps["onChange"];
   onPasteImage: PromptInputProps["onPasteImage"];
   onTab: PromptInputProps["onTab"];
@@ -112,7 +113,10 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
         && !o.dashboardOpen
         && o.acMode !== "effort-picker"
         && !o.themeDialogOpen,
-      mask: o.acMode === "model-setup" && o.modelSetup?.field === "apiKey" ? "*" : undefined,
+      mask: (o.acMode === "model-setup" && o.modelSetup?.field === "apiKey")
+        || (o.acMode === "custom-model-setup" && o.customModelSetup?.field === "apiKey") ? "*" : undefined,
+      // custom-model-setup masks its API-key field through the shared placeholder
+      // below; the wizard overlay shows saved/set status, never the value.
       onSubmit: o.onSubmit,
       placeholder: o.placeholder,
       queuedCount: o.queuedCount,
@@ -149,7 +153,7 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
     },
   }), [
     o.state, o.termWidth, o.termHeight, o.hasInputBorder, o.pendingTodoRunPlan,
-    o.inputStore, o.inputEpoch, o.inputHistory, o.acMode, o.modelSetup, o.onChange,
+    o.inputStore, o.inputEpoch, o.inputHistory, o.acMode, o.modelSetup, o.customModelSetup, o.onChange,
     o.onPasteImage, o.onTab, o.onScrollContext, o.onSubmit, o.placeholder,
     o.queuedCount, o.steerCount, o.steerDraft, o.steering, o.questionOwnsKeyboard,
     o.bgPanelOpen, o.tasksPaneOpen, o.queuePopupOpen, o.dashboardOpen,

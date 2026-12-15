@@ -3,7 +3,7 @@ import { listCandidates } from "./file-completion.ts";
 import { modelChoices } from "./model-command.ts";
 import type { ModelRef } from "../models.ts";
 import type { PersistedSessionMeta } from "../session-store.ts";
-import type { ModelSetupState, PendingProfileSetup, ProfileListState, RoleSetupState, ProfileSummary } from "./types.ts";
+import type { CustomModelSetupState, ModelSetupState, PendingProfileSetup, ProfileListState, RoleSetupState, ProfileSummary } from "./types.ts";
 import {
   filterConfiguredModelProfiles,
   loadConfiguredModelProfiles,
@@ -33,6 +33,7 @@ export type TerminalAutocompleteState = {
   modelQuery: string;
   fileFragment: string;
   modelSetup?: ModelSetupState;
+  customModelSetup?: CustomModelSetupState;
   pendingProfileSetup?: PendingProfileSetup;
   profileListState?: ProfileListState;
   roleSetup?: RoleSetupState;
@@ -72,6 +73,7 @@ const EMPTY_STATE: TerminalAutocompleteState = {
   modelQuery: "",
   fileFragment: "",
   modelSetup: undefined,
+  customModelSetup: undefined,
   pendingProfileSetup: undefined,
   profileListState: undefined,
   roleSetup: undefined,

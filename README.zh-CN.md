@@ -447,6 +447,8 @@ MINI_AGENT_MODELS='[{"provider":"company","id":"company-model-v1","baseUrl":"htt
 
 HTTP 服务器无需编辑环境变量即可持久化同样的设置：`POST/PUT /api/model-providers` 保存提供商 ID、base URL、API 密钥、协议以及模型列表，`POST /api/model-providers/discover` 读取提供商的 `/models` 端点。支持的协议有 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。配置存储在 `MINI_AGENT_MODEL_CONFIG`（或 `~/.mini-agent/models.json`）中，权限仅限所有者；服务器 API 从不返回 API 密钥。请使用服务的 API base URL，不带 `/chat/completions`、`/responses` 或 `/messages`。OpenAI 协议会保留配置的前缀（服务需要时包含 `/v1`）。Anthropic 接受带或不带尾部 `/v1` 的 base URL。
 
+在 Ink TUI 中，打开 `/model`，在 **All models** 顶部选择 **Add custom model**，依次输入 provider id、Base URL、API Key、协议（直接回车为 OpenAI Chat Completions，也可以输入 `responses` 或 `anthropic`）、是否启用 reasoning 以及默认思考等级。TUI 会自动调用 `/models`，把发现到的模型保存到该 provider 下，并放开完整的思考等级范围；之后可在对话的 **Effort** 菜单中切换当前等级。
+
 对于自定义推理模型，勾选 **Enable thinking** 并选择 **Default thinking level**。常见设置会自动填充；DeepSeek 的 URL 和模型 id 使用 DeepSeek 的思考格式。在对话的 **Effort** 菜单中更改当前级别。
 
 **Advanced thinking settings** 是可选配置。它保留现有的自定义映射，并允许非常规端点限制可接受的级别或重命名 API 值（例如 `max` → `ultra`）。Chat Completions 提供商可以覆盖 **Thinking format**，或针对只接受开关的端点禁用 **Send reasoning effort**。提供商级覆盖位于 **Advanced API settings** 下。请求预览使用与实时 Chat Completions 请求相同的序列化器。

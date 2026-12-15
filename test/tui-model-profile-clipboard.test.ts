@@ -28,7 +28,7 @@ function harness(options: {
     llmRef: { current: llm("old/model") },
     historyRef: { current: options.history ?? [] },
     setLlm: () => undefined,
-    dispatch: (action) => actions.push(action),
+    dispatch: (action: TuiAction) => actions.push(action),
     persistSession: async (messages, config) => {
       persisted.push({ messages, model: config.model });
     },

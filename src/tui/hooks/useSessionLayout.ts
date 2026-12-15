@@ -8,7 +8,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { TuiState } from "../state.ts";
 import type { AcMode } from "../input-utils.ts";
-import type { ModelSetupState, ProfileListState } from "../types.ts";
+import type { CustomModelSetupState, ModelSetupState, ProfileListState } from "../types.ts";
 import type { ModelPickerSection } from "../model-picker.ts";
 import type { InputStore } from "../input-store.ts";
 import { getMessageFeedHeight, getPickerLayout } from "../layout.ts";
@@ -26,6 +26,7 @@ export type SessionLayoutInput = {
   state: TuiState;
   acMode: AcMode;
   modelSetup: ModelSetupState | undefined;
+  customModelSetup: CustomModelSetupState | undefined;
   modelPickerSection: ModelPickerSection;
   cmdCandidateCount: number;
   fileCandidateCount: number;
@@ -72,9 +73,9 @@ export type SessionLayout = {
  * over the idle hint because they explain what Enter will do right now.
  */
 function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
-  "state" | "acMode" | "modelSetup" | "queuedCount" | "foregroundCommandWaiting" | "sendableWaitWaiting"
+  "state" | "acMode" | "modelSetup" | "customModelSetup" | "queuedCount" | "foregroundCommandWaiting" | "sendableWaitWaiting"
 >): string {
-  const { state, acMode, modelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting } = input;
+  const { state, acMode, modelSetup, customModelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting } = input;
   if (state.busy && queuedCount > 0) return "Working; Enter sends the next queued message";
   if (state.busy && (foregroundCommandWaiting || sendableWaitWaiting)) return "Waiting; Enter sends now · Ctrl+Enter steers";
   if (state.busy) return "Working; Enter queues · Ctrl+Enter steers";
@@ -83,6 +84,14 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
   if (acMode === "model-setup" && modelSetup?.field === "deleteConfirm") return "y to delete this model, n to cancel";
   if (acMode === "model-setup") return "Enter API key (or leave blank to use an environment variable)";
   if (acMode === "profile-name") return "Enter a profile name (for example coding-fast)";
+  if (acMode === "custom-model-setup") {
+    if (customModelSetup?.field === "provider") return "Enter a provider id (for example my-gateway)";
+    if (customModelSetup?.field === "baseUrl") return "Enter Base URL";
+    if (customModelSetup?.field === "apiKey") return "Enter API key";
+    if (customModelSetup?.field === "protocol") return "Choose a protocol: Enter OpenAI Chat Completions, or type anthropic/responses";
+    if (customModelSetup?.field === "reasoning") return "Enable reasoning? Enter yes or no";
+    return "Default thinking level: off, minimal, low, medium, high, xhigh, max, or ultra";
+  }
   if (acMode === "profile-list") return "↑↓ select profile, Enter activate";
   return "Message, /command, or @file reference";
 }
@@ -114,6 +123,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
     sendableWaitWaiting,
     modelSetup,
     modelPickerSection,
+    customModelSetup,
     cmdCandidateCount,
     fileCandidateCount,
     modelCandidateCount,
@@ -126,7 +136,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
   } = input;
 
   const promptPlaceholder = resolvePromptPlaceholder({
-    state, acMode, modelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting,
+    state, acMode, modelSetup, customModelSetup, queuedCount, foregroundCommandWaiting, sendableWaitWaiting,
   });
   const promptWidth = Math.max(
     1,

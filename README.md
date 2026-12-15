@@ -665,6 +665,14 @@ Use the service's API base URL, without `/chat/completions`, `/responses`, or
 when the service requires it). Anthropic accepts a base with or without a
 trailing `/v1`.
 
+In the Ink TUI, choose **Add custom model** at the top of the **All models**
+section of `/model` and enter the provider id, base URL, API key, protocol
+(`Enter` for OpenAI Chat Completions, or type `responses` / `anthropic`),
+whether reasoning is enabled, and its default thinking level. The TUI calls
+`/models` automatically, saves every discovered model under that provider with
+the full thinking-level range, and returns to the picker with the new entries
+selectable. Use the conversation's **Effort** menu to change the active level.
+
 For a custom reasoning model, check **Enable thinking** and choose the
 **Default thinking level**. Common settings are filled in automatically;
 DeepSeek URLs and model IDs use DeepSeek's thinking format. Change the current

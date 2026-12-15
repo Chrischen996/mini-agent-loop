@@ -27,7 +27,7 @@ export type SessionPickerState = {
 };
 
 /** Keep the session picker contract identical across Ink and ANSI renderers. */
-export const SESSION_PICKER_HINT = "Tab fill /resume  ·  Enter resume selected  ↑↓ navigate  Esc close";
+export const SESSION_PICKER_HINT = "Enter/Tab resume selected  ·  ↑↓ navigate  ·  Esc close";
 
 export function createSessionPickerState(
   command: SessionPickerState["command"],

@@ -685,5 +685,71 @@
 		},
 		"contextWindow": 1048576,
 		"maxTokens": 909000
+	},
+	"qwen4-35b-a3b": {
+		"id": "qwen4-35b-a3b",
+		"name": "Qwen4 35B A3B",
+		"api": "openai-completions",
+		"provider": "qwen",
+		"baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+		"compat": {
+			"supportsStore": false,
+			"supportsDeveloperRole": false,
+			"maxTokensField": "max_tokens",
+			"thinkingFormat": "qwen"
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"minimal": null,
+			"low": null,
+			"medium": null,
+			"high": "high",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 0.024,
+			"output": 0.144,
+			"cacheRead": 0.0012,
+			"cacheWrite": 0
+		},
+		"contextWindow": 1048576,
+		"maxTokens": 262144
+	},
+	"qwen4-max": {
+		"id": "qwen4-max",
+		"name": "Qwen4 Max",
+		"api": "openai-completions",
+		"provider": "qwen",
+		"baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+		"compat": {
+			"supportsStore": false,
+			"supportsDeveloperRole": false,
+			"maxTokensField": "max_tokens",
+			"thinkingFormat": "qwen"
+		},
+		"reasoning": true,
+		"thinkingLevelMap": {
+			"minimal": null,
+			"low": null,
+			"medium": null,
+			"high": "high",
+			"max": "max"
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 1.425,
+			"output": 4.275,
+			"cacheRead": 0.07125,
+			"cacheWrite": 1.78125
+		},
+		"contextWindow": 1000000,
+		"maxTokens": 131072
 	}
 }

@@ -141,7 +141,7 @@ export function pickerHintText(mode: string, options?: { argumentPalette?: boole
     case "model":
       return "Enter select  ↑↓ navigate  Esc cancel";
     case "model-picker":
-      return "Enter select  ←/→ switch section  ↑↓ navigate  Esc cancel";
+      return "Enter select  ←/→ switch section  ↑↓ navigate  Ctrl+A add custom model  Esc cancel";
     case "resume-messages":
       return "Enter rewind here  ↑↓ navigate  Esc back";
     case "profile-list":

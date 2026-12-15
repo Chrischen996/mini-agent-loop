@@ -3,6 +3,13 @@ import type { ProfileSummary } from "./types.ts";
 
 export type ModelPickerSection = "configured" | "catalog";
 
+/** Sentinel catalog row that opens the custom-provider wizard. */
+export const ADD_CUSTOM_MODEL_ROW = "add-custom-model";
+
+export function isAddCustomModelRow(value: string): boolean {
+  return value === ADD_CUSTOM_MODEL_ROW;
+}
+
 export async function loadConfiguredModelProfiles(): Promise<ProfileSummary[]> {
   try {
     const store = await loadProfileStore();

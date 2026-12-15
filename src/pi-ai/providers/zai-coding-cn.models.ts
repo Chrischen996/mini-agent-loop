@@ -226,4 +226,23 @@ export const ZAI_CODING_CN_MODELS = {
 		contextWindow: 128000,
 		maxTokens: 32768,
 	} satisfies Model<"openai-completions">,
+	"glm-5.4": {
+		id: "glm-5.4",
+		name: "GLM-5.4",
+		api: "openai-completions",
+		provider: "zai-coding-cn",
+		baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
+		compat: {"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":true,"thinkingFormat":"zai","zaiToolStream":true},
+		reasoning: true,
+		thinkingLevelMap: {"minimal":null,"low":"high","medium":"high","high":"high","max":"max"},
+		input: ["text", "image"],
+		cost: {
+			input: 1.4,
+			output: 4.4,
+			cacheRead: 0.26,
+			cacheWrite: 0,
+		},
+		contextWindow: 1048576,
+		maxTokens: 131072,
+	} satisfies Model<"openai-completions">,
 } as const;

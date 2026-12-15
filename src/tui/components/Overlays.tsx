@@ -12,7 +12,7 @@ import {
   pickerVisibleWindow,
   profileRowText,
 } from "../picker-window.ts";
-import type { ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
+import type { CustomModelSetupState, ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
 import type { ModelPickerSection } from "../model-picker.ts";
 import type { CommandDef } from "./FileAutocomplete.tsx";
 import type { AcMode } from "../input-utils.ts";
@@ -42,6 +42,7 @@ export type OverlaysProps = {
   resumeMessageCandidates?: ResumeMessageCandidate[];
   currentModel: string;
   modelSetup?: ModelSetupState;
+  customModelSetup?: CustomModelSetupState;
   pendingProfileSetup?: PendingProfileSetup | null;
   profileListState?: ProfileListState | null;
   pickerItemRows: number;
@@ -78,6 +79,7 @@ export function Overlays({
   resumeMessageCandidates = [],
   currentModel,
   modelSetup,
+  customModelSetup,
   pendingProfileSetup,
   profileListState,
   pickerItemRows,
@@ -242,6 +244,22 @@ export function Overlays({
             ? "y confirm  ·  n or Esc cancel"
             : "Enter confirm field  ·  type delete to remove  ·  Esc cancel"}
         </Text>
+      </Box>
+    );
+  }
+
+  if (acMode === "custom-model-setup" && customModelSetup) {
+    return (
+      <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
+        <Text color={C.primary} bold wrap="truncate-end">Add custom model</Text>
+        <Text dimColor wrap="truncate-end">Provider: {customModelSetup.field === "provider" ? "editing" : customModelSetup.provider}</Text>
+        <Text dimColor wrap="truncate-end">Base URL: {customModelSetup.field === "baseUrl" ? "editing" : customModelSetup.baseUrl}</Text>
+        <Text dimColor wrap="truncate-end">API key: {customModelSetup.field === "apiKey" ? "editing" : "set"}</Text>
+        <Text dimColor wrap="truncate-end">Protocol: {customModelSetup.field === "protocol" ? "editing" : customModelSetup.protocol}</Text>
+        <Text dimColor wrap="truncate-end">Reasoning: {customModelSetup.field === "reasoning" ? "editing" : customModelSetup.reasoning ? "yes" : "no"}</Text>
+        <Text dimColor wrap="truncate-end">Thinking level: {customModelSetup.field === "thinkingLevel" ? "editing" : customModelSetup.thinkingLevel}</Text>
+        {customModelSetup.error && <Text color={C.error} wrap="truncate-end">{customModelSetup.error}</Text>}
+        <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  reasoning: yes/no  ·  level: off…ultra</Text>
       </Box>
     );
   }

@@ -68,6 +68,16 @@ describe("terminal autocomplete controller", () => {
     assert.equal(controller.getState().modelQuery, "anthropic");
   });
 
+  it("offers Add custom model as the first catalog row", () => {
+    const controller = new TerminalAutocompleteController({
+      cwd: process.cwd(),
+      getInput: () => "",
+      setInput: () => {},
+    });
+    controller.openModelPicker();
+    assert.equal(controller.getState().models[0], "add-custom-model");
+  });
+
   it("keeps model setup as a sticky overlay and advances to the API key field", () => {
     let value = "";
     const controller = new TerminalAutocompleteController({

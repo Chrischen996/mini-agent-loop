@@ -26,7 +26,9 @@ export type PromptSubmitHandlers = {
   setAcMode: (mode: PromptSubmitState["acMode"]) => void;
   acceptCommand: (index: number) => void;
   acceptFile: (index: number) => void;
+  acceptSession: (index: number) => void;
   activateConfiguredProfile: (name: string) => void;
+  addCustomModel: () => void;
   selectModel: (reference: string) => void;
   /** Records submitted text in the prompt history. */
   recordHistory: (value: string) => void;
@@ -65,8 +67,14 @@ export function applyPromptSubmit(
     case "accept-file":
       handlers.acceptFile(acIndex);
       return true;
+    case "accept-session":
+      handlers.acceptSession(decision.index);
+      return true;
     case "activate-profile":
       handlers.activateConfiguredProfile(decision.name);
+      return true;
+    case "add-custom-model":
+      handlers.addCustomModel();
       return true;
     case "select-model":
       // Enter on the catalog side selects the model and forces the credential

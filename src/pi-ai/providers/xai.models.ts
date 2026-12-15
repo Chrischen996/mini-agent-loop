@@ -220,4 +220,22 @@ export const XAI_MODELS = {
 		contextWindow: 2000000,
 		maxTokens: 1800000,
 	} satisfies Model<"openai-completions">,
+	"grok-4.7-build-fast": {
+		id: "grok-4.7-build-fast",
+		name: "Grok 4.7 Fast",
+		api: "openai-completions",
+		provider: "xai",
+		baseUrl: "https://api.x.ai/v1",
+		compat: {"supportsStore":false,"supportsDeveloperRole":false,"supportsReasoningEffort":false},
+		reasoning: true,
+		input: ["text", "image"],
+		cost: {
+			input: 2,
+			output: 6,
+			cacheRead: 0.5,
+			cacheWrite: 0,
+		},
+		contextWindow: 500000,
+		maxTokens: 500000,
+	} satisfies Model<"openai-completions">,
 } as const;

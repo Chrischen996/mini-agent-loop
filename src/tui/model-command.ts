@@ -7,7 +7,7 @@ import {
 } from "../models.ts";
 import type { ModelSwitchOverrides } from "../llm/index.ts";
 import type { AcMode } from "./input-utils.ts";
-import type { ModelPickerSection } from "./model-picker.ts";
+import { ADD_CUSTOM_MODEL_ROW, type ModelPickerSection } from "./model-picker.ts";
 
 function parseGatewayProtocol(value: string | undefined): LlmGatewayProtocol | undefined {
   if (value === "openai-compatible" || value === "openai" || value === "chat") return "openai-compatible";
@@ -152,10 +152,12 @@ export function modelChoices(query = "", models = getAllModels()): {
   contextWindows: Record<string, number>;
 } {
   const filtered = filterModelsByQuery(query, models);
-  return {
-    references: filtered.map((model) => `${model.provider}/${model.id}`),
-    contextWindows: Object.fromEntries(
-      filtered.map((model) => [`${model.provider}/${model.id}`, model.contextWindow]),
-    ),
-  };
+  const references = filtered.map((model) => `${model.provider}/${model.id}`);
+  const contextWindows = Object.fromEntries(
+    filtered.map((model) => [`${model.provider}/${model.id}`, model.contextWindow]),
+  );
+  if (!query.trim() || ADD_CUSTOM_MODEL_ROW.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) {
+    references.unshift(ADD_CUSTOM_MODEL_ROW);
+  }
+  return { references, contextWindows };
 }

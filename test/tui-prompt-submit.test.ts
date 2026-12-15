@@ -13,6 +13,8 @@ const base: PromptSubmitState = {
   configuredModelCandidates: [],
   modelCandidates: [],
   diffFiles: [],
+  sessionCandidates: [],
+  sessionLoading: false,
 };
 
 const state = (overrides: Partial<PromptSubmitState>): PromptSubmitState => ({ ...base, ...overrides });
@@ -26,8 +28,29 @@ describe("resolvePromptSubmit", () => {
     });
   });
 
-  it("swallows Enter while the saved-session picker owns the prompt", () => {
-    assert.deepEqual(resolvePromptSubmit(state({ acMode: "session-list" })), { kind: "ignore" });
+  it("resumes the highlighted saved session when Enter lands on the picker", () => {
+    assert.deepEqual(
+      resolvePromptSubmit(state({
+        acMode: "session-list",
+        acIndex: 1,
+        sessionCandidates: [{ id: "abc" }, { id: "def" }],
+      })),
+      { kind: "accept-session", index: 1 },
+    );
+  });
+
+  it("swallows Enter while the session picker is still loading", () => {
+    assert.deepEqual(
+      resolvePromptSubmit(state({ acMode: "session-list", sessionLoading: true })),
+      { kind: "ignore" },
+    );
+  });
+
+  it("swallows Enter when the session picker has no candidates", () => {
+    assert.deepEqual(
+      resolvePromptSubmit(state({ acMode: "session-list", sessionCandidates: [] })),
+      { kind: "ignore" },
+    );
   });
 
   it("opens the highlighted workspace diff", () => {
@@ -94,5 +117,14 @@ describe("resolvePromptSubmit", () => {
       modelCandidates: ["openai/gpt-4o"],
     }));
     assert.deepEqual(decision, { kind: "select-model", reference: "openai/gpt-4o" });
+  });
+
+  it("opens the custom-model wizard from the Add custom model row", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "",
+      acMode: "model-picker",
+      modelCandidates: ["add-custom-model", "openai/gpt-4o"],
+    }));
+    assert.deepEqual(decision, { kind: "add-custom-model" });
   });
 });

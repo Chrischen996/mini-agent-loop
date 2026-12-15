@@ -61,6 +61,7 @@ export type UseSessionSubmitOptions = {
   setModelSetup: (state: ModelSetupState | undefined) => void;
   setPendingProfileSetup: (state: PendingProfileSetup | null) => void;
   clearAc: () => void;
+  submitCustomModel: (value: string) => Promise<boolean>;
 
   goalConfig: TurnExecutionContext["goalConfig"];
   getGoalSession: TurnExecutionContext["getGoalSession"];
@@ -88,6 +89,10 @@ export function useSessionSubmit(options: UseSessionSubmitOptions) {
     // state and waited for the next message). Pure management subcommands
     // (status/clear/pause/resume/complete) keep their notice-only behavior.
     let goalKickoffPrompt: string | undefined;
+    const customModelSetupActive = o.acModeRef.current === "custom-model-setup";
+    if (customModelSetupActive && await o.submitCustomModel(trimmed)) {
+      return;
+    }
     const allowEmptyApiKey =
       o.acModeRef.current === "model-setup" && o.modelSetupRef.current?.field === "apiKey";
     const hasPendingImages = o.pendingImagesRef.current.length > 0;

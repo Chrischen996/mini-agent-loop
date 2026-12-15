@@ -69,6 +69,7 @@ export type AcMode =
   | "model-setup"
   | "profile-name"
   | "profile-list"
+  | "custom-model-setup"
   | "multi-agent-model"
   | "multi-agent-mode"
   | "multi-agent-roles"
@@ -102,6 +103,13 @@ export function promptPlaceholder(context: PromptPlaceholderContext = {}): strin
         : "Enter API key (or leave blank for env)";
     case "profile-name":
       return "Enter a profile name (for example coding-fast)";
+    case "custom-model-setup":
+      if (context.modelSetupField === "provider") return "Enter a provider id (for example my-gateway)";
+      if (context.modelSetupField === "baseUrl") return "Enter Base URL";
+      if (context.modelSetupField === "apiKey") return "Enter API key";
+      if (context.modelSetupField === "protocol") return "Choose a protocol: Enter OpenAI Chat Completions, or type anthropic/responses";
+      if (context.modelSetupField === "reasoning") return "Enable reasoning? Enter yes or no";
+      return "Default thinking level: off, minimal, low, medium, high, xhigh, max, or ultra";
     case "profile-list":
       return "↑↓ select profile, Enter activate";
     case "multi-agent-model":
@@ -125,6 +133,7 @@ export function shouldAcceptAutocompleteOnEnter(acMode: AcMode): boolean {
     || acMode === "file"
     || acMode === "model"
     || acMode === "model-picker"
+    || acMode === "custom-model-setup"
     || acMode === "session-list"
     || acMode === "resume-messages"
     || acMode === "background-task-list"

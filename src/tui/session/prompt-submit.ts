@@ -10,7 +10,7 @@
 import { isExactSlashCommand } from "../autocomplete.ts";
 import { shouldAcceptAutocompleteOnEnter, type AcMode } from "../input-utils.ts";
 import { modelCommandFromPickerInput, shouldSubmitTypedModelCommand } from "../model-command.ts";
-import type { ModelPickerSection } from "../model-picker.ts";
+import { ADD_CUSTOM_MODEL_ROW, type ModelPickerSection } from "../model-picker.ts";
 import type { CommandDef } from "../slash-commands.ts";
 import type { ProfileSummary } from "../types.ts";
 
@@ -23,10 +23,12 @@ export type PromptSubmitState = {
   configuredModelCandidates: readonly ProfileSummary[];
   modelCandidates: readonly string[];
   diffFiles: readonly string[];
+  sessionCandidates?: readonly { id: string }[];
+  sessionLoading?: boolean;
 };
 
 export type PromptSubmitDecision =
-  /** The overlay owns the screen; Enter is a no-op (e.g. the session picker). */
+  /** The overlay owns the screen; Enter is a no-op (e.g. the model setup forms). */
   | { kind: "ignore" }
   /** Open the highlighted workspace diff instead of submitting text. */
   | { kind: "open-diff"; path: string | undefined }
@@ -34,8 +36,12 @@ export type PromptSubmitDecision =
   | { kind: "accept-command" }
   /** Complete the highlighted file reference into the prompt. */
   | { kind: "accept-file" }
+  /** Resume the highlighted saved session from the session-list picker. */
+  | { kind: "accept-session"; index: number }
   /** Activate a saved profile from the picker's Configured models section. */
   | { kind: "activate-profile"; name: string }
+  /** Start the Add custom model wizard from the catalog picker. */
+  | { kind: "add-custom-model" }
   /** Select the highlighted catalog model (forces its credential form). */
   | { kind: "select-model"; reference: string }
   /** Submit this text as a prompt turn. */
@@ -44,14 +50,21 @@ export type PromptSubmitDecision =
 /**
  * Decide what Enter means for the current overlay state.
  *
- * Order matters and mirrors the shipped behavior: the session picker swallows
- * Enter, the diff picker opens a diff, then the autocomplete overlays complete
- * or submit, and plain text always falls through to a normal turn.
+ * Order matters and mirrors the shipped behavior: the diff picker opens a
+ * diff, the session picker resumes the highlighted session, then the
+ * autocomplete overlays complete or submit, and plain text always falls
+ * through to a normal turn.
  */
 export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecision {
   const { value, acMode, acIndex, modelPickerSection } = state;
 
-  if (acMode === "session-list") return { kind: "ignore" };
+  if (acMode === "session-list") {
+    // Enter resumes the highlighted saved session (same target as Tab). While
+    // the list is still loading — or empty — Enter is a no-op so a stale
+    // index cannot point at nothing.
+    if (state.sessionLoading || !state.sessionCandidates?.length) return { kind: "ignore" };
+    return { kind: "accept-session", index: acIndex };
+  }
 
   if (acMode === "workspace-diff-files") {
     return { kind: "open-diff", path: state.diffFiles[acIndex] };
@@ -77,6 +90,10 @@ export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecis
       // The picker holds the bare query; restore the command so Enter switches
       // the model instead of sending the reference as a prompt.
       return { kind: "submit", value: modelCommandFromPickerInput(value), recordHistory: true };
+    }
+    if (acMode === "model-picker") {
+      const chosen = state.modelCandidates[acIndex];
+      if (chosen === ADD_CUSTOM_MODEL_ROW) return { kind: "add-custom-model" };
     }
     if (acMode === "model-picker" && modelPickerSection === "configured") {
       return { kind: "ignore" };

@@ -15,6 +15,7 @@ import type { CommandDef } from "../slash-commands.ts";
 import type { ModelPickerSection } from "../model-picker.ts";
 import type { TuiAction } from "../state.ts";
 import type { ProfileSummary } from "../types.ts";
+import type { PersistedSessionMeta } from "../../session-store.ts";
 
 export type UsePromptSubmitOptions = {
   dispatch: Dispatch<TuiAction>;
@@ -27,11 +28,15 @@ export type UsePromptSubmitOptions = {
   cmdCandidates: readonly CommandDef[];
   configuredModelCandidates: readonly ProfileSummary[];
   modelCandidates: readonly string[];
+  sessionCandidates?: readonly PersistedSessionMeta[];
+  sessionLoading?: boolean;
   /** Live workspace diff list, read at submit time. */
   getDiffFiles: () => readonly string[];
   acceptCommand: (index: number) => void;
   acceptFile: (index: number) => void;
+  acceptSession: (index: number) => void;
   activateConfiguredProfile: (name: string) => void;
+  addCustomModel: () => void;
   selectModel: (reference: string) => void;
   recordHistory: (value: string) => void;
   submit: (value: string) => void;
@@ -52,6 +57,8 @@ export function usePromptSubmit(options: UsePromptSubmitOptions): (value: string
         cmdCandidates: o.cmdCandidates,
         configuredModelCandidates: o.configuredModelCandidates,
         modelCandidates: o.modelCandidates,
+        sessionCandidates: o.sessionCandidates,
+        sessionLoading: o.sessionLoading,
         diffFiles: o.getDiffFiles(),
       }),
       o.acIndex,
@@ -62,7 +69,9 @@ export function usePromptSubmit(options: UsePromptSubmitOptions): (value: string
         setAcMode: o.setAcMode,
         acceptCommand: o.acceptCommand,
         acceptFile: o.acceptFile,
+        acceptSession: o.acceptSession,
         activateConfiguredProfile: o.activateConfiguredProfile,
+        addCustomModel: o.addCustomModel,
         selectModel: o.selectModel,
         recordHistory: o.recordHistory,
         submit: o.submit,

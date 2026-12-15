@@ -1539,16 +1539,30 @@ describe("the single Ink terminal", () => {
     }
   });
 
-  it("handles the command catalog and unknown commands locally", async () => {
+  it("lists the command catalog and notes unknown commands before sending them on", async () => {
     const view = open();
     try {
       await submit(view, "/help");
       assert.match(view.lastFrame() ?? "", /\/help\s+Show help/);
       assert.match(view.lastFrame() ?? "", /\/init \[--force\] \[--print\]/);
 
-      await submit(view, "/deploy the app");
-      assert.match(view.lastFrame() ?? "", /\/deploy is not a command/);
-      assert.doesNotMatch(view.lastFrame() ?? "", /Working…/);
+      // Unknown slash names no longer block submission: a notice is shown
+      // and the text continues into an ordinary agent turn. Stub the model
+      // so the follow-up turn never reaches a real endpoint.
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(
+        ['data: ' + JSON.stringify({ choices: [{ delta: { content: "deployed" }, finish_reason: null }] })].join("\n\n"),
+        { headers: { "content-type": "text/event-stream" } },
+      )) as typeof fetch;
+      try {
+        await submit(view, "/deploy the app");
+        for (let attempt = 0; attempt < 60 && !(view.lastFrame() ?? "").includes("sending it as a message"); attempt += 1) {
+          await waitForRender();
+        }
+        assert.match(view.lastFrame() ?? "", /sending it as a message/);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     } finally {
       view.cleanup();
     }
@@ -1831,6 +1845,19 @@ describe("the single Ink terminal", () => {
       assert.match(view.lastFrame() ?? "", /Search models/);
       assert.match(view.lastFrame() ?? "", /Enter select/);
       assert.match(view.lastFrame() ?? "", /Plan mode|计划/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("offers Add custom model in the catalog picker", async () => {
+    const view = open();
+    try {
+      await submit(view, "/model");
+      for (let attempt = 0; attempt < 12 && !(view.lastFrame() ?? "").includes("Add custom model"); attempt += 1) {
+        await waitForRender();
+      }
+      assert.match(view.lastFrame() ?? "", /Add custom model/);
     } finally {
       view.cleanup();
     }

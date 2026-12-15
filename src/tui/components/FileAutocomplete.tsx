@@ -8,6 +8,7 @@ import { PICKER_HEADING_PREFIX } from "../render-lines.ts";
 import { formatContextWindow as formatContextWindowShared } from "../status-line.ts";
 import type { ProfileSummary } from "../types.ts";
 import { configuredModelDetailText, configuredModelRowText, type ModelPickerSection } from "../model-picker.ts";
+import { ADD_CUSTOM_MODEL_ROW } from "../model-picker.ts";
 
 // ─── Command palette ─────────────────────────────────────────────────────────
 
@@ -171,17 +172,22 @@ export function formatContextWindow(value: number): string {
 
 export function ModelPicker({ candidates, configuredModels, section, showSections, contextWindows, selectedIndex, query, current, maxVisible = pickerMaxVisibleItems("model"), width }: ModelPickerProps): React.ReactElement | null {
   const configured = showSections && section === "configured";
+  const catalogItems = candidates.map((model) => ({
+    key: model,
+    label: model === ADD_CUSTOM_MODEL_ROW
+      ? modelNameLabel("Add custom model", false)
+      : modelNameLabel(model, model === current),
+    detail: model === ADD_CUSTOM_MODEL_ROW
+      ? "discover models from a gateway"
+      : `${formatContextWindow(contextWindows[model] ?? 0)} context`,
+  }));
   const items = configured
     ? configuredModels.map((profile) => ({
       key: profile.name,
       label: configuredModelRowText(profile),
       detail: configuredModelDetailText(profile),
     }))
-    : candidates.map((model) => ({
-      key: model,
-      label: modelNameLabel(model, model === current),
-      detail: `${formatContextWindow(contextWindows[model] ?? 0)} context`,
-    }));
+    : catalogItems;
   const { visible, start } = pickerVisibleWindow(items, selectedIndex, maxVisible);
   // Fixed name column keeps model context sizes aligned.
   const nameColumn = modelNameColumn(visible.map((item) => item.key));

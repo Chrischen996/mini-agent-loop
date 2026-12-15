@@ -383,7 +383,7 @@ export class TurnRunner {
         ],
       });
       if (userContent === undefined && !isContinuation) {
-        userContent = await resolveAtRefs(text, permissionTurn, this.options.tools);
+        userContent = await resolveAtRefs(text, permissionTurn, this.options.tools, undefined, this.options.runtimeContext, this.options.cwd);
       }
       if (submitOptions.images?.length) {
         const imageParts = await Promise.all(

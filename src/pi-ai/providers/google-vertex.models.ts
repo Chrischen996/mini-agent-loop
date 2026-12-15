@@ -271,4 +271,22 @@ export const GOOGLE_VERTEX_MODELS = {
 		contextWindow: 1048576,
 		maxTokens: 65536,
 	} satisfies Model<"google-vertex">,
+	"gemini-4-neon": {
+		id: "gemini-4-neon",
+		name: "Gemini 4 Neon",
+		api: "google-vertex",
+		provider: "google-vertex",
+		baseUrl: "https://{location}-aiplatform.googleapis.com",
+		reasoning: true,
+		thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+		input: ["text", "image"],
+		cost: {
+			input: 3,
+			output: 15,
+			cacheRead: 0.15,
+			cacheWrite: 0.0833333333333333,
+		},
+		contextWindow: 1048576,
+		maxTokens: 65536,
+	} satisfies Model<"google-vertex">,
 } as const;

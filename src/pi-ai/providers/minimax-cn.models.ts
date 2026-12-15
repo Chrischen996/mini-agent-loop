@@ -74,4 +74,22 @@ export const MINIMAX_CN_MODELS = {
 		contextWindow: 1000000,
 		maxTokens: 524288,
 	} satisfies Model<"anthropic-messages">,
+	"MiniMax-M4": {
+		id: "MiniMax-M4",
+		name: "MiniMax M4",
+		api: "anthropic-messages",
+		provider: "minimax-cn",
+		baseUrl: "https://api.minimaxi.com/anthropic",
+		reasoning: true,
+		thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+		input: ["text", "image"],
+		cost: {
+			input: 0.4,
+			output: 1.6,
+			cacheRead: 0.08,
+			cacheWrite: 0.5,
+		},
+		contextWindow: 1000000,
+		maxTokens: 128000,
+	} satisfies Model<"anthropic-messages">,
 } as const;

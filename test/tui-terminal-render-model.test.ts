@@ -144,7 +144,7 @@ describe("standalone terminal render model", () => {
     const lines = buildTerminalRenderLines(createInitialState("test-model"), { autocomplete, input: "/resume" });
     assert.ok(lines.some((line) => line.text.includes("abc123456789")));
     assert.ok(lines.some((line) => line.text.includes("inspect the repository")));
-    assert.ok(lines.some((line) => line.text.includes("Enter resume selected")));
+    assert.ok(lines.some((line) => line.text.includes("Enter/Tab resume selected")));
   });
 
   it("keeps the selected session visible after moving past the first page", () => {

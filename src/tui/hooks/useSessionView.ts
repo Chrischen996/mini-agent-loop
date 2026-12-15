@@ -28,6 +28,7 @@ import type { PromptQueue } from "../prompt-queue.ts";
 import type { PersistedSessionMeta } from "../../session-store.ts";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
 import type {
+  CustomModelSetupState,
   ModelSetupState,
   PendingProfileSetup,
   ProfileListState,
@@ -118,12 +119,15 @@ export type UseSessionViewOptions = {
   modelContextWindows: Record<string, number>;
   modelQuery: string;
   modelSetup: ModelSetupState | undefined;
+  customModelSetup: CustomModelSetupState | undefined;
   pendingProfileSetup: PendingProfileSetup | null;
   profileListState: ProfileListState | null;
   setAcMode: (mode: AcMode) => void;
   acceptCommand: (index: number) => void;
   acceptFile: (index: number) => void;
+  acceptSession: (index: number) => void;
   activateConfiguredProfile: (name: string) => void;
+  addCustomModel: () => void;
   selectModel: (reference: string) => void;
   getDiffFiles: () => readonly string[];
   recordHistory: (value: string) => void;
@@ -235,7 +239,9 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
     getDiffFiles: o.getDiffFiles,
     acceptCommand: o.acceptCommand,
     acceptFile: o.acceptFile,
+    acceptSession: o.acceptSession,
     activateConfiguredProfile: o.activateConfiguredProfile,
+    addCustomModel: o.addCustomModel,
     selectModel: o.selectModel,
     recordHistory: o.recordHistory,
     submit: o.submit,
@@ -252,6 +258,7 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
     inputHistory: o.inputHistory,
     acMode: o.acMode,
     modelSetup: o.modelSetup,
+    customModelSetup: o.customModelSetup,
     onChange: o.setInputSafe,
     onPasteImage: o.handlePasteImage,
     onTab: o.handleTab,
@@ -303,6 +310,7 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
     modelQuery: o.modelQuery,
     currentModel: `${o.llm.provider}/${o.llm.model}`,
     modelSetup: o.modelSetup,
+    customModelSetup: o.customModelSetup,
     pendingProfileSetup: o.pendingProfileSetup,
     profileListState: o.profileListState,
     pickerItemRows: o.pickerItemRows,

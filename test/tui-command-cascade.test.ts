@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -147,12 +147,15 @@ describe("runCommandCascade", () => {
     }
   });
 
-  it("reports unknown slash commands instead of sending them to the model", async () => {
+  it("notes unknown slash commands but lets them reach the model", async () => {
     const h = await makeHarness();
     try {
       const result = await runCommandCascade(h.ctx, "/definitely-not-a-command");
-      assert.equal(result.handled, true);
+      assert.equal(result.handled, false);
       assert.equal(h.notices()[0]?.title, "Unknown command");
+      assert.match(h.notices()[0]?.text ?? "", /sending it as a message/);
+      // input was not consumed: the harness still holds its initial value
+      assert.equal(h.input(), "");
     } finally {
       await h.cleanup();
     }
@@ -264,6 +267,26 @@ describe("runCommandCascade", () => {
       assert.deepEqual(h.ctx.planCaptureRef.current, { prompt: "ship the cache layer", kind: "spec" });
       assert.match(String(result.handled === false ? result.planTurnOverride?.prompt : ""), /SPEC MODE/);
       assert.equal(h.ctx.execCaptureRef.current, null);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("routes a custom /specdev shortcut with @file refs into a spec capture", async () => {
+    const h = await makeHarness();
+    try {
+      await mkdir(path.join(h.ctx.cwd, ".mini-agent", "commands"), { recursive: true });
+      await writeFile(path.join(h.ctx.cwd, "requirement.md"), "Build the cache layer.", "utf8");
+      await writeFile(
+        path.join(h.ctx.cwd, ".mini-agent", "commands", "dev.md"),
+        "/specdev $ARGUMENTS\n",
+        "utf8",
+      );
+      const result = await runCommandCascade(h.ctx, "/dev implement @requirement.md");
+      assert.equal(result.handled, false);
+      assert.equal(result.handled === false ? result.planTurnOverride?.forceMode : undefined, "plan");
+      assert.match(String(result.handled === false ? result.planTurnOverride?.prompt : ""), /Build the cache layer\./);
+      assert.match(String(h.ctx.planCaptureRef.current?.prompt ?? ""), /Build the cache layer\./);
     } finally {
       await h.cleanup();
     }

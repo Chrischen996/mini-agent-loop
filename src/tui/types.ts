@@ -1,3 +1,4 @@
+import type { CustomProviderProtocol } from "../profile-store.ts";
 import type { LlmGatewayProtocol, ModelRef } from "../models.ts";
 import type { listProfiles } from "../profile-store.ts";
 
@@ -31,6 +32,18 @@ export type ProfileSummary = ReturnType<typeof listProfiles>[number];
 export type ProfileListState = {
   profiles: ProfileSummary[];
   selectedIndex: number;
+};
+
+/** `/model` → Add custom model wizard state. */
+export type CustomModelSetupState = {
+  field: "provider" | "baseUrl" | "apiKey" | "protocol" | "reasoning" | "thinkingLevel";
+  provider: string;
+  baseUrl: string;
+  apiKey: string;
+  protocol: CustomProviderProtocol;
+  reasoning: boolean;
+  thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  error?: string;
 };
 
 /**
