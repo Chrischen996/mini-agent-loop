@@ -1,0 +1,181 @@
+src/communication/ask-user-tool.ts
+  s_537d3e4a563a28::t_b3ca2e484c0494 17,29,67-72,95-100,106
+  s_537d3e4a563a28::t_65c2dd1ddb3b9e 15,56-60,89,104
+src/tui/plan-commands.ts
+  s_537d3e4a563a28::t_4672c2734420c2 218-221
+  s_537d3e4a563a28::t_90dae379e0a846 19,223-225,231-233
+  s_537d3e4a563a28::t_866ba1196199db 226-230
+src/tui/requirement-commands.ts
+  s_537d3e4a563a28::t_7df0fa6ceba8e1 62-65,70-71
+README.zh-CN.md
+  s_537d3e4a563a28::t_206bc30d5e5ab8 790
+src/tui/hooks/usePendingQuestion.ts
+  s_537d3e4a563a28::t_1cbf36b582ddb7 89-94
+  s_537d3e4a563a28::t_4f6d0a16fb6a96 78,82-84,95
+  s_537d3e4a563a28::t_de13356f788586 69
+  s_537d3e4a563a28::t_d3e1666a415d1f 29-35,57,118,132
+  s_537d3e4a563a28::t_ebbb38b1d37e00 64
+  s_537d3e4a563a28::t_f4ea1ffdcbce90 99
+  s_537d3e4a563a28::t_8574178dc269f4 79-81,85-87
+test/ask-user.test.ts
+  s_537d3e4a563a28::t_a906ac9e48ec24 147
+  s_537d3e4a563a28::t_5cf51b6745760e 145-146,148
+  s_537d3e4a563a28::t_2c6691abd99efe 38-58,93-100,149
+src/tui/ask-user-card-metrics.ts
+  s_537d3e4a563a28::t_a3f2c8ad165564 38,94,97-98
+CHANGELOG.md
+  s_537d3e4a563a28::t_9d01b1d9176365 12-17
+src/tui/state.ts
+  s_537d3e4a563a28::t_7f3b30ffaacc16 160-161
+  s_537d3e4a563a28::t_0acd573061fbcf 163-167
+src/tools/types.ts
+  s_537d3e4a563a28::t_a47d504a3f8003 37
+  s_537d3e4a563a28::t_f6b8932c7fa69a 39
+src/tui/components/AskUserPanel.tsx
+  s_537d3e4a563a28::t_eb47d9d1726aa4 79-84
+  s_537d3e4a563a28::t_c4364602f95363 50-57
+  s_537d3e4a563a28::t_84e604d5c7988f 35
+test/requirement-commands.test.ts
+  s_537d3e4a563a28::t_7c495affc369ae 111-112
+  s_537d3e4a563a28::t_ec3553e29e5210 453-530
+src/tui/AgentSessionApp.tsx
+  s_537d3e4a563a28::t_df9c205f8c3084 599-606
+src/communication/ask-user.ts
+  s_537d3e4a563a28::t_74b0c486da3ca8 100
+  s_537d3e4a563a28::t_027cce3c825d1c 104
+  s_537d3e4a563a28::t_eebece98f97363 34-35,68,85,128
+  s_537d3e4a563a28::t_9a3f7a01275088 38-43,75-81,87,130
+src/tui/state/types.ts
+  s_537d3e4a563a28::t_d6adf5ac8443fe 65-66
+  s_537d3e4a563a28::t_3bd8e1e293faa8 68-69
+README.md
+  s_537d3e4a563a28::t_367357bd5a6f46 1314-1322
+src/loop.ts
+  s_537d3e4a563a28::t_cb145d469c1eea 68,1246
+  s_537d3e4a563a28::t_1d0202a7d8e12e 458
+  s_537d3e4a563a28::t_cca2884e3bb709 456
+src/tui/terminal-overlay-lines.ts
+  s_537d3e4a563a28::t_732acdb5c1a17a 157-158
+  s_537d3e4a563a28::t_fcb9608b10680e 126
+  s_537d3e4a563a28::t_2576043e012ea5 135-142
+test/tui-ask-user-card-metrics.test.ts
+  s_537d3e4a563a28::t_ddd26aa3bd1541 105-111
+  s_537d3e4a563a28::t_0d7182f69e3c79 96-104,112-123
+test/tui-ask-user-state.test.ts
+  s_537d3e4a563a28::t_a4d686e7661abe 30-45,117-129
+  s_537d3e4a563a28::t_5b82a4ee9bd33e 130
+src/requirement/spec.ts
+  s_537d3e4a563a28::t_a6e11d48c79253 8-13
+  s_537d3e4a563a28::t_bc68c133c97978 18-19,21-23
+  s_537d3e4a563a28::t_a7384350bbeb89 20
+src/tui/components/PromptInput.tsx
+  s_537d3e4a563a28::t_aba745de05e6a3 49-50,119
+  s_537d3e4a563a28::t_9b100a79020cbe 183-186
+  s_537d3e4a563a28::t_284a522a3ed598 187
+src/tui/components/SessionFooter.tsx
+  s_537d3e4a563a28::t_b2a1fb462ed4a7 59
+  s_537d3e4a563a28::t_c3095e55ea7a61 158
+src/loop/tool-execution.ts
+  s_537d3e4a563a28::t_2ebf59f59a5a61 65
+  s_537d3e4a563a28::t_f01c6789e5e01a 67
+src/tui/state/loop-events.ts
+  s_537d3e4a563a28::t_0c1a85a5ac2409 539
+  s_537d3e4a563a28::t_932330e5368de5 537
+  s_537d3e4a563a28::t_68340a73de5e29 543-545
+test/tui-ink-app.test.ts
+  s_537d3e4a563a28::t_4701ad6c48c009 224-248
+test/tui-use-pending-question.test.ts
+  s_537d3e4a563a28::t_f9127ccd4b2199 17,37-39,136
+  s_537d3e4a563a28::t_ffc5e2053c2762 249-265
+  s_537d3e4a563a28::t_50bc93b7e15849 279-295
+src/tui/hooks/useSessionFooter.ts
+  s_537d3e4a563a28::t_ce42e336083116 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6e3be5ad990eaede9e568c8f256c309a4a9890e6",
+  "prompts": {},
+  "sessions": {
+    "s_537d3e4a563a28": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27923-5339-7c61-9e40-915ef5131fd9",
+        "model": "auto/deepseek-v4.1-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_027cce3c825d1c": 1,
+    "t_0acd573061fbcf": 1,
+    "t_0c1a85a5ac2409": 1,
+    "t_0d7182f69e3c79": 1,
+    "t_1cbf36b582ddb7": 1,
+    "t_1d0202a7d8e12e": 1,
+    "t_206bc30d5e5ab8": 1,
+    "t_2576043e012ea5": 1,
+    "t_2c6691abd99efe": 1,
+    "t_2ebf59f59a5a61": 1,
+    "t_31fc8fc53991a3": 1,
+    "t_367357bd5a6f46": 1,
+    "t_3bd8e1e293faa8": 1,
+    "t_3c383f2002bc5c": 1,
+    "t_4672c2734420c2": 1,
+    "t_4701ad6c48c009": 1,
+    "t_4f6d0a16fb6a96": 1,
+    "t_50bc93b7e15849": 1,
+    "t_513892541adcd4": 1,
+    "t_5cf51b6745760e": 1,
+    "t_65c2dd1ddb3b9e": 1,
+    "t_68340a73de5e29": 1,
+    "t_6fc0a4d4bdd8cb": 1,
+    "t_732acdb5c1a17a": 1,
+    "t_74b0c486da3ca8": 1,
+    "t_7c495affc369ae": 1,
+    "t_7df0fa6ceba8e1": 1,
+    "t_7f3b30ffaacc16": 1,
+    "t_84e604d5c7988f": 1,
+    "t_8574178dc269f4": 1,
+    "t_866ba1196199db": 1,
+    "t_8956ce2def05e0": 1,
+    "t_90c57541f31413": 1,
+    "t_90dae379e0a846": 1,
+    "t_932330e5368de5": 1,
+    "t_9a3f7a01275088": 1,
+    "t_9b100a79020cbe": 1,
+    "t_9d01b1d9176365": 1,
+    "t_a3f2c8ad165564": 1,
+    "t_a47d504a3f8003": 1,
+    "t_a4d686e7661abe": 1,
+    "t_a6e11d48c79253": 1,
+    "t_a7384350bbeb89": 1,
+    "t_a906ac9e48ec24": 1,
+    "t_aba745de05e6a3": 1,
+    "t_b2a1fb462ed4a7": 1,
+    "t_b3ca2e484c0494": 1,
+    "t_bc68c133c97978": 1,
+    "t_c3095e55ea7a61": 1,
+    "t_c4364602f95363": 1,
+    "t_cb145d469c1eea": 1,
+    "t_cca2884e3bb709": 1,
+    "t_ce42e336083116": 1,
+    "t_d3e1666a415d1f": 1,
+    "t_d6adf5ac8443fe": 1,
+    "t_ddd26aa3bd1541": 1,
+    "t_de13356f788586": 1,
+    "t_df9c205f8c3084": 1,
+    "t_e0deae33de2237": 1,
+    "t_e54d2e042e02e0": 1,
+    "t_eb47d9d1726aa4": 1,
+    "t_ebbb38b1d37e00": 1,
+    "t_ec3553e29e5210": 1,
+    "t_eebece98f97363": 1,
+    "t_f01c6789e5e01a": 1,
+    "t_f4ea1ffdcbce90": 1,
+    "t_f6b8932c7fa69a": 1,
+    "t_f9127ccd4b2199": 1,
+    "t_fcb9608b10680e": 1,
+    "t_ffc5e2053c2762": 1
+  }
+}
