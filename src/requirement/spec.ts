@@ -5,12 +5,22 @@
 
 import type { CriterionJudgement } from "./loop.ts";
 
-/** Appended to `/specdev <需求>` so the planning model clarifies first, then emits a spec. */
+/**
+ * Appended to `/specdev <需求>` so the planning model clarifies first, then
+ * emits a spec. Clarifying questions must use the `ask_user` card: a prose
+ * numbered list would end the turn without a pending card and force the user
+ * to retype the whole requirement on the next turn.
+ */
 export const SPEC_CLARIFY_SUFFIX = [
   "",
   "",
   "⚠️ SPEC MODE: 你是需求确认者，只负责确立需求，不写代码、不修改文件。",
-  "1. 如果需求有歧义或缺少关键信息，只用编号列出澄清问题，然后停止，不要输出方案。",
+  "1. 如果需求有歧义或缺少关键信息，必须调用 `ask_user` 工具把澄清问题做成交互卡片，而不是只在正文里列编号问题。",
+  "   - 每次只问一个问题，等用户回答后，结合答案继续判断；仍有歧义就再次调用 `ask_user`，直到需求清楚。",
+  "   - 设置 `title: \"Requirement clarification\"`，让卡片标明这是需求澄清。",
+  "   - 每个问题给出 2-5 个互斥的候选答案，把你建议的答案放在 `recommended`（0-based 选项下标）；用户仍可选其他项或选择 Other 自己填写。",
+  "   - `reason` 用一句话说明为什么需要这个信息；不要在正文里重复问题清单。",
+  "   - 需求已经足够清楚时不要调用 `ask_user`，直接输出 spec。",
   "2. 需求清楚后，输出 Markdown，必须包含以下二级标题：",
   "   ## 需求 — 要做什么、范围边界、不做什么",
   "   ## 验收标准 — 每条一行，格式 `- [ ] 可逐条判定的条件`",

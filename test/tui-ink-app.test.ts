@@ -221,6 +221,31 @@ describe("the single Ink terminal", () => {
     }
   });
 
+  it("keeps the prompt draft unchanged while an overlay owns editing", async () => {
+    const submitted: string[] = [];
+    function PromptHarness(): React.ReactElement {
+      const [value, setValue] = useState("keep me");
+      return React.createElement(PromptInput, {
+        value,
+        onChange: setValue,
+        onSubmit: (text: string) => submitted.push(text),
+        editable: false,
+      });
+    }
+
+    const view = render!(React.createElement(PromptHarness));
+    try {
+      await waitForRender();
+      view.stdin.write("X");
+      await waitForRender();
+      view.stdin.write("\r");
+      await waitForRender();
+      assert.equal(submitted.length, 0, "Enter is swallowed while the overlay owns the keyboard");
+    } finally {
+      view.cleanup();
+    }
+  });
+
   it("routes Kitty Ctrl+Enter through the prompt control handler", async () => {
     let handled = false;
     function PromptHarness(): React.ReactElement {

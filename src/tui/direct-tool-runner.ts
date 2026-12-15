@@ -16,6 +16,15 @@ export type DirectToolRunnerDeps = {
   dispatch: (action: TuiAction) => void;
   toolExecutionBroker?: ToolExecutionBroker;
   runtimeContext?: RuntimeExecutionContext;
+  /**
+   * Extra tool set consulted when `allTools` has no tool of the requested
+   * name. The SpecDev path uses this to resolve `subagent` against the
+   * depth-capped factory tool set that the ordinary agent loop never sees.
+   * Resolution order is strict: `allTools` first, then this set. When the
+   * name is in neither, the explicit `Unknown tool` result is returned —
+   * never a silent fallback.
+   */
+  extraTools?: ToolProvider;
 };
 
 export type DirectToolRunResult = {
@@ -33,7 +42,8 @@ export async function runDirectTool(
 ): Promise<DirectToolRunResult> {
   const { allTools, permissionSessionId, getPermissionManager, abortSignal, dispatch } = deps;
 
-  const tool = resolveToolProvider(allTools).find((t) => t.name === toolName);
+  const tool = resolveToolProvider(allTools).find((t) => t.name === toolName)
+    ?? (deps.extraTools ? resolveToolProvider(deps.extraTools).find((t) => t.name === toolName) : undefined);
   const fakeCall: ToolCall = { id: `direct-${randomUUID()}`, name: toolName, arguments: args };
 
   if (!tool) {

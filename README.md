@@ -1311,11 +1311,15 @@ text after `/specdev` is treated as the requirement. The old `/spec`,
 `/spec-run`, and `/spec-continue` commands are no longer recognized.
 
 1. **`/specdev <requirement>`** runs a plan-mode turn whose prompt asks the
-   planning model to clarify first, then emit a spec with a `## 需求` and a
-   `## 验收标准` section (one checkable criterion per line). The capture is
-   tagged `kind: "spec"`; if the turn only asked clarifying questions — that
-   is, the answer contains no acceptance criteria — nothing is saved and the
-   notice explains what a spec still needs.
+   planning model to clarify through the `ask_user` card before emitting a spec
+   with a `## 需求` and a `## 验收标准` section (one checkable criterion per
+   line). Each clarification card asks one question, offers 2-5 choices with
+   the model's suggestions marked `★ Recommended` and pre-focused, and always
+   keeps the `Other (type your own answer)` row for a custom answer. The
+   capture is tagged `kind: "spec"` and survives question turns, so answering
+   a card continues the same clarification instead of requiring the requirement
+   to be retyped. If the model answers in prose with no acceptance criteria,
+   nothing is saved and the notice explains what a spec still needs.
 2. **Bare `/specdev`** always opens a model-choice question first, before any
    spec or approval check. The choices list saved profiles, configuring a new dedicated
    coder, continuing with an already bound coder, and cancelling. Choosing a new

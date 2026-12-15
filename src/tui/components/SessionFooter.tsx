@@ -56,6 +56,7 @@ export type SessionFooterProps = {
     placeholder: string;
     mask: string | undefined;
     pasteEnabled: boolean;
+    editable: boolean;
     focus: boolean;
     queuedCount: number;
     steerCount: number;
@@ -154,6 +155,7 @@ export function SessionFooter({
             onScrollContext={prompt.onScrollContext}
             onControlKey={prompt.onControlKey}
             pasteEnabled={prompt.pasteEnabled}
+            editable={prompt.editable}
             focus={prompt.focus}
             mask={prompt.mask}
             onSubmit={prompt.onSubmit}

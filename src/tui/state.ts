@@ -157,9 +157,14 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
         // An unanswered question has no such staleness rule: it is only
         // consumed by being answered, so a snapshot that carries it restores
         // the card exactly as it was pending. The persisted shape holds only
-        // the question content; cursor/selection are view state rebuilt here.
+        // the question content; cursor/selection are view state rebuilt here,
+        // starting on the model's recommended option when one exists.
         pendingQuestion: action.pendingQuestion
-          ? { ...action.pendingQuestion, cursor: 0, selected: [] }
+          ? {
+              ...action.pendingQuestion,
+              cursor: action.pendingQuestion.recommended?.[0] ?? 0,
+              selected: [],
+            }
           : undefined,
         todoPlan: state.todoPlan,
         todos: action.todos ?? [],

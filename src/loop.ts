@@ -65,7 +65,7 @@ import type { Skill, SkillRegistry } from "./skills/types.ts";
 import { defaultSkillRegistry } from "./skills/registry.ts";
 import { resolveActiveSkills, applySkillPromptFragments, runSkillHooks } from "./loop/skill-resolution.ts";
 import { createToolExecutor, executeTurnTools } from "./loop/tool-execution.ts";
-import { ASK_USER_TOOL_NAME } from "./communication/ask-user.ts";
+import { isAskUserToolName } from "./communication/ask-user.ts";
 import { createAutoCheckpointer } from "./loop/auto-checkpoint.ts";
 import { runAutoValidation } from "./loop/auto-validation.ts";
 import type { PlanActEvent } from "./plan/types.ts";
@@ -453,7 +453,9 @@ export type LoopEvent =
   | {
       type: "user_question";
       question: string;
+      title?: string;
       options?: string[];
+      recommended?: number[];
       actions?: string[];
       multiSelect?: boolean;
       reason?: string;
@@ -1241,7 +1243,7 @@ async function runAgentTurnInternal(
     // user message, so calling the model again would only burn a turn to say
     // "waiting". The checkpoint mirrors the native done path so resume/continue
     // still records this turn as completed.
-    if (calls.some((call) => call.name === ASK_USER_TOOL_NAME)) {
+    if (calls.some((call) => isAskUserToolName(call.name))) {
       onEvent?.({ type: "done", messages });
       await triggerCheckpoint("completed", { turn });
       return "done";

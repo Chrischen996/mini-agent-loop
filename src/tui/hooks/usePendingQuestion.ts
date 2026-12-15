@@ -26,6 +26,13 @@ export type UsePendingQuestionOptions = {
   dispatch: Dispatch<TuiAction>;
   /** Submit the next prompt (identity-stable; the component stores it in a ref). */
   handleSubmitRef: MutableRefObject<(text: string) => Promise<void>>;
+  /**
+   * Release a pending `/specdev` clarification capture when the user skips
+   * the card. The capture deliberately survives answered question turns, so
+   * an explicit skip must clear it; otherwise a later plain prompt could save
+   * an unrelated answer as the requirement spec.
+   */
+  onQuestionSkipped?: () => void;
 };
 
 export type PendingQuestionActions = {
@@ -47,21 +54,19 @@ export type PendingQuestionActions = {
  * replayed from a persisted session and the hook stays free of local mirrors.
  */
 export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQuestionActions {
-  const { stateRef, dispatch, handleSubmitRef } = options;
+  const { stateRef, dispatch, handleSubmitRef, onQuestionSkipped } = options;
 
   const submitAnswer = useCallback(
     (pending: PendingQuestionState, index: number | undefined) => {
       const questionOptions = pending.options ?? [];
       if (questionOptions.length === 0) return;
       const chosen = index ?? pending.cursor;
-      if (chosen >= questionOptions.length) {
-        dispatch({ type: "CLEAR_QUESTION" });
-        return;
-      }
+      if (chosen < 0 || chosen > questionOptions.length) return;
       const hasAction = pending.actions !== undefined && chosen < pending.actions.length;
       if (hasAction) {
         const action = pending.actions![chosen]!;
         dispatch({ type: "CLEAR_QUESTION" });
+        if (!action.trim()) return;
         const commands = action.split("\n").map((command) => command.trim()).filter(Boolean);
         void (async () => {
           for (const command of commands) {
@@ -70,13 +75,28 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
         })();
         return;
       }
+      const optionCount = questionOptions.length;
+      // The synthetic Other row is an action ("type your own"), not an option:
+      // leave the option list and return focus to the prompt for every mode.
+      if (chosen === optionCount) {
+        dispatch({ type: "CLEAR_QUESTION" });
+        return;
+      }
+      const picked = pending.multiSelect && pending.selected.length > 0
+        ? pending.selected
+        : [chosen];
       const answer = formatAskUserAnswer(
-        { question: pending.question, options: questionOptions, multiSelect: pending.multiSelect },
-        pending.multiSelect && pending.selected.length > 0 ? pending.selected : [chosen],
+        {
+          question: pending.question,
+          ...(pending.title ? { title: pending.title } : {}),
+          options: questionOptions,
+          multiSelect: pending.multiSelect,
+        },
+        picked,
       );
       if (!answer) return;
       dispatch({ type: "CLEAR_QUESTION" });
-      void handleSubmitRef.current(askUserAnswerPrompt(pending.question, answer));
+      void handleSubmitRef.current(askUserAnswerPrompt(pending.question, answer, pending.title));
     },
     [dispatch, handleSubmitRef],
   );
@@ -95,6 +115,7 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
       }
       if (decision.kind === "dismiss") {
         dispatch({ type: "CLEAR_QUESTION" });
+        onQuestionSkipped?.();
         dispatch({
           type: "ADD_NOTICE",
           title: "Question skipped",
@@ -108,7 +129,7 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
       }
       submitAnswer(pending, decision.index);
     },
-    [dispatch, stateRef, submitAnswer],
+    [dispatch, stateRef, submitAnswer, onQuestionSkipped],
   );
 
   return { resolveQuestion };

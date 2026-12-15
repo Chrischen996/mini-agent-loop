@@ -39,6 +39,17 @@ export type SubagentToolsFactoryDeps = {
   onSearchOrchestrationEvent?: (event: SearchOrchestrationEvent) => void;
   /** Stable project root that `isolation: "worktree"` subagents source their git worktrees from. */
   worktreeSourceCwd?: string;
+  /**
+   * Cap the sub-agent nesting depth of the tools this factory builds.
+   *
+   * Unset, the normal-agent default (3) applies. The SpecDev execution path
+   * sets this to 1: its coder/reviewer children already run at depth 1, so
+   * they cannot spawn further sub-agents, while the ordinary agent loop keeps
+   * its original nested delegation. It is compared by value in
+   * `dependenciesChanged`, so a factory configured for 1 never shares a
+   * rebuild with the default factory (they are separate instances anyway).
+   */
+  maxDepth?: number;
 };
 
 /**
@@ -102,6 +113,7 @@ export class SubagentToolsFactory {
     if (previous.globalConcurrencyLimit !== deps.globalConcurrencyLimit) return true;
     if (previous.sessionConcurrencyLimit !== deps.sessionConcurrencyLimit) return true;
     if (previous.worktreeSourceCwd !== deps.worktreeSourceCwd) return true;
+    if (previous.maxDepth !== deps.maxDepth) return true;
     if (roleConfigsIdentity(previous.roleLlmConfigs) !== roleConfigsIdentity(deps.roleLlmConfigs)) return true;
     if (roleConfigsIdentity(previous.sessionRoleLlmConfigs) !== roleConfigsIdentity(deps.sessionRoleLlmConfigs)) return true;
     if (Boolean(previous.searchOrchestrationEnabled) !== Boolean(deps.searchOrchestrationEnabled)) return true;
@@ -125,6 +137,9 @@ export class SubagentToolsFactory {
         globalTokenBudget: deps.globalTokenBudget,
         globalConcurrencyLimit: deps.globalConcurrencyLimit,
         ...(deps.sessionConcurrencyLimit ? { sessionConcurrencyLimit: deps.sessionConcurrencyLimit } : {}),
+        // Depth cap only when configured: omitting it keeps the default of 3,
+        // so a factory without `maxDepth` behaves exactly as before.
+        ...(deps.maxDepth !== undefined ? { maxDepth: deps.maxDepth } : {}),
         roleLlmConfigs: deps.roleLlmConfigs,
         sessionRoleLlmConfigs: deps.sessionRoleLlmConfigs,
         ...(deps.worktreeSourceCwd ? { worktreeSourceCwd: deps.worktreeSourceCwd } : {}),

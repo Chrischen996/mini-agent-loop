@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `/specdev` clarification now uses interactive answer cards: the planning
+  model asks one `ask_user` question at a time with 2-5 choices, marks its
+  suggestions as `★ Recommended` (pre-focused, Enter accepts), and keeps the
+  `Other (type your own answer)` row for custom input. The spec capture stays
+  alive across question turns, so the answer continues the same clarification
+  and the eventual spec is saved without retyping the requirement.
 - Uniform `@path` reference expansion at every user-typed prompt boundary
   (Claude Code `@file`/`@folder` / Gemini CLI at-mention convention). New
   `src/at-refs.ts` shared expander: files are inlined as `[File: …]` blocks,

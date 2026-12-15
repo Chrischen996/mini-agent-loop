@@ -35,6 +35,27 @@ describe("ask_user tool", () => {
     assert.equal(request?.reason, "Both match the search");
   });
 
+  it("records recommended option indices and drops invalid ones", async () => {
+    const result = await tool.execute({
+      question: "Which cache?",
+      options: ["Redis", "in-memory", "SQLite"],
+      recommended: [1, 9, 1, -2],
+    });
+    const request = readAskUserRequest(result);
+    assert.deepEqual(request?.recommended, [1]);
+  });
+
+  it("records a card title", async () => {
+    const result = await tool.execute({
+      question: "Where should the cache live?",
+      title: "Requirement clarification",
+      options: ["src/cache.ts"],
+      recommended: [0],
+    });
+    const request = readAskUserRequest(result);
+    assert.equal(request?.title, "Requirement clarification");
+  });
+
   it("drops blank options and ignores multiSelect without options", async () => {
     const result = await tool.execute({
       question: "Pick",
@@ -68,6 +89,14 @@ describe("readAskUserRequest", () => {
       readAskUserRequest({ content: "ok", askUser: "nope" as unknown as { question: string } }),
       undefined,
     );
+  });
+
+  it("drops recommended indices that do not point at an option", () => {
+    const request = readAskUserRequest({
+      content: "ok",
+      askUser: { question: "Which?", options: ["a"], recommended: [0, 3] },
+    });
+    assert.deepEqual(request?.recommended, [0]);
   });
 });
 
@@ -112,6 +141,11 @@ describe("ask_user answer formatting", () => {
     const prompt = askUserAnswerPrompt("Which branch?", "main");
     assert.match(prompt, /<answer>main<\/answer>/);
     assert.match(prompt, /<question>Which branch\?<\/question>/);
+  });
+
+  it("includes the card title when one was shown", () => {
+    const prompt = askUserAnswerPrompt("Which cache?", "Redis", "Requirement clarification");
+    assert.match(prompt, /<question-title>Requirement clarification<\/question-title>/);
   });
 });
 

@@ -35,6 +35,7 @@
 /** Shape needed for row math, satisfied by `PendingQuestionState` and `AskUserQuestion`. */
 export type AskUserCardShape = {
   options?: readonly string[];
+  recommended?: readonly number[];
   reason?: string;
 };
 
@@ -90,9 +91,11 @@ export function formatAskUserOptionRow(
   active: boolean,
   multiSelect: boolean | undefined,
   checked: boolean,
+  recommended: boolean = false,
 ): string {
   const checkbox = multiSelect ? (checked ? "[x] " : "[ ] ") : "";
-  return `${active ? "❯ " : "  "}${checkbox}${index + 1}. ${option}`;
+  const star = recommended ? "★ " : "";
+  return `${active ? "❯ " : "  "}${checkbox}${index + 1}. ${star}${option}`;
 }
 
 /** Synthetic row appended after the option list: answer by typing. */

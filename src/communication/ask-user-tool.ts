@@ -12,7 +12,9 @@ import { ASK_USER_TOOL_NAME, type AskUserQuestion } from "../communication/ask-u
 
 export type AskUserArgs = {
   question: string;
+  title?: string;
   options?: string[];
+  recommended?: number[];
   multiSelect?: boolean;
   reason?: string;
 };
@@ -24,6 +26,7 @@ export function createAskUserTool(): Tool<AskUserArgs> {
     description:
       "Ask the user a question when you genuinely need a decision or missing fact that you cannot infer from the workspace. "
       + "Provide options for a multiple-choice question, or omit them for a free-form answer. "
+      + "Mark the options you recommend with their 0-based indices in `recommended`; the user can still choose another option or type a custom answer. "
       + "This ends your turn: the user answers in the next turn. Do not use it to confirm routine work you can verify yourself.",
     source: { kind: "local" },
     annotations: {
@@ -50,11 +53,22 @@ export function createAskUserTool(): Tool<AskUserArgs> {
           maxLength: 2000,
           description: "One or two sentences. Ask exactly one thing.",
         },
+        title: {
+          type: "string",
+          maxLength: 80,
+          description: "Optional card heading (for example 'Requirement clarification').",
+        },
         options: {
           type: "array",
           items: { type: "string", minLength: 1, maxLength: 200 },
           maxItems: 20,
           description: "Optional choices for a multiple-choice question. Omit for a free-form answer.",
+        },
+        recommended: {
+          type: "array",
+          items: { type: "integer", minimum: 0 },
+          maxItems: 20,
+          description: "0-based indices of the options you recommend. Must reference existing options.",
         },
         multiSelect: {
           type: "boolean",
@@ -72,15 +86,24 @@ export function createAskUserTool(): Tool<AskUserArgs> {
     async execute(args): Promise<ToolResult> {
       const question = typeof args?.question === "string" ? args.question.trim() : "";
       if (!question) return { content: "question is required", isError: true };
+      const title = typeof args?.title === "string" ? args.title.trim() : "";
       const rawOptions = Array.isArray(args?.options) ? args.options : undefined;
       const options = rawOptions
         ?.map((option) => String(option).trim())
         .filter((option) => option.length > 0)
         .slice(0, 20);
+      const rawRecommended = Array.isArray(args?.recommended) ? args.recommended : [];
+      const recommended = rawRecommended
+        .map((index) => Number(index))
+        .filter((index) => Number.isInteger(index) && index >= 0 && index < (options?.length ?? 0))
+        .filter((index, position, all) => all.indexOf(index) === position)
+        .sort((a, b) => a - b);
       const reason = typeof args?.reason === "string" ? args.reason.trim() : "";
       const request: AskUserQuestion = {
         question,
+        ...(title ? { title } : {}),
         ...(options && options.length > 0 ? { options } : {}),
+        ...(recommended.length > 0 ? { recommended } : {}),
         ...(args?.multiSelect === true && options && options.length > 0 ? { multiSelect: true } : {}),
         ...(reason ? { reason } : {}),
       };

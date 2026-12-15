@@ -34,7 +34,9 @@ export type ToolResult = {
    */
   askUser?: {
     question: string;
+    title?: string;
     options?: string[];
+    recommended?: number[];
     multiSelect?: boolean;
     reason?: string;
   };

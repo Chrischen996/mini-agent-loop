@@ -60,3 +60,16 @@ export function buildSubagentToolsDeps(input: SubagentToolsDepsInput): SubagentT
     ...(sessionConcurrencyLimit ? { sessionConcurrencyLimit } : {}),
   };
 }
+
+/**
+ * Build the SpecDev factory deps: the same component inputs as the ordinary
+ * agent loop, with the sub-agent nesting depth capped at 1 so a SpecDev
+ * child (already at depth 1) cannot spawn sub-agents of its own. The cap
+ * lives only on the factory deps' optional `maxDepth`, so the ordinary
+ * agent loop keeps its original (default-3) nested behaviour.
+ */
+export function buildSpecdevSubagentToolsDeps(
+  input: SubagentToolsDepsInput,
+): SubagentToolsFactoryDeps {
+  return { ...buildSubagentToolsDeps(input), maxDepth: 1 };
+}

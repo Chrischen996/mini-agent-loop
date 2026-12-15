@@ -59,12 +59,16 @@ export function specSavedNotice(): string {
   ].join("\n");
 }
 
-/** Notice shown when a spec turn only asked questions and saved nothing. */
+/**
+ * Notice shown when a spec turn answered in prose instead of using a card.
+ * The capture has already been consumed, so this is a terminal explanation.
+ */
 export function specNotSavedNotice(): string {
   return [
     "No plan saved: the answer contained no ## 验收标准 (acceptance criteria).",
     "A specification needs at least one checkable criterion before it can be executed.",
-    "Answer the questions above, then run /specdev <requirement> again with the full requirement.",
+    "If the answer only listed questions in prose, run /specdev <requirement> again;",
+    "the clarification turn will ask them as answer cards instead.",
   ].join("\n");
 }
 

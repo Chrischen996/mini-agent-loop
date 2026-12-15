@@ -32,7 +32,7 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
   return (
     <CardFrame borderColor={C.assistant} width={width}>
       <Box gap={1} minWidth={0}>
-        <Text color={C.assistant} bold wrap="truncate-end">? Question</Text>
+        <Text color={C.assistant} bold wrap="truncate-end">{question.title ?? "? Question"}</Text>
       </Box>
       <Text color={C.assistant} wrap="truncate-end">{question.question}</Text>
       {options.length > 0 ? (
@@ -47,7 +47,14 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
                 bold={active}
                 wrap="truncate-end"
               >
-                {formatAskUserOptionRow(option, index, active, question.multiSelect, question.selected.includes(index))}
+                {formatAskUserOptionRow(
+                  option,
+                  index,
+                  active,
+                  question.multiSelect,
+                  question.selected.includes(index),
+                  question.recommended?.includes(index) ?? false,
+                )}
               </Text>
             );
           })}
@@ -69,6 +76,12 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
             <Text color={C.muted}>·</Text>
             <Text color={C.assistant}>O Other</Text>
             <Text color={C.muted}>·</Text>
+            {question.recommended?.length ? (
+              <>
+                <Text color={C.running}>★ Recommended</Text>
+                <Text color={C.muted}>·</Text>
+              </>
+            ) : null}
           </>
         ) : null}
         <Text color={C.muted}>Esc Skip</Text>

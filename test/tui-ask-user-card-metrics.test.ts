@@ -93,6 +93,34 @@ describe("formatAskUserOptionRow", () => {
     assert.equal(formatAskUserOptionRow("a", 0, false, true, false), "  [ ] 1. a");
     assert.equal(formatAskUserOptionRow("a", 0, false, undefined, true), "  1. a");
   });
+
+  it("marks only recommended options with a star", () => {
+    assert.equal(formatAskUserOptionRow("a", 0, false, false, false, true), "  1. ★ a");
+    assert.equal(formatAskUserOptionRow("b", 1, true, false, false, false), "❯ 2. b");
+  });
+
+  it("keeps the star beside a multi-select checkbox", () => {
+    assert.equal(formatAskUserOptionRow("a", 0, false, true, true, true), "  [x] 1. ★ a");
+  });
+
+  it("uses a custom card title without changing the row budget", () => {
+    const question = pending({ title: "Requirement clarification", options: ["a"] });
+    const rows = askUserRenderLines(question, 80);
+    assert.match(rows[0]!.text, /Requirement clarification/);
+    assert.equal(rows.length, askUserCardRows(question));
+  });
+});
+
+describe("recommended options", () => {
+  it("renders the star and hint in the row model", () => {
+    const rows = askUserRenderLines(
+      pending({ options: ["Redis", "SQLite"], recommended: [1] }),
+      80,
+    );
+    const text = rows.map((line) => line.text).join("\n");
+    assert.match(text, /2\. ★ SQLite/);
+    assert.match(text, /★ Recommended/);
+  });
 });
 
 describe("row model agrees with the budget", () => {

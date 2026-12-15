@@ -787,7 +787,7 @@ CLI 一次性运行接受 `--mode plan|bypass`（默认 `plan`）。原有的 `a
 
 `/specdev [<需求>]` 在保存计划存储之上增加逐条验收的执行循环，`/specdev-model` 用于配置它的专用 coder 模型。纯逻辑辅助函数位于 `src/requirement/`（提示词构建、验收标准解析、coder→review 轮次循环）；TUI 接线位于 `src/tui/requirement-commands.ts`。精确的 `/specdev run` 与 `/specdev continue` 仍作为执行别名；`/specdev` 后的其他文本都会视为需求本身。旧的 `/spec`、`/spec-run`、`/spec-continue` 命令不再被识别。
 
-1. **`/specdev <需求>`** 运行一个 plan 模式回合，提示词要求规划模型先澄清，再输出带 `## 需求` 和 `## 验收标准` 章节（每行一条可判定标准）的规格。捕获会标记 `kind: "spec"`；如果回合只提出了澄清问题——即回答中没有验收标准——则不保存任何内容，并提示说明规格还缺少什么。
+1. **`/specdev <需求>`** 运行一个 plan 模式回合，提示词要求规划模型先用 `ask_user` 卡片澄清，再输出带 `## 需求` 和 `## 验收标准` 章节（每行一条可判定标准）的规格。每张澄清卡只问一个问题，给出 2-5 个候选答案，并用 `★ Recommended` 标出模型推荐项、默认聚焦该推荐；卡片末尾始终保留 `Other (type your own answer)` 供用户自己填写。捕获会标记 `kind: "spec"`，并在提问回合后继续保留，因此回答卡片会延续同一轮澄清，不需要重新输入需求。如果模型用正文回答且没有验收标准，则不保存任何内容，并提示说明规格还缺少什么。
 2. **裸 `/specdev`** 无条件先弹出模型选择问题，再检查 spec 或审批状态。选项包括复用已保存档案、配置新的专用 coder、继续使用已绑定 coder，以及取消。选择新模型会打开 `/specdev-model <provider/model> [base-url] [api-key]`：TUI 依次询问 Base URL、API Key 和思考等级，只把结果绑定到 `coder` 角色而不切换规划模型，然后自动继续已确认的运行。若保存的计划仍是 pending 或 rejected，则拒绝开始新的运行；没有 coder 模型时也拒绝执行，绝不回退到规划模型。每轮在 `bypass` 权限下运行 `coder` 子代理，在 `plan` 权限下运行只读的 `reviewer` 子代理；无论成功、失败还是取消，都在 `finally` 中恢复原权限模式。默认 `maxRounds = 2`，失败轮次只带未达标标准重试，最后报告剩余差距。差距续跑会根据保存状态自动恢复，但绝不会超出 `maxRounds`。
 3. **结论写回**：逐条 PASS/FAIL 结论（含 reviewer 证据）会作为模型可见事件追加到主会话历史，让规划模型看到验收了什么。差距报告只列出未通过的标准；无法解析或不完整的结论按未通过处理，取消的运行不会保留旧结论。
 4. **进度持久化**：每次运行会把状态写入计划文档（`requirement.phase`、轮次预算、标准与判定）——执行中为 `running`，结束后为 `done`、`gap-report`、`cancelled` 或 `needs-coder-model`。`/plan-show` 会展示该块。缺少 coder 模型会记录 `needs-coder-model`，但不会覆盖已有 `gap-report` 续跑状态；再次绑定 coder 后，裸 `/specdev` 会从该差距报告继续。

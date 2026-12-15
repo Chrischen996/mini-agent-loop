@@ -27,6 +27,22 @@ describe("question state", () => {
     assert.match(state.status, /Answer the question/);
   });
 
+  it("starts on the first recommended option and keeps the card title", () => {
+    const state = tuiReducer(baseState(), {
+      type: "LOOP_EVENT",
+      event: {
+        type: "user_question",
+        title: "Requirement clarification",
+        question: "Which cache?",
+        options: ["Redis", "SQLite"],
+        recommended: [1],
+      },
+    });
+    assert.equal(state.pendingQuestion?.title, "Requirement clarification");
+    assert.equal(state.pendingQuestion?.cursor, 1);
+    assert.deepEqual(state.pendingQuestion?.recommended, [1]);
+  });
+
   it("keeps a free-form question without options", () => {
     const state = tuiReducer(baseState(), {
       type: "LOOP_EVENT",
@@ -96,6 +112,20 @@ describe("question state", () => {
       cursor: 0,
       selected: [],
     });
+  });
+
+  it("restores a recommended question onto its recommendation", () => {
+    const state = tuiReducer(baseState(), {
+      type: "RESTORE_SESSION",
+      history: [],
+      permissionMode: "plan",
+      pendingQuestion: {
+        question: "Which cache?",
+        options: ["Redis", "SQLite"],
+        recommended: [1],
+      },
+    });
+    assert.equal(state.pendingQuestion?.cursor, 1);
   });
 
   it("restores no question when the snapshot has none", () => {

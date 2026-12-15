@@ -108,6 +108,8 @@ describe("parseRequirementCommand", () => {
     if (parsed?.kind !== "spec") return;
     assert.equal(parsed.task, "ship it");
     assert.match(parsed.prompt, /SPEC MODE/);
+    assert.match(parsed.prompt, /ask_user/);
+    assert.match(parsed.prompt, /recommended/);
     assert.ok(parsed.prompt.startsWith("ship it"));
   });
 
@@ -448,6 +450,84 @@ describe("runSpecCommand", () => {
 });
 
 describe("finalizePlanCapture for /spec", () => {
+  it("keeps the capture when the turn asks a clarification card", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-capture-question-"));
+    try {
+      const actions: TuiAction[] = [];
+      const capture = { prompt: "ship it", kind: "spec" as const };
+      const planCaptureRef: { current: typeof capture | null } = { current: capture };
+      const history: AgentMessage[] = [
+        { role: "user", content: "/specdev ship it" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "ask-1", name: "ask_user", arguments: { question: "Which cache?" } }],
+        },
+        {
+          role: "tool",
+          toolCallId: "ask-1",
+          name: "ask_user",
+          content: "Asked the user: Which cache?",
+        },
+      ];
+
+      await finalizePlanCapture({
+        cwd,
+        planCaptureRef,
+        history,
+        succeeded: true,
+        dispatch: (action: TuiAction) => {
+          actions.push(action);
+        },
+      });
+
+      assert.equal(planCaptureRef.current, capture, "the capture survives a card question");
+      assert.deepEqual(actions, [], "nothing is saved or announced while the card is pending");
+      assert.equal(await loadPlanDocument(cwd), null);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("saves the spec after the answered clarification turn", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-capture-answer-"));
+    try {
+      const actions: TuiAction[] = [];
+      const capture = { prompt: "ship it", kind: "spec" as const };
+      const planCaptureRef: { current: typeof capture | null } = { current: capture };
+      const answer = ["## 需求", "- 实现 ship it", "", "## 验收标准", "- [ ] writes src/a.ts"].join("\n");
+      const history: AgentMessage[] = [
+        { role: "user", content: "/specdev ship it" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "ask-1", name: "ask_user", arguments: { question: "Which cache?" } }],
+        },
+        { role: "tool", toolCallId: "ask-1", name: "ask_user", content: "Asked the user: Which cache?" },
+        { role: "user", content: "<answer>Redis</answer>" },
+        { role: "assistant", content: answer },
+      ];
+
+      await finalizePlanCapture({
+        cwd,
+        planCaptureRef,
+        history,
+        succeeded: true,
+        dispatch: (action: TuiAction) => {
+          actions.push(action);
+        },
+      });
+
+      assert.equal(planCaptureRef.current, null);
+      const saved = await loadPlanDocument(cwd);
+      assert.ok(saved, "the spec is saved once the answer carries criteria");
+      assert.match(saved!.rawMarkdown, /writes src\/a\.ts/);
+      assert.match(noticeDump(actions), /Spec saved/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("does not save a clarification-only answer", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-capture-no-"));
     try {

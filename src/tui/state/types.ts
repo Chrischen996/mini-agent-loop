@@ -62,7 +62,11 @@ export type PendingModeRequestState = {
  */
 export type PendingQuestionState = {
   question: string;
+  /** Optional card heading supplied by the tool (defaults to "? Question"). */
+  title?: string;
   options?: string[];
+  /** Indices of model-recommended options, rendered with a star. */
+  recommended?: number[];
   actions?: string[];
   multiSelect?: boolean;
   reason?: string;

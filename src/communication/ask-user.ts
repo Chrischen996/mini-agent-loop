@@ -31,8 +31,16 @@ export function isAskUserToolName(name: string | undefined | null): boolean {
 export type AskUserQuestion = {
   /** The question, one or two sentences. */
   question: string;
+  /** Optional card heading, for callers that want a workflow-specific title. */
+  title?: string;
   /** Optional structured choices; empty means free-form. */
   options?: string[];
+  /**
+   * Options the model recommends, rendered with a star. These are ordinary
+   * option indices, not a separate row: the user can still pick any option or
+   * type a custom answer.
+   */
+  recommended?: number[];
   /** Commands to submit for each option instead of a model-visible answer. */
   actions?: string[];
   /** Allow more than one option to be selected. */
@@ -57,16 +65,26 @@ export function readAskUserRequest(result: ToolResult): AskUserRequest | undefin
   const candidate = raw as Record<string, unknown>;
   const question = typeof candidate.question === "string" ? candidate.question.trim() : "";
   if (!question) return undefined;
+  const title = typeof candidate.title === "string" ? candidate.title.trim() : "";
   const options = Array.isArray(candidate.options)
     ? candidate.options
         .map((option) => String(option).trim())
         .filter((option) => option.length > 0)
         .slice(0, 20)
     : undefined;
+  const recommended = Array.isArray(candidate.recommended)
+    ? candidate.recommended
+        .map((index) => Number(index))
+        .filter((index) => Number.isInteger(index) && index >= 0 && index < (options?.length ?? 0))
+        .filter((index, position, all) => all.indexOf(index) === position)
+        .sort((a, b) => a - b)
+    : undefined;
   const reason = typeof candidate.reason === "string" ? candidate.reason.trim() : "";
   return {
     question,
+    ...(title ? { title } : {}),
     ...(options && options.length > 0 ? { options } : {}),
+    ...(recommended && recommended.length > 0 ? { recommended } : {}),
     ...(candidate.multiSelect === true ? { multiSelect: true } : {}),
     ...(reason ? { reason } : {}),
   };
@@ -79,10 +97,11 @@ export function readAskUserRequest(result: ToolResult): AskUserRequest | undefin
  * user message so the transcript stays readable and replayable, rather than as
  * a synthetic system turn that a resumed session cannot reproduce.
  */
-export function askUserAnswerPrompt(question: string, answer: string): string {
+export function askUserAnswerPrompt(question: string, answer: string, title?: string): string {
   return [
     "<system-reminder>",
     "The user answered your question.",
+    ...(title ? [`<question-title>${title}</question-title>`] : []),
     `<question>${question}</question>`,
     `<answer>${answer}</answer>`,
     "Continue the task with this answer. Do not ask the same question again.",
@@ -106,7 +125,9 @@ export function toPersistedQuestion(
 ): PersistedAskUserQuestion {
   return {
     question: question.question,
+    ...(question.title ? { title: question.title } : {}),
     ...(question.options && question.options.length > 0 ? { options: question.options } : {}),
+    ...(question.recommended && question.recommended.length > 0 ? { recommended: question.recommended } : {}),
     ...(question.actions && question.actions.length > 0 ? { actions: question.actions } : {}),
     ...(question.multiSelect ? { multiSelect: true } : {}),
     ...(question.reason ? { reason: question.reason } : {}),

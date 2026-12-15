@@ -14,6 +14,7 @@ type Harness = {
   actions: TuiAction[];
   submitted: string[];
   pendingQuestion?: TuiState["pendingQuestion"];
+  skipped?: number;
 };
 
 /** Mount the hook and capture its `resolveQuestion` for direct invocation. */
@@ -33,6 +34,9 @@ function mountQuestion(harness: Harness) {
       stateRef,
       dispatch: (action) => harness.actions.push(action),
       handleSubmitRef,
+      onQuestionSkipped: () => {
+        harness.skipped = (harness.skipped ?? 0) + 1;
+      },
     });
     resolveQuestion = actions.resolveQuestion;
     return React.createElement(React.Fragment);
@@ -129,6 +133,7 @@ it("dismiss clears the question and adds a notice", async () => {
     resolve({ kind: "dismiss" });
     assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION", "ADD_NOTICE"]);
     assert.deepEqual(harness.submitted, []);
+    assert.equal(harness.skipped, 1);
   } finally {
     view.cleanup();
   }
@@ -241,6 +246,23 @@ it("answer on the other row does not submit a canned answer", async () => {
   }
 });
 
+it("answer on the other row of a multi-select question also returns to typing", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({ multiSelect: true, selected: [0], cursor: 2 }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "answer" });
+    assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION"]);
+    assert.deepEqual(harness.submitted, []);
+  } finally {
+    view.cleanup();
+  }
+});
+
 it("does nothing when no question is pending", async () => {
   const harness: Harness = { actions: [], submitted: [] };
   const { view, resolve } = mountQuestion(harness);
@@ -250,6 +272,23 @@ it("does nothing when no question is pending", async () => {
     resolve({ kind: "answer" });
     assert.deepEqual(harness.actions, []);
     assert.deepEqual(harness.submitted, []);
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("a skip notifies the owner so a spec capture can be released", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({ title: "Requirement clarification" }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "dismiss" });
+    assert.equal(harness.skipped, 1);
+    assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION", "ADD_NOTICE"]);
   } finally {
     view.cleanup();
   }

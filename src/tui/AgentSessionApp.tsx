@@ -52,7 +52,7 @@ import { usePromptQueue } from "./hooks/usePromptQueue.ts";
 import { useBgManager } from "./hooks/useBgManager.ts";
 import { useTodosRunExecutors } from "./hooks/useTodosRunExecutors.ts";
 import { useTodosRunCommand } from "./hooks/useTodosRunCommand.ts";
-import { buildSubagentToolsDeps } from "./subagent-tools-deps.ts";
+import { buildSubagentToolsDeps, buildSpecdevSubagentToolsDeps } from "./subagent-tools-deps.ts";
 import { useAutocomplete } from "./hooks/useAutocomplete.ts";
 import { tuiReducer, createInitialState } from "./state.ts";
 import { type AgentRuntimeRef } from "../loop.ts";
@@ -165,6 +165,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   const confirmedTodoRunRef = useRef<PendingTodoRunPlan | undefined>(undefined);
   // Create the subagent tool — dispatches SubagentEvents to the TUI reducer
   const subagentFactory = useLazyRef(() => new SubagentToolsFactory()).current;
+  // Second factory for the SpecDev direct tool path. Independent instance:
+  // its tools are depth-capped (maxDepth 1) so SpecDev children cannot
+  // delegate further, while `subagentFactory` above keeps the ordinary
+  // agent loop's default nested behaviour. The caches are per-instance
+  // state, so rebuilding one never touches the other's tool set.
+  const specdevSubagentFactory = useLazyRef(() => new SubagentToolsFactory()).current;
+  const specdevSubagentTaskRegistry = useLazyRef(() => new SubagentTaskRegistry(projectCwd)).current;
   const subagentTaskRegistry = useLazyRef(() => new SubagentTaskRegistry(projectCwd)).current;
   const globalRoleLlmConfigs = useMemo(() => buildRoleLlmConfigs(llm), []);
   const localRoleLlmConfigsRef = useRef<Record<string, LlmConfig>>({});
@@ -197,6 +204,40 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       worktreeSourceCwd: projectCwd,
     }));
   }, [llm, vision, subagentTaskRegistry, projectCwd, sessionConcurrencyLimit]);
+
+  // Depth-capped sub-agent tool set for the SpecDev direct tool path:
+  // same deps assembly as `getSubagentTools`, with the nesting cap applied.
+  // Its cache lives on `specdevSubagentFactory`, so ordinary loop calls can
+  // never invalidate or alter the returned SpecDev tools and vice versa.
+  // `maxDepth` is part of the factory deps but not of the component-level
+  // input, so it is applied by the SpecDev builder seam, not inlined here:
+  // children at depth 1 cannot delegate further, and the cap never reaches
+  // the ordinary `getSubagentTools` set.
+  const getSpecdevSubagentTools = useCallback((parentLlm = llm): Tool[] => {
+    return specdevSubagentFactory.getTools(buildSpecdevSubagentToolsDeps({
+      parentLlm,
+      parentTools: agentToolsRef.current,
+      taskRegistry: specdevSubagentTaskRegistry,
+      vision,
+      onSubagentEvent: (event: SubagentEvent) => {
+        const router = subagentEventRouter.current;
+        if (!router) throw new Error("SubagentEventRouter is not initialized; sub-agent events cannot be routed.");
+        router.handle(event);
+      },
+      getPermissionTurn: () => permissionTurnRef.current ?? undefined,
+      getBackgroundPermissionTurn: () => getPermissionManagerRef.current().beginTurn(
+        permissionSessionId,
+        (request) => dispatch({ type: "LOOP_EVENT", event: { type: "permission_required", request } }),
+      ),
+      parentRuntime: subagentRuntimeRef.current,
+      globalTokenBudget,
+      globalConcurrencyLimit,
+      sessionConcurrencyLimit,
+      roleLlmConfigs: globalRoleLlmConfigs,
+      sessionRoleLlmConfigs: localRoleLlmConfigsRef.current,
+      worktreeSourceCwd: projectCwd,
+    }));
+  }, [llm, vision, specdevSubagentTaskRegistry, projectCwd, sessionConcurrencyLimit]);
 
   // Executors for `/tasks run --parallel` (subagent + background tasks).
   const getTodosRunExecutors = useTodosRunExecutors({
@@ -555,7 +596,14 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
    * owns the decision routing and the answer-as-prompt submission so the
    * component keeps only wiring.
    */
-  const { resolveQuestion } = usePendingQuestion({ stateRef, dispatch, handleSubmitRef });
+  const { resolveQuestion } = usePendingQuestion({
+    stateRef,
+    dispatch,
+    handleSubmitRef,
+    onQuestionSkipped: () => {
+      if (planCaptureRef.current?.kind === "spec") planCaptureRef.current = null;
+    },
+  });
 
   /**
    * An option-list question owns the keyboard, so the prompt input yields
@@ -698,9 +746,18 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   // ── direct tool invocation ────────────────────────────────────────────────
 
+  // The SpecDev sub-agent set is resolved lazily: the factory caches the
+  // built tools and only rebuilds when its dependencies change, mirroring
+  // `getSubagentTools`.
+  const getSpecdevSubagentToolsRef = useRef(getSpecdevSubagentTools);
+  getSpecdevSubagentToolsRef.current = getSpecdevSubagentTools;
+
   const runDirectToolRef = useCallback(async (toolName: string, args: Record<string, unknown>) => {
     return runDirectTool(toolName, args, {
       allTools: allToolsRef.current,
+      // The ordinary tool set has no sub-agent tools; the SpecDev
+      // depth-capped factory is the fallback source for `subagent`.
+      extraTools: () => getSpecdevSubagentToolsRef.current(llmRef.current),
       permissionSessionId,
       getPermissionManager,
       abortSignal: abortRef.current.signal,

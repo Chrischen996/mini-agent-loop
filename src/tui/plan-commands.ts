@@ -16,6 +16,7 @@ import {
 import { lastAssistantMessage, assistantContentAsString } from "./messages-utils.ts";
 import { switchPermissionMode } from "./permission-utils.ts";
 import { parseAcceptanceCriteria } from "../requirement/spec.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
 import {
   specNotSavedNotice,
   specSavedNotice,
@@ -214,9 +215,22 @@ export async function finalizePlanCapture(deps: FinalizePlanDeps): Promise<void>
   const { cwd, planCaptureRef, history, succeeded, dispatch } = deps;
   const capture = planCaptureRef.current;
   if (!capture) return;
-  planCaptureRef.current = null;
-  if (!succeeded) return;
+  if (!succeeded) {
+    planCaptureRef.current = null;
+    return;
+  }
   const lastAssistant = lastAssistantMessage(history);
+  // A spec clarification turn ends by asking a card question. Keep the capture
+  // alive so the answer's next turn can continue clarifying or emit the spec;
+  // consuming it here would strand the original requirement with no capture.
+  if (
+    capture.kind === "spec"
+    && lastAssistant?.role === "assistant"
+    && lastAssistant.toolCalls?.some((call) => isAskUserToolName(call.name))
+  ) {
+    return;
+  }
+  planCaptureRef.current = null;
   const answer = assistantContentAsString(lastAssistant);
   if (!answer.trim()) {
     dispatch({ type: "ADD_NOTICE", title: "Plan", text: "The agent did not return savable plan content." });

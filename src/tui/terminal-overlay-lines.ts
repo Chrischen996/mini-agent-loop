@@ -123,7 +123,7 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
   if (!question) return [];
   const options = question.options ?? [];
   const rows: RenderLine[] = [
-    panelTopLine("ask-user-top", "? Question", width, "running"),
+    panelTopLine("ask-user-top", question.title ?? "? Question", width, "running"),
     panelContentLine("ask-user-question", question.question, "assistant", { width }),
   ];
   if (options.length > 0) {
@@ -132,7 +132,14 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
     for (let index = start; index < end; index += 1) {
       rows.push(panelContentLine(
         `ask-user-option-${index}`,
-        formatAskUserOptionRow(options[index]!, index, index === question.cursor, question.multiSelect, question.selected.includes(index)),
+        formatAskUserOptionRow(
+          options[index]!,
+          index,
+          index === question.cursor,
+          question.multiSelect,
+          question.selected.includes(index),
+          question.recommended?.includes(index) ?? false,
+        ),
         "assistant",
         { width, tone: index === question.cursor ? "running" : undefined, bold: index === question.cursor },
       ));
@@ -147,7 +154,8 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
         bold: question.cursor === options.length,
       },
     ));
-    rows.push(panelContentLine("ask-user-hint", "↑/↓ Move  ·  Enter Answer  ·  O Other  ·  Esc Skip", "muted", { width, dim: true }));
+    const recommendedHint = question.recommended?.length ? "  ·  ★ Recommended" : "";
+    rows.push(panelContentLine("ask-user-hint", `↑/↓ Move  ·  Enter Answer  ·  O Other${recommendedHint}  ·  Esc Skip`, "muted", { width, dim: true }));
   } else {
     // Placeholder where the option list goes, so a free-form card reserves the
     // same ASK_USER_BASE_ROWS as the Ink panel (which shows its title row here).

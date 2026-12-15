@@ -534,11 +534,15 @@ export function reduceLoopEvent(
           busy: false,
           pendingQuestion: {
             question: event.question,
+            ...(event.title ? { title: event.title } : {}),
             ...(event.options ? { options: event.options } : {}),
+            ...(event.recommended ? { recommended: event.recommended } : {}),
             ...(event.actions ? { actions: event.actions } : {}),
             ...(event.multiSelect ? { multiSelect: true } : {}),
             ...(event.reason ? { reason: event.reason } : {}),
-            cursor: 0,
+            // Start on the model's first recommendation so Enter accepts the
+            // suggested answer, while every option and Other stay reachable.
+            cursor: event.recommended?.[0] ?? 0,
             selected: [],
           },
           status: event.options?.length ? "Answer the question: ↑/↓ select, Enter confirm" : "Answer the question in the prompt",

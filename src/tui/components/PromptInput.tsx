@@ -46,6 +46,8 @@ export type PromptInputProps = {
   disableArrowNavigation?: boolean;
   /** Enable the migration's new word/Home/End editing behavior. */
   enhancedEditingEnabled?: boolean;
+  /** When false, the prompt renders but never edits the draft (an overlay owns it). */
+  editable?: boolean;
   /** Called when the prompt forwards a transcript scroll request to the app. */
   onScrollContext?: (direction: "up" | "down") => void;
   /** Let an owning overlay handle selected control chords before prompt editing. */
@@ -114,6 +116,7 @@ export function PromptInput({
   inputHistory,
   disableArrowNavigation = false,
   enhancedEditingEnabled = false,
+  editable = true,
   onScrollContext,
   onControlKey,
 }: PromptInputProps): React.ReactElement {
@@ -176,6 +179,11 @@ export function PromptInput({
         return;
       }
       if (isKittyProtocolKey(input)) return;
+
+      // An option-list question owns the keyboard, so the prompt must not edit
+      // the draft from a stray key. Shift+Tab and other chords handled above
+      // still reach the global handler; plain typing/Enter is swallowed here.
+      if (!editable) return;
 
       if (key.tab && key.shift) {
         // Shift+Tab is handled by the global keyboard handler for permission mode cycling.

@@ -62,7 +62,9 @@ export function emitUserQuestion(
   onEvent?.({
     type: "user_question",
     question: request.question,
+    ...(request.title ? { title: request.title } : {}),
     ...(request.options ? { options: request.options } : {}),
+    ...(request.recommended ? { recommended: request.recommended } : {}),
     ...(request.multiSelect ? { multiSelect: true } : {}),
     ...(request.reason ? { reason: request.reason } : {}),
   });

@@ -102,6 +102,7 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
         return false;
       },
       pasteEnabled: !o.state.pendingPermission && !o.state.pendingModeRequest && !o.questionOwnsKeyboard && !o.pendingTodoRunPlan,
+      editable: !o.state.pendingPermission && !o.state.pendingModeRequest && !o.questionOwnsKeyboard && !o.pendingTodoRunPlan,
       focus: o.active
         && !o.state.pendingPermission
         && !o.state.pendingModeRequest
