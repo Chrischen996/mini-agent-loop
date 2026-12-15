@@ -1,0 +1,34 @@
+src/tui/session/command-domains.ts
+  s_3168d0a14b84db::t_32844617f72bfb 481-484,566-567
+  s_3168d0a14b84db::t_dc91161fd00c82 519-520
+  s_3168d0a14b84db::t_d80c17871fe10c 474
+  s_3168d0a14b84db::t_5c69bc01b6d979 568,653
+src/tui/plan-commands.ts
+  s_3168d0a14b84db::t_ce59fbbf318af2 39-40,51,159,161,195
+test/tui-command-cascade.test.ts
+  s_3168d0a14b84db::t_7628f5b58b9654 290-309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6bb9e9e592958e9f254f0efeefe2b4781bf39b62",
+  "prompts": {},
+  "sessions": {
+    "s_3168d0a14b84db": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27789-e83b-7342-8a35-7f806988465b",
+        "model": "auto/deepseek-v4.1-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_32844617f72bfb": 21,
+    "t_5c69bc01b6d979": 21,
+    "t_7628f5b58b9654": 21,
+    "t_ce59fbbf318af2": 21,
+    "t_d80c17871fe10c": 21,
+    "t_dc91161fd00c82": 21
+  }
+}
