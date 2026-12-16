@@ -1,0 +1,485 @@
+src/tui/components/TodoPanel.tsx
+  s_537d3e4a563a28::t_0e752854ab3a7a 16,250
+src/utf8-truncate.ts
+  s_537d3e4a563a28::t_5bbb87a9cf0f1e 1-14
+src/tui/session/loop-worker-eligibility.ts
+  s_537d3e4a563a28::t_8d8e0715a63694 1-24,26
+  s_537d3e4a563a28::t_65dcd4b0a31bcc 25
+src/tui/session/loop-worker.ts
+  s_537d3e4a563a28::t_f18783b6792b1b 1-61,63-147
+  s_537d3e4a563a28::t_d1fec131479059 62
+src/tui/hooks/useSessionFooter.ts
+  s_537d3e4a563a28::t_bf18dccd998e6d 62-64,136-138,167
+test/tui-state.test.ts
+  s_537d3e4a563a28::t_bff18cd7385d8c 789-798
+  s_537d3e4a563a28::t_d4470009a1fa5e 317-341
+test/tui-clock.test.ts
+  s_537d3e4a563a28::t_5200f2ffb1c5c3 11-16,44-51,84,88
+  s_537d3e4a563a28::t_7a2d7524cbd802 1-10,17-43,52-83,85-87,89-113
+src/tui/perf-monitor.ts
+  s_537d3e4a563a28::t_43bfdf64fbd1d1 109,117-123
+  s_537d3e4a563a28::t_4fd9e681d3529c 112
+  s_537d3e4a563a28::t_b0a49318a5714a 28-31,35,50-51,55,63-67,79-108,110-111,113-116,124-128,173-174,186-187
+src/tui/session/command-domains.ts
+  s_537d3e4a563a28::t_361138203c0f29 412
+src/bounded-output.ts
+  s_537d3e4a563a28::t_150fe45959cc20 1-76
+src/tui/message-viewport.ts
+  s_537d3e4a563a28::t_78785ba7687fe2 251
+  s_537d3e4a563a28::t_869638daca1b84 347,373
+  s_537d3e4a563a28::t_a428c941a3ebf5 39-42,44
+  s_537d3e4a563a28::t_eaa910adff2a24 231-234,248-250,252
+  s_537d3e4a563a28::t_162ecce2512b7d 38,43,45,144,173-181,183-185,189-193
+  s_537d3e4a563a28::t_78be705556c1f5 237-244,247
+  s_537d3e4a563a28::t_d82224c603dafa 935
+  s_537d3e4a563a28::t_6660fb093c818d 220
+  s_537d3e4a563a28::t_5350bbc3f3bf37 198-214,219,221-230,235-236,245-246,253-256,567
+  s_537d3e4a563a28::t_ba0238a06439fe 51-52
+  s_537d3e4a563a28::t_804aaac297c683 215-218
+  s_537d3e4a563a28::t_ed7aed7668d0ea 145-146,182,187,556-557,563-566
+  s_537d3e4a563a28::t_fecaf6f4e62f19 331-340,345-346,348,374,392
+  s_537d3e4a563a28::t_2f37af06adbf48 349-372
+  s_537d3e4a563a28::t_e33d9156e82535 341-344
+  s_537d3e4a563a28::t_c909af9f314a4d 197
+src/tools/bash.ts
+  s_537d3e4a563a28::t_ccee3d8713adad 7,243-244,259-260,278-279,281-283
+  s_537d3e4a563a28::t_4d7a06e9298a97 219-222
+  s_537d3e4a563a28::t_d3c9b5e373c2a8 258,269-270,280
+  s_537d3e4a563a28::t_8282e7090c403c 223
+README.md
+  s_537d3e4a563a28::t_db720455814421 266
+  s_537d3e4a563a28::t_2f721877216d4e 263-265
+test/orchestration-server.test.ts
+  s_537d3e4a563a28::t_6dce9864516a7f 13
+  s_537d3e4a563a28::t_d9ec125b43e66b 2,12,14-18
+test/tui-terminal-size.test.ts
+  s_537d3e4a563a28::t_04fd0c820c7d80 1-27
+src/tui/activity.ts
+  s_537d3e4a563a28::t_3f61b2b95409c7 97-108,134-136
+  s_537d3e4a563a28::t_93d12eb0a14132 95-96
+  s_537d3e4a563a28::t_1604c07a196daf 110-114
+src/tui/hooks/useCommandCascadeContext.ts
+  s_537d3e4a563a28::t_8eb345aa877730 113
+  s_537d3e4a563a28::t_f3fa61bd38b8b9 46-47
+test/session-store.test.ts
+  s_537d3e4a563a28::t_c693036e1f8134 441-475,477-522,526-539
+  s_537d3e4a563a28::t_a05b8b94a5904f 784-811
+  s_537d3e4a563a28::t_2b695daca057f6 812-844
+  s_537d3e4a563a28::t_f6cd23f8910b9c 476,523-525
+test/tui-viewport-append-cache.test.ts
+  s_537d3e4a563a28::t_fd64c041b0d661 77-109
+  s_537d3e4a563a28::t_2475c550977680 110-120
+  s_537d3e4a563a28::t_2e427d9e18e8f3 121-138
+  s_537d3e4a563a28::t_c639e997e7bd9a 1-76
+test/tui-incremental-renderer.test.ts
+  s_537d3e4a563a28::t_c8c83d46cf9d38 75-99
+  s_537d3e4a563a28::t_975d6b447348a0 100-113
+  s_537d3e4a563a28::t_719ab7ad0bd288 114-135
+test/tui-transcript-offload.test.ts
+  s_537d3e4a563a28::t_1ec0d9734bf5b2 263,265-290
+  s_537d3e4a563a28::t_3429d0a7fdfe1b 222,229-262
+  s_537d3e4a563a28::t_0aa887e3867cde 264
+src/tui/hooks/useGoalStatusTicker.ts
+  s_537d3e4a563a28::t_3bb04b2407b365 5-8
+  s_537d3e4a563a28::t_70d350f5f33396 1,9,57-74
+  s_537d3e4a563a28::t_b6a8818e59347a 37-40
+  s_537d3e4a563a28::t_6af5f0cc9dfbf7 2,10-22,26-28,30-34,43-45,47-52,75
+  s_537d3e4a563a28::t_e1ef6b8f61f094 3,35,46,53
+  s_537d3e4a563a28::t_f9a51602ba8e14 4
+src/tui/hooks/useSessionView.ts
+  s_537d3e4a563a28::t_d3af077f47b8d9 149-151,285-286
+test/utf8-truncate.test.ts
+  s_537d3e4a563a28::t_38054a3a8c0ba3 1-23
+src/tui/components/MessageFeed.tsx
+  s_537d3e4a563a28::t_a6bcc36407a895 8
+  s_537d3e4a563a28::t_fda3fb5e5ca9db 147
+test/sandbox.test.ts
+  s_537d3e4a563a28::t_541c5adf0b6750 260,263,277-278
+  s_537d3e4a563a28::t_7be87efb37ce0f 267-276,279-281
+  s_537d3e4a563a28::t_2531edbf1e5e22 249-259,261-262,264-266
+src/tui/ink-main.tsx
+  s_537d3e4a563a28::t_c8c8cb93f11e77 35,37,39,90,92-94,96-98,104
+  s_537d3e4a563a28::t_bdaf569d4c81df 95,102
+  s_537d3e4a563a28::t_a0a40cb75ae904 99-101,103
+  s_537d3e4a563a28::t_90fd104da76ba3 197-198,280,356
+  s_537d3e4a563a28::t_56b21fa785e32c 362
+src/tui/log-mirror.ts
+  s_537d3e4a563a28::t_53a89513e18ccb 1,4-11,23,28-32,35-48
+src/tui/components/SessionFooter.tsx
+  s_537d3e4a563a28::t_24ecca83cd7130 72-75,182-184
+build.ts
+  s_537d3e4a563a28::t_8c720c92a766ce 51
+src/tui/session/loop-worker-client.ts
+  s_537d3e4a563a28::t_9219bb06bf9700 1-163,165-166
+  s_537d3e4a563a28::t_5e6ca69f1f31f4 164
+test/goal-display.test.ts
+  s_537d3e4a563a28::t_7b549b4aa340ab 5,30-41
+src/tui/AgentSessionApp.tsx
+  s_537d3e4a563a28::t_79df421f9361d8 404,804,1058-1059
+src/tui/state/loop-events.ts
+  s_537d3e4a563a28::t_ba6987cfed5439 483-495,497-510
+  s_537d3e4a563a28::t_02d5d4260a36c7 155-168,198-205
+test/bounded-output.test.ts
+  s_537d3e4a563a28::t_b011f70d6eb84c 1-32
+test/loop-worker.test.ts
+  s_537d3e4a563a28::t_83d8e460e32fcc 1,4-10,12-18,20-69,71-86,88-94,96-102
+  s_537d3e4a563a28::t_4fb529880f9abe 11,19,70,87,95
+  s_537d3e4a563a28::t_1ec864533d5ce5 2-3
+src/session-store.ts
+  s_537d3e4a563a28::t_882b96d656b5a5 860,862-866
+  s_537d3e4a563a28::t_9dea2f7124064d 126-135
+  s_537d3e4a563a28::t_97dc9b08825365 202-230,371-388,554,570,641,648,675-678,704,717,875,880-917
+  s_537d3e4a563a28::t_b5c75884eb16c6 389-398
+  s_537d3e4a563a28::t_4dead1e20dcf64 659-673
+  s_537d3e4a563a28::t_7e0249f2a996ca 259-261
+  s_537d3e4a563a28::t_b46c7eb56035d0 755-768
+  s_537d3e4a563a28::t_2838c260106a8f 369
+  s_537d3e4a563a28::t_0c52591cee54cd 769-814
+  s_537d3e4a563a28::t_5ca3f03d507dfb 918,920-954
+  s_537d3e4a563a28::t_c86a4ba09e0982 136
+  s_537d3e4a563a28::t_d7a71742ea1ada 272-273
+  s_537d3e4a563a28::t_b2cfc63ad71081 705,718
+  s_537d3e4a563a28::t_ea643d24bf0b4a 876
+  s_537d3e4a563a28::t_f37b41e3cdc71f 919
+test/git-workflow.test.ts
+  s_537d3e4a563a28::t_c344c6e6bdb7db 3,11-21
+test/tui-log-capture.test.ts
+  s_537d3e4a563a28::t_cfa1bc38114898 12,90-103
+  s_5f7f62a39ad3f3::t_de345297aa15d1 104-107
+src/sandbox/types.ts
+  s_537d3e4a563a28::t_f571a167cfe7ea 33
+  s_537d3e4a563a28::t_052004902a1774 24,26-29,32,34-37
+  s_537d3e4a563a28::t_4e5865e8e29ee6 25
+  s_537d3e4a563a28::t_db95af82f9b65b 38
+CHANGELOG.md
+  s_537d3e4a563a28::t_feea87a3b51e7d 60
+  s_537d3e4a563a28::t_32f033b09bdc92 37-38,63-65
+  s_537d3e4a563a28::t_8510b95a5f7dcd 33-35,39-42,55-59
+  s_537d3e4a563a28::t_845ad1d9e09fe7 49-52
+  s_537d3e4a563a28::t_efbb02344830d7 46-48
+  s_537d3e4a563a28::t_d3692f2c6c2fc6 135-139
+  s_537d3e4a563a28::t_12ecbc66188087 43-45
+  s_537d3e4a563a28::t_31def9958de702 36
+  s_537d3e4a563a28::t_702d909186ae13 12,19-29,53-54
+  s_537d3e4a563a28::t_72374b3601e46c 149-158
+  s_537d3e4a563a28::t_a5a453bf34a70b 13-18
+  s_537d3e4a563a28::t_a4cb463dfebd96 61-62
+  s_537d3e4a563a28::t_be7330b090305e 159-164
+  s_537d3e4a563a28::t_cd7ea8dc0f6d9c 30-32
+src/tui/session/loop-worker-protocol.ts
+  s_537d3e4a563a28::t_af8a3c78aa8276 1-62
+test/loop-worker-eligibility.test.ts
+  s_537d3e4a563a28::t_65e14ec5f42065 43-46
+  s_537d3e4a563a28::t_611c25d1202628 1-42,47
+src/tui/session/command-cascade.ts
+  s_537d3e4a563a28::t_638f43a5c3773d 68-71
+  s_537d3e4a563a28::t_f2b97dedb5ff11 72
+src/tui/session/turn-execution.ts
+  s_537d3e4a563a28::t_3036898cb42574 307
+  s_537d3e4a563a28::t_b943ae396e211b 441,444,446,448,450,454-483
+  s_537d3e4a563a28::t_9b4de80a447cd7 22,427-428,433
+  s_537d3e4a563a28::t_bda925f621f5dc 21
+  s_537d3e4a563a28::t_b55f536cd15aa6 301,306,374,379-421,423-426
+  s_537d3e4a563a28::t_89b34d1bae031a 308-320,323-328,331-338
+  s_537d3e4a563a28::t_50ee5cc3d0742f 422
+  s_537d3e4a563a28::t_11618b276e2580 302-303
+  s_537d3e4a563a28::t_04a353bafb1652 373
+  s_537d3e4a563a28::t_0f5976d6461078 375-378
+test/tui-render-perf-monitor.test.ts
+  s_537d3e4a563a28::t_da0ccaf472a42b 14,88-101
+  s_537d3e4a563a28::t_01dca80ed548b8 6,10,12,74-87
+  s_537d3e4a563a28::t_1487fae5b7b9cd 102
+src/tui/tui-clock.ts
+  s_537d3e4a563a28::t_16cbba088eb768 1-131
+src/tui/components/StatusBar.tsx
+  s_537d3e4a563a28::t_577a36535a5116 8-9,24-27,88-96
+src/tui/state/helpers.ts
+  s_537d3e4a563a28::t_5877747306ad2c 418-424,426-428,436-441
+  s_537d3e4a563a28::t_ae20b2818abc10 403,406-412,453-454,532-533
+  s_537d3e4a563a28::t_aff3eb7e479674 425,429-435,458-459
+  s_537d3e4a563a28::t_1de71980054c12 404-405,413-417,442-448,460-465,468-477,480-485,539-540,542
+  s_537d3e4a563a28::t_9da446c137dd47 449-452
+  s_537d3e4a563a28::t_2e78aeac8d9e03 455-457,466-467,478-479
+src/sandbox/docker-runner.ts
+  s_537d3e4a563a28::t_cd0543f59c0520 3,159-162,165,167-168
+  s_537d3e4a563a28::t_27d27814d04115 5,130-131,163-164,186-187,191
+test/auto-checkpoint.test.ts
+  s_537d3e4a563a28::t_b109603467abc8 3,14-24
+src/tui/hooks/useTuiClock.ts
+  s_537d3e4a563a28::t_f863c7e9eea6b6 1-21
+test/goal-background.test.ts
+  s_537d3e4a563a28::t_a54f504c5decb4 3,18,20-24
+  s_537d3e4a563a28::t_072bf4c2121d4c 19
+  s_537d3e4a563a28::t_679618c5df4317 25
+test/tui-activity.test.ts
+  s_537d3e4a563a28::t_fb3b50d33474e4 15,50-86,125-143
+  s_537d3e4a563a28::t_7ab889b1b61d32 87-124
+src/tui/hooks/useSessionPersistence.ts
+  s_537d3e4a563a28::t_4de2d80e66dd0a 153-155,159-168
+  s_537d3e4a563a28::t_cb2d5e19b1468c 156-158
+  s_537d3e4a563a28::t_a5704136211380 19-39
+src/tui/incremental-renderer.ts
+  s_537d3e4a563a28::t_f5ba2e70b2339a 162,171-187,194-209,735
+  s_537d3e4a563a28::t_84e0f20c40de06 247-260
+  s_537d3e4a563a28::t_fce286a29d1f6a 108,118,148,160,246,398,630,721,724-732
+  s_537d3e4a563a28::t_294b55217b2b8b 165-168,632
+  s_537d3e4a563a28::t_6c3a85aac3e998 53-56,106-107
+  s_537d3e4a563a28::t_79b6431fd0f10e 633-634,733-734
+  s_537d3e4a563a28::t_a54be3bbf87584 96-105,122,128-134,140-147,149-152,154-155,157-159,161,163-164,169-170
+  s_537d3e4a563a28::t_422b33c40d538f 153,156
+  s_537d3e4a563a28::t_d2b632f0daa644 290,355,380-383
+  s_537d3e4a563a28::t_ca45b810548120 487,599,635
+  s_537d3e4a563a28::t_5f22169fbe2d58 188-193
+  s_537d3e4a563a28::t_03fb26ca6f257b 210
+src/tui/hooks/useGoalSession.ts
+  s_537d3e4a563a28::t_6a3953a6e48f40 5-7,36,42,102
+src/sandbox/node-runner.ts
+  s_537d3e4a563a28::t_8e265e9256418e 3,104-107,110,112-113
+  s_537d3e4a563a28::t_c25b3638567c4a 5,66-67,108-109,138-140
+src/tui/hooks/useTerminalSize.ts
+  s_537d3e4a563a28::t_edc1c21c963d78 9-41,60,62,66-67,78
+  s_537d3e4a563a28::t_08c84fc9d6f855 58,65,68-71,73-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "15389adf8e81c3a917df66620eceae677a88b88f",
+  "prompts": {},
+  "sessions": {
+    "s_537d3e4a563a28": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27923-5339-7c61-9e40-915ef5131fd9",
+        "model": "auto/deepseek-v4.1-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_5f7f62a39ad3f3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c89-0d89-7461-a963-1ff2cc4f58aa",
+        "model": "auto/deepseek-v4.1-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01dca80ed548b8": 11,
+    "t_02d5d4260a36c7": 3,
+    "t_04fd0c820c7d80": 15,
+    "t_052004902a1774": 7,
+    "t_06ea07e6f11cc1": 3,
+    "t_072bf4c2121d4c": 22,
+    "t_085dbbc57b97b6": 3,
+    "t_08c84fc9d6f855": 18,
+    "t_0c52591cee54cd": 20,
+    "t_0d321e4b476e00": 3,
+    "t_0e752854ab3a7a": 11,
+    "t_12ecbc66188087": 16,
+    "t_150fe45959cc20": 16,
+    "t_1604c07a196daf": 3,
+    "t_162ecce2512b7d": 16,
+    "t_16cbba088eb768": 12,
+    "t_1a1bfd394b9409": 15,
+    "t_1c3d352df28475": 16,
+    "t_1de71980054c12": 3,
+    "t_1ec0d9734bf5b2": 12,
+    "t_1ec864533d5ce5": 23,
+    "t_205d9c2577e607": 3,
+    "t_2475c550977680": 16,
+    "t_24ecca83cd7130": 16,
+    "t_2531edbf1e5e22": 7,
+    "t_27d27814d04115": 16,
+    "t_2838c260106a8f": 20,
+    "t_294b55217b2b8b": 11,
+    "t_2b59e54176e7c7": 12,
+    "t_2b695daca057f6": 20,
+    "t_2cba60e168cd67": 3,
+    "t_2e427d9e18e8f3": 18,
+    "t_2e78aeac8d9e03": 12,
+    "t_2f37af06adbf48": 11,
+    "t_2f721877216d4e": 11,
+    "t_3036898cb42574": 19,
+    "t_31def9958de702": 16,
+    "t_32f033b09bdc92": 16,
+    "t_3429d0a7fdfe1b": 3,
+    "t_35c801fbed079e": 3,
+    "t_361138203c0f29": 13,
+    "t_38054a3a8c0ba3": 15,
+    "t_3bb04b2407b365": 11,
+    "t_3c87f48fe6dac4": 3,
+    "t_3f61b2b95409c7": 15,
+    "t_422b33c40d538f": 11,
+    "t_4269bd6070c129": 12,
+    "t_42b8416a85053e": 3,
+    "t_43bfdf64fbd1d1": 15,
+    "t_4a05180db8592c": 11,
+    "t_4d7a06e9298a97": 7,
+    "t_4de2d80e66dd0a": 7,
+    "t_4dead1e20dcf64": 20,
+    "t_4e5865e8e29ee6": 12,
+    "t_4eb9f937636d10": 11,
+    "t_4fb529880f9abe": 23,
+    "t_4fd9e681d3529c": 15,
+    "t_50ee5cc3d0742f": 23,
+    "t_51be7bf25b297b": 3,
+    "t_5200f2ffb1c5c3": 12,
+    "t_5350bbc3f3bf37": 11,
+    "t_53a89513e18ccb": 7,
+    "t_541c5adf0b6750": 16,
+    "t_565974c99a6e41": 15,
+    "t_56b21fa785e32c": 11,
+    "t_577a36535a5116": 16,
+    "t_5877747306ad2c": 12,
+    "t_59bced098c985c": 12,
+    "t_5bbb87a9cf0f1e": 15,
+    "t_5ca3f03d507dfb": 20,
+    "t_5e6ca69f1f31f4": 23,
+    "t_5f22169fbe2d58": 23,
+    "t_611c25d1202628": 23,
+    "t_61ed8ba164f129": 8,
+    "t_638f43a5c3773d": 13,
+    "t_65dcd4b0a31bcc": 23,
+    "t_65e14ec5f42065": 23,
+    "t_6660fb093c818d": 13,
+    "t_683177b196f104": 3,
+    "t_6a3953a6e48f40": 16,
+    "t_6af5f0cc9dfbf7": 3,
+    "t_6c3a85aac3e998": 23,
+    "t_6dce9864516a7f": 21,
+    "t_6e281ea6723658": 12,
+    "t_702d909186ae13": 11,
+    "t_70d350f5f33396": 16,
+    "t_719ab7ad0bd288": 23,
+    "t_71dff38eceaa13": 16,
+    "t_72374b3601e46c": 7,
+    "t_724b6a8ec2313a": 15,
+    "t_7762026c282460": 15,
+    "t_78785ba7687fe2": 11,
+    "t_78be705556c1f5": 11,
+    "t_79b6431fd0f10e": 23,
+    "t_79df421f9361d8": 16,
+    "t_7a2d7524cbd802": 12,
+    "t_7ab889b1b61d32": 15,
+    "t_7b549b4aa340ab": 3,
+    "t_7be87efb37ce0f": 16,
+    "t_7d35c010dc908f": 15,
+    "t_7dd2a0c9f24063": 11,
+    "t_7e0249f2a996ca": 20,
+    "t_804aaac297c683": 11,
+    "t_80c40ef2d23528": 12,
+    "t_8282e7090c403c": 16,
+    "t_83d8e460e32fcc": 23,
+    "t_845ad1d9e09fe7": 20,
+    "t_84e0f20c40de06": 23,
+    "t_8510b95a5f7dcd": 15,
+    "t_869638daca1b84": 11,
+    "t_882b96d656b5a5": 20,
+    "t_89b34d1bae031a": 19,
+    "t_8c720c92a766ce": 23,
+    "t_8d8e0715a63694": 23,
+    "t_8e265e9256418e": 7,
+    "t_8eb345aa877730": 13,
+    "t_90fd104da76ba3": 16,
+    "t_9219bb06bf9700": 23,
+    "t_937bbfcad626f4": 11,
+    "t_93d12eb0a14132": 15,
+    "t_975d6b447348a0": 16,
+    "t_97dc9b08825365": 7,
+    "t_9b4de80a447cd7": 23,
+    "t_9c3583808f3e71": 11,
+    "t_9da446c137dd47": 3,
+    "t_9dea2f7124064d": 20,
+    "t_a05b8b94a5904f": 7,
+    "t_a0a40cb75ae904": 15,
+    "t_a428c941a3ebf5": 16,
+    "t_a4cb463dfebd96": 16,
+    "t_a54be3bbf87584": 11,
+    "t_a54f504c5decb4": 22,
+    "t_a5704136211380": 7,
+    "t_a5a453bf34a70b": 23,
+    "t_a6bcc36407a895": 11,
+    "t_a959baddfc7261": 3,
+    "t_ab4090f6a4ca73": 13,
+    "t_ae20b2818abc10": 13,
+    "t_af8a3c78aa8276": 23,
+    "t_aff3eb7e479674": 12,
+    "t_b011f70d6eb84c": 16,
+    "t_b0a49318a5714a": 11,
+    "t_b109603467abc8": 22,
+    "t_b2cfc63ad71081": 20,
+    "t_b45c4054ac199b": 3,
+    "t_b46c7eb56035d0": 20,
+    "t_b55f536cd15aa6": 23,
+    "t_b590cd3deb3240": 18,
+    "t_b5c75884eb16c6": 20,
+    "t_b6a8818e59347a": 3,
+    "t_b943ae396e211b": 23,
+    "t_ba0238a06439fe": 11,
+    "t_ba6987cfed5439": 5,
+    "t_bda925f621f5dc": 23,
+    "t_bdaf569d4c81df": 15,
+    "t_be7330b090305e": 3,
+    "t_bf18dccd998e6d": 16,
+    "t_bff18cd7385d8c": 3,
+    "t_c02256013469b4": 11,
+    "t_c25b3638567c4a": 16,
+    "t_c344c6e6bdb7db": 21,
+    "t_c639e997e7bd9a": 11,
+    "t_c693036e1f8134": 20,
+    "t_c7853d6c8d7945": 12,
+    "t_c86a4ba09e0982": 20,
+    "t_c8c83d46cf9d38": 11,
+    "t_c8c8cb93f11e77": 11,
+    "t_ca45b810548120": 11,
+    "t_cb2d5e19b1468c": 7,
+    "t_ccee3d8713adad": 16,
+    "t_cd0543f59c0520": 7,
+    "t_cd7ea8dc0f6d9c": 23,
+    "t_cf4a09549e8b9b": 19,
+    "t_cfa1bc38114898": 7,
+    "t_d1fec131479059": 23,
+    "t_d2b632f0daa644": 23,
+    "t_d2ddfbdd4384ca": 11,
+    "t_d3692f2c6c2fc6": 5,
+    "t_d3af077f47b8d9": 16,
+    "t_d3c9b5e373c2a8": 16,
+    "t_d4470009a1fa5e": 5,
+    "t_d54354e1747f86": 23,
+    "t_d56c4dd8d23e61": 3,
+    "t_d7a71742ea1ada": 20,
+    "t_d82224c603dafa": 11,
+    "t_d89ad5682093b7": 16,
+    "t_d9ec125b43e66b": 21,
+    "t_da0ccaf472a42b": 15,
+    "t_db720455814421": 23,
+    "t_dbd6e37c8e9dc4": 11,
+    "t_dd2e21b72fe60a": 11,
+    "t_e1ef6b8f61f094": 11,
+    "t_e33d9156e82535": 11,
+    "t_e34134493ceebd": 19,
+    "t_e56e278e7f6566": 12,
+    "t_e6d449a7f57878": 5,
+    "t_e9cdb8a511d5c2": 11,
+    "t_ea643d24bf0b4a": 20,
+    "t_eaa910adff2a24": 11,
+    "t_ec9fa3fd67f33f": 15,
+    "t_ed7aed7668d0ea": 18,
+    "t_edc1c21c963d78": 15,
+    "t_ef9d88ecd50e07": 3,
+    "t_efbb02344830d7": 19,
+    "t_f18783b6792b1b": 23,
+    "t_f3fa61bd38b8b9": 13,
+    "t_f571a167cfe7ea": 16,
+    "t_f5ba2e70b2339a": 23,
+    "t_f6cd23f8910b9c": 20,
+    "t_f863c7e9eea6b6": 11,
+    "t_fb3b50d33474e4": 3,
+    "t_fb8283eb112d6e": 11,
+    "t_fce286a29d1f6a": 16,
+    "t_fd64c041b0d661": 11,
+    "t_fda3fb5e5ca9db": 11,
+    "t_fecaf6f4e62f19": 11,
+    "t_feea87a3b51e7d": 16
+  }
+}
