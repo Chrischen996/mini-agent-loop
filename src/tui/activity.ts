@@ -92,10 +92,26 @@ export function activityPresentation(
   const lastProgressAt = state.lastStreamAt ?? startedAt;
   const stalledForMs = streamLength > 0 ? Math.max(0, now - lastProgressAt) : 0;
   const stalled = stalledForMs >= STREAM_STALL_NOTICE_MS;
-  let runningTool = state.activeToolId ? state.toolById?.[state.activeToolId] : undefined;
+  const activeTool = state.activeToolId ? state.toolById?.[state.activeToolId] : undefined;
+  let runningTool = activeTool?.status === "running" ? activeTool : undefined;
+  let extraRunningTools = 0;
+  if (state.toolById !== undefined) {
+    // The overlay map is bounded (500 entries), unlike the transcript, so this
+    // stays cheap. It also covers a restored interrupted turn whose
+    // `activeToolId` was never re-derived, and parallel calls where only one
+    // id can be "active".
+    for (const tool of Object.values(state.toolById)) {
+      if (tool.status !== "running" || isAskUserToolName(tool.name)) continue;
+      if (!runningTool) runningTool = tool;
+      else if (tool.id !== runningTool.id) extraRunningTools += 1;
+    }
+  }
   // Compatibility fallback for callers that provide the older ActivityState
-  // shape directly; production TuiState takes the O(1) branch above.
-  if (!runningTool) {
+  // shape directly. When `toolById` is present (every production TuiState),
+  // an absent `activeToolId` means no tool is running — never scan the whole
+  // transcript on every spinner tick, because a long session would degrade
+  // linearly with history length.
+  if (!runningTool && state.toolById === undefined) {
     for (let index = state.messages.length - 1; index >= 0; index--) {
       const message = state.messages[index];
       if (message?.kind === "tool_call" && message.status === "running" && !isAskUserToolName(message.name)) {
@@ -115,7 +131,9 @@ export function activityPresentation(
     label = "Retrying model request…";
   } else if (runningTool) {
     phase = "tool";
-    label = `Running ${toolVisualName(runningTool.name)}…`;
+    label = extraRunningTools > 0
+      ? `Running ${toolVisualName(runningTool.name)} (+${extraRunningTools} more)…`
+      : `Running ${toolVisualName(runningTool.name)}…`;
   } else if (state.streamingText) {
     phase = "responding";
     label = stalled ? "Response paused; waiting for more tokens…" : "Responding…";

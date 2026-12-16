@@ -246,6 +246,39 @@ describe("NodeSandboxRunner", () => {
     });
   });
 
+  it("caps captured output instead of growing without bound", async () => {
+    await withTempDir(async (cwd) => {
+      const runner = new NodeSandboxRunner();
+      const result = await runner.execute({
+        command: "node",
+        args: ["-e", "process.stdout.write('x'.repeat(300000))"],
+        cwd,
+      });
+      assert.equal(result.exitCode, 0);
+      assert.equal(result.truncated, true);
+      assert.ok(
+        Buffer.byteLength(result.stdout, "utf8") <= 100 * 1024 + 256,
+        `stdout grew past the cap: ${Buffer.byteLength(result.stdout, "utf8")}`,
+      );
+      assert.match(result.stdout, /bytes omitted/);
+    });
+  });
+
+  it("does not let a stdout flood starve the stderr budget", async () => {
+    await withTempDir(async (cwd) => {
+      const runner = new NodeSandboxRunner();
+      const result = await runner.execute({
+        command: "node",
+        args: ["-e", "process.stdout.write('x'.repeat(200000)); process.stderr.write('important-error')"],
+        cwd,
+      });
+      assert.equal(result.truncated, true);
+      assert.match(result.stderr, /important-error/, "stderr keeps its own budget");
+      assert.ok(Buffer.byteLength(result.stdout, "utf8") <= 100 * 1024 + 256);
+      assert.ok(Buffer.byteLength(result.stderr, "utf8") <= 100 * 1024 + 256);
+    });
+  });
+
   it("enforces timeout", async () => {
     await withTempDir(async (cwd) => {
       const runner = new NodeSandboxRunner();

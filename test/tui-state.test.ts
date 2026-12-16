@@ -314,6 +314,31 @@ describe("TUI sidebar state", () => {
     }
   });
 
+  it("finishes validate_workspace and clears the active tool for the activity row", () => {
+    let state = createInitialState("test-model");
+    const call = { id: "validate-1", name: "validate_workspace", arguments: {} };
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "tool_start", call },
+    });
+    assert.equal(state.activeToolId, "validate-1");
+
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "tool_end",
+        call,
+        result: { content: "Validation: PASS", isError: false },
+      },
+    });
+
+    assert.equal(state.toolById["validate-1"]?.status, "done");
+    assert.equal(state.toolCards[0]?.status, "done");
+    assert.equal(state.steps[0]?.status, "done");
+    assert.equal(state.activeToolId, undefined, "the activity row must stop showing the finished tool");
+    assert.equal(state.status, "Post-edit verification passed");
+  });
+
   it("clears sidebar state when the conversation is reset", () => {
     let state = createInitialState("test-model");
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "Do work" });
@@ -761,6 +786,16 @@ describe("TUI sidebar state", () => {
     assert.ok(finalAssistantIndex > 0);
     assert.deepEqual(state.expandedThinking, [finalAssistantIndex]);
     assert.equal(state.focusedMessageIndex, finalAssistantIndex);
+    assert.equal(
+      state.subagentIndexById["sub_1"],
+      state.messages.findIndex((message) => message.kind === "subagent_call" && message.id === "sub_1"),
+      "the fast prune path must keep the subagent index aligned after removing a placeholder",
+    );
+    assert.equal(
+      state.subagentChange?.index,
+      state.subagentIndexById["sub_1"],
+      "the dynamic change marker follows the shifted card",
+    );
   });
 
   it("keeps reasoning supplied only by the completed assistant event", () => {

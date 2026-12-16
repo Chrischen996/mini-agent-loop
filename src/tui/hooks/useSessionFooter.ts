@@ -59,7 +59,9 @@ export type UseSessionFooterOptions = {
   llm: LlmConfig;
   bgTaskCount: number;
   mcpStatus: string | undefined;
-  goalStatus: string | undefined;
+  goalStatus?: string;
+  goalState?: import("../../goal/index.ts").GoalSnapshot | null;
+  goalEnabled?: boolean;
 
   // Takeover panels.
   conversationId: string;
@@ -131,6 +133,9 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
       bgTaskCount: o.bgTaskCount,
       mcpStatus: o.mcpStatus,
       goalStatus: o.goalStatus,
+      goalState: o.goalState,
+      goalEnabled: o.goalEnabled,
+      taskStartedAt: o.state.taskStartedAt,
       thinkingLevel: o.llm.thinkingLevel ?? (o.llm.reasoning ? "medium" : "off"),
       cacheReadTokens: o.state.cacheReadTokens,
       cacheWriteTokens: o.state.cacheWriteTokens,
@@ -159,6 +164,7 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
     o.queuedCount, o.steerCount, o.steerDraft, o.steering, o.questionOwnsKeyboard,
     o.bgPanelOpen, o.tasksPaneOpen, o.queuePopupOpen, o.dashboardOpen,
     o.themeDialogOpen, o.active, o.llm, o.bgTaskCount, o.mcpStatus, o.goalStatus,
+    o.goalState, o.goalEnabled,
     o.conversationId, o.subagentRegistry, o.getBgManager, o.promptQueue, o.wakeups,
     o.mcpDetails, o.mcpDetailsScroll, o.onCloseTasksPane, o.onCloseBgPanel,
   ]);

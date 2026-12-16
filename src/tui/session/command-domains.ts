@@ -409,6 +409,7 @@ export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
       streamingText: state.streamingText,
       streamingReasoning: state.streamingReasoning,
       busy: state.busy,
+      ...(ctx.getMessageHeightCache ? { cache: ctx.getMessageHeightCache() } : {}),
     });
     dispatch({
       type: "ADD_NOTICE",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm as removeFs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -11,6 +11,17 @@ import { ToolExecutionBroker, type ToolExecutionAuditEvent } from "../src/runtim
 import type { Tool } from "../src/tools/types.ts";
 
 const execFileAsync = promisify(execFile);
+/** Checkpoint git helpers can still hold `.git` files while teardown starts. */
+const rm = (
+  target: string,
+  options: { recursive?: boolean; force?: boolean } = {},
+): Promise<void> => removeFs(target, {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 50,
+  ...options,
+});
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
   await execFileAsync("git", ["-C", cwd, ...args], {

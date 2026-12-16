@@ -2,13 +2,9 @@
 //
 // One goal session per conversation: it owns the goal store/manager pair, the
 // detached background launcher the model may call through `create_goal`, the
-// optional diagnostics tap, and the status-line ticker. The component keeps
-// only the values it renders (`goalConfig`, `goalStatus`) plus the getter the
-// submit and turn paths call.
-//
-// The ticker is deliberately local: only this hook's state updates every
-// second while a goal is active and a turn is running, so the whole session
-// tree no longer re-renders on the beat.
+// optional diagnostics tap. The component keeps the persisted snapshot plus
+// the getter the submit and turn paths call; the 1 Hz status text is computed
+// by the leaf StatusBar, so a running goal does not re-render the session.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
 import {
@@ -16,7 +12,6 @@ import {
   backgroundGoalNotice,
   createGoalLog,
   createGoalSession,
-  goalStatusSegmentElapsed,
   launchBackgroundGoal,
   resolveGoalConfig,
   type GoalFeatureConfig,
@@ -25,7 +20,6 @@ import {
 } from "../../goal/index.ts";
 import { loadGlobalGoalWorkerLimitFromEnv } from "../../runtime/limits.ts";
 import type { SubagentTaskRegistry } from "../../subagent/task-registry.ts";
-import { useGoalStatusTicker } from "./useGoalStatusTicker.ts";
 import type { TuiAction } from "../state.ts";
 
 export type UseGoalSessionOptions = {
@@ -35,20 +29,17 @@ export type UseGoalSessionOptions = {
   projectCwd: string;
   registry: SubagentTaskRegistry;
   dispatch: Dispatch<TuiAction>;
-  /** Whether a turn is running (the status ticker only beats then). */
-  busy: boolean;
-  taskStartedAt: number | undefined;
 };
 
 export type UseGoalSessionResult = {
   goalConfig: GoalFeatureConfig;
-  goalStatus: string | undefined;
+  goalState: GoalSnapshot | null;
   /** Cached per-conversation goal session, or null when goals are disabled. */
   getGoalSession: () => GoalSessionContext | null;
 };
 
 export function useGoalSession(options: UseGoalSessionOptions): UseGoalSessionResult {
-  const { conversationId, projectCwd, registry, dispatch, busy, taskStartedAt } = options;
+  const { conversationId, projectCwd, registry, dispatch } = options;
 
   const goalConfig = useMemo(() => resolveGoalConfig(), []);
   const goalSessionRef = useRef<GoalSessionContext | null>(null);
@@ -108,13 +99,5 @@ export function useGoalSession(options: UseGoalSessionOptions): UseGoalSessionRe
     });
   }, [getGoalSession, goalConfig.enabled]);
 
-  const goalNowMs = useGoalStatusTicker(goalState, busy);
-  const goalStatus = useMemo(
-    () => goalState && goalConfig.enabled
-      ? goalStatusSegmentElapsed(goalState, busy ? goalNowMs : Date.now(), taskStartedAt)
-      : undefined,
-    [goalState, goalConfig.enabled, busy, goalNowMs, taskStartedAt],
-  );
-
-  return { goalConfig, goalStatus, getGoalSession };
+  return { goalConfig, goalState, getGoalSession };
 }

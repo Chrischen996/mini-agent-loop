@@ -219,10 +219,73 @@ describe("pruneTranscriptAndDictionaries", () => {
     };
 
     const pruned = pruneTranscriptAndDictionaries(state);
+    assert.equal(pruned, state, "the fast path preserves state identity when no cap is hit");
     assert.equal(pruned.messages, messages, "same array reference");
     assert.equal(pruned.expandedThinking, expandedThinking, "same expanded list reference");
     assert.equal(pruned.focusedMessageIndex, 1);
     assert.equal(pruned.transcriptOffloadNotified, false, "no notice without trimming");
+  });
+
+  it("caps long-lived step/tool arrays in flow layouts without offloading", () => {
+    const toolCalls = Array.from({ length: 620 }, (_, index) => ({
+      kind: "tool_call" as const,
+      id: `tool-${index}`,
+      name: "read",
+      args: "{}",
+      rawArgs: {},
+      status: "done" as const,
+      startedAt: index,
+    }));
+    const state = {
+      ...createInitialState("test-model", "document"),
+      transcriptOffloadThreshold: 0,
+      messages: toolCalls,
+      toolCards: toolCalls.map((call) => ({
+        id: call.id,
+        name: call.name,
+        args: call.args,
+        status: "done" as const,
+        startedAt: call.startedAt,
+      })),
+      steps: toolCalls.map((call) => ({
+        id: call.id,
+        label: call.name,
+        status: "done" as const,
+      })),
+    };
+
+    const pruned = pruneTranscriptAndDictionaries(state);
+    assert.equal(pruned.messages, state.messages, "the full transcript stays in memory");
+    assert.equal(pruned.steps.length, 500);
+    assert.equal(pruned.toolCards.length, 500);
+    assert.equal(pruned.steps[0]?.id, "tool-120");
+    assert.equal(pruned.toolCards[0]?.id, "tool-120");
+  });
+
+  it("caps tool index maps but keeps a still-running card addressable", () => {
+    const toolCalls = Array.from({ length: 620 }, (_, index) => ({
+      kind: "tool_call" as const,
+      id: `tool-${index}`,
+      name: "read",
+      args: "{}",
+      rawArgs: {},
+      status: index === 0 ? "running" as const : "done" as const,
+      startedAt: index,
+    }));
+    const state = {
+      ...createInitialState("test-model", "document"),
+      transcriptOffloadThreshold: 0,
+      messages: toolCalls,
+      toolById: Object.fromEntries(toolCalls.map((call) => [call.id, call])),
+      toolIndexById: Object.fromEntries(toolCalls.map((call, index) => [call.id, index])),
+    };
+
+    const pruned = pruneTranscriptAndDictionaries(state);
+    const keys = Object.keys(pruned.toolIndexById);
+    assert.equal(keys.length, 500, "index map is bounded like the other dictionaries");
+    assert.equal(pruned.toolIndexById["tool-0"], 0, "a long-running tool keeps its index");
+    assert.equal(pruned.toolIndexById["tool-619"], 619, "the newest tool keeps its index");
+    assert.equal(pruned.toolIndexById["tool-1"], undefined, "old completed entries are dropped");
   });
 
   it("appends one English notice the first time history is trimmed", () => {

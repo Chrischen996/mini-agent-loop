@@ -72,6 +72,67 @@ describe("incremental terminal renderer", () => {
     assert.deepEqual(output.writes, []);
   });
 
+  it("coalesces frames while the terminal is backpressured and repaints the newest on drain", () => {
+    const writes: string[] = [];
+    const target = new EventEmitter() as EventEmitter & { write(value: string): boolean };
+    let accept = true;
+    target.write = (value) => {
+      writes.push(value);
+      return accept;
+    };
+    const renderer = new IncrementalTerminalRenderer(target as never, { mode: "document" });
+
+    accept = false;
+    renderer.write("first\n");
+    assert.equal(writes.length, 1, "first frame reaches the stream");
+
+    accept = true;
+    renderer.write("second\n");
+    renderer.write("third\n");
+    assert.equal(writes.length, 1, "frames during backpressure are coalesced, not queued");
+
+    target.emit("drain");
+    const drained = writes.slice(1).join("");
+    assert.ok(drained.includes("third"), "only the newest pending frame is painted");
+    assert.ok(!drained.includes("second"), "superseded frames are dropped");
+  });
+
+  it("stops writing after dispose so teardown cannot repaint the shell", () => {
+    const output = sink();
+    const renderer = new IncrementalTerminalRenderer(output.target as never);
+    renderer.write("one\n");
+    output.writes.length = 0;
+
+    renderer.dispose();
+    renderer.write("two\n");
+    renderer.emitStaticBurst("sealed\n");
+    renderer.clearScreen();
+
+    assert.deepEqual(output.writes, []);
+  });
+
+  it("queues static bursts in order while backpressured and flushes on drain", () => {
+    const writes: string[] = [];
+    const target = new EventEmitter() as EventEmitter & { write(value: string): boolean };
+    let accept = false;
+    target.write = (value) => {
+      writes.push(value);
+      return accept;
+    };
+    const renderer = new IncrementalTerminalRenderer(target as never);
+
+    renderer.emitStaticBurst("one\n");
+    renderer.emitStaticBurst("two\n");
+    renderer.emitStaticBurst("three\n");
+    assert.equal(writes.length, 1, "only the first burst reaches the blocked stream");
+
+    accept = true;
+    target.emit("drain");
+    const drained = writes.slice(1).join("");
+    assert.ok(drained.indexOf("two") >= 0);
+    assert.ok(drained.indexOf("two") < drained.indexOf("three"), "burst order is preserved");
+  });
+
   it("clears rows left behind by a shorter frame", () => {
     const output = sink();
     const renderer = new IncrementalTerminalRenderer(output.target as never);

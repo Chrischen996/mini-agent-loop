@@ -25,9 +25,14 @@ export type RenderStats = {
   flickerSuspects: number;
   /** Duration of the most recent slow frame, when one has been seen. */
   lastSlowFrameMs?: number;
+  /** Longest event-loop delay observed by the lag probe (ms). */
+  maxEventLoopLagMs: number;
+  /** Event-loop probes that exceeded the lag threshold. */
+  lagSamples: number;
 };
 
 const DEFAULT_SLOW_FRAME_MS = 200;
+const DEFAULT_EVENT_LOOP_LAG_MS = 100;
 const FLICKER_WINDOW_MS = 1000;
 /** Repaints of one physical row inside a window before it counts as flicker. */
 const FLICKER_REPAINT_THRESHOLD = 12;
@@ -42,14 +47,22 @@ const stats: RenderStats = {
   lastFrameMs: 0,
   totalFrameMs: 0,
   flickerSuspects: 0,
+  maxEventLoopLagMs: 0,
+  lagSamples: 0,
 };
 
 let slowFrameThresholdMs = DEFAULT_SLOW_FRAME_MS;
+let eventLoopLagThresholdMs = DEFAULT_EVENT_LOOP_LAG_MS;
 let flickerWindow: FlickerWindow = { startedAt: 0, counts: new Map() };
 
 /** Override the slow-frame threshold (env `MINI_AGENT_SLOW_FRAME_MS`). */
 export function setSlowFrameThreshold(ms: number): void {
   slowFrameThresholdMs = Math.max(1, ms);
+}
+
+/** Override the event-loop lag threshold (env `MINI_AGENT_EVENT_LOOP_LAG_MS`). */
+export function setEventLoopLagThreshold(ms: number): void {
+  eventLoopLagThresholdMs = Math.max(1, ms);
 }
 
 export function getSlowFrameThreshold(): number {
@@ -61,6 +74,56 @@ export function resolveSlowFrameThresholdFromEnv(
 ): number {
   const raw = Number.parseFloat(env["MINI_AGENT_SLOW_FRAME_MS"] ?? "");
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_SLOW_FRAME_MS;
+}
+
+export function resolveEventLoopLagThresholdFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = Number.parseFloat(env["MINI_AGENT_EVENT_LOOP_LAG_MS"] ?? "");
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_EVENT_LOOP_LAG_MS;
+}
+
+/**
+ * Record one event-loop delay sample.
+ *
+ * A blocked main thread is the direct cause of the macOS "window not
+ * responding" watchdog, and it is invisible to frame timings: when the loop is
+ * stuck, no frame is recorded at all. Sampling the delay between timer
+ * callbacks turns that silence into a number.
+ */
+export function recordEventLoopLag(lagMs: number): void {
+  if (!Number.isFinite(lagMs) || lagMs < 0) return;
+  if (lagMs > stats.maxEventLoopLagMs) stats.maxEventLoopLagMs = lagMs;
+  if (lagMs > eventLoopLagThresholdMs) stats.lagSamples += 1;
+}
+
+/**
+ * Start a lightweight event-loop lag probe. Returns a disposer.
+ *
+ * `setInterval` drift is measured against `performance.now()`; a delay over
+ * the threshold means synchronous work held the thread past the budget.
+ */
+export function startEventLoopLagMonitor(
+  intervalMs = 250,
+  thresholdMs = eventLoopLagThresholdMs,
+  onLag?: (lagMs: number) => void,
+): () => void {
+  let expected = performance.now() + intervalMs;
+  let lastReportAt = Number.NEGATIVE_INFINITY;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    const lag = now - expected;
+    expected = now + intervalMs;
+    recordEventLoopLag(Math.max(0, lag));
+    // Rate-limit the durable warning: writing a diagnostic during a stall
+    // must not itself become a second stall.
+    if (lag > thresholdMs && now - lastReportAt >= 5_000) {
+      lastReportAt = now;
+      onLag?.(lag);
+    }
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 /** Record one frame paint. `nowMs` is injectable for deterministic tests. */
@@ -107,6 +170,8 @@ export function resetRenderStats(): void {
   stats.totalFrameMs = 0;
   stats.flickerSuspects = 0;
   stats.lastSlowFrameMs = undefined;
+  stats.maxEventLoopLagMs = 0;
+  stats.lagSamples = 0;
   flickerWindow = { startedAt: 0, counts: new Map() };
 }
 
@@ -118,6 +183,8 @@ export function formatRenderReport(renderStats: RenderStats = getRenderStats()):
     `avg=${avg.toFixed(1)}ms`,
     `max=${renderStats.maxFrameMs.toFixed(1)}ms`,
     `slow(>${slowFrameThresholdMs}ms)=${renderStats.slowFrames}`,
+    `loopLag(>${eventLoopLagThresholdMs}ms)=${renderStats.lagSamples}`,
+    `maxLoopLag=${renderStats.maxEventLoopLagMs.toFixed(1)}ms`,
     `rows=${renderStats.paintedRows}`,
     `flicker=${renderStats.flickerSuspects}`,
   ].join(" ");

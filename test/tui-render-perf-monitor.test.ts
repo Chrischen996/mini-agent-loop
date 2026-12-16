@@ -3,11 +3,15 @@ import { describe, it } from "node:test";
 import {
   formatRenderReport,
   getRenderStats,
+  recordEventLoopLag,
   recordFramePaint,
   recordRowRepaint,
   resetRenderStats,
+  resolveEventLoopLagThresholdFromEnv,
   resolveSlowFrameThresholdFromEnv,
+  setEventLoopLagThreshold,
   setSlowFrameThreshold,
+  startEventLoopLagMonitor,
 } from "../src/tui/perf-monitor.ts";
 import { IncrementalTerminalRenderer } from "../src/tui/incremental-renderer.ts";
 
@@ -65,6 +69,35 @@ describe("render perf monitor", () => {
     assert.match(report, /frames=1/);
     assert.match(report, /avg=12\.0ms/);
     assert.match(report, /rows=2/);
+  });
+
+  it("records event-loop lag above the threshold", () => {
+    resetRenderStats();
+    setEventLoopLagThreshold(100);
+    recordEventLoopLag(20);
+    recordEventLoopLag(250);
+    const stats = getRenderStats();
+    assert.equal(stats.lagSamples, 1);
+    assert.equal(stats.maxEventLoopLagMs, 250);
+    assert.match(formatRenderReport(), /loopLag\(>100ms\)=1/);
+  });
+
+  it("resolves the lag threshold from the environment", () => {
+    assert.equal(resolveEventLoopLagThresholdFromEnv({ MINI_AGENT_EVENT_LOOP_LAG_MS: "50" }), 50);
+    assert.equal(resolveEventLoopLagThresholdFromEnv({}), 100);
+  });
+
+  it("reports a blocking stall through the lag callback", async () => {
+    const reported: number[] = [];
+    const dispose = startEventLoopLagMonitor(10, 1, (lagMs) => reported.push(lagMs));
+    const until = Date.now() + 30;
+    while (Date.now() < until) {
+      // Simulate synchronous work that holds the event loop.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    dispose();
+    assert.ok(reported.length >= 1, "the monitor reported the blocked tick");
+    assert.ok(reported[0]! >= 1);
   });
 
   it("records frames painted through the incremental renderer", () => {

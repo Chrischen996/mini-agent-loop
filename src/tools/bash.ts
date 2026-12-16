@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Tool, ToolResult, ToolExecutionOptions } from "./types.ts";
 import { DEFAULT_SANDBOX_CONFIG, type SandboxConfig, type SandboxResult, type SandboxRunner } from "../sandbox/types.ts";
 import { terminateProcessTree } from "../process-tree.ts";
+import { createBoundedOutput } from "../bounded-output.ts";
 import { describeShell, resolveShell } from "./shell.ts";
 import type { BgTaskManager } from "../bg-tasks/manager.js";
 
@@ -215,8 +216,11 @@ export function createBashTool(
           });
 
           const content = result.stdout + (result.stderr ? `\n${result.stderr}` : "");
-          const truncated = Buffer.byteLength(result.stdout, "utf8") > MAX_OUTPUT_BYTES
-            ? `[notice: output truncated to ${MAX_OUTPUT_BYTES} bytes]`
+          // The sandbox runner caps what it keeps in memory; honor its flag
+          // instead of measuring the already-capped string.
+          const truncated = result.truncated === true
+            || Buffer.byteLength(result.stdout, "utf8") + Buffer.byteLength(result.stderr, "utf8") > MAX_OUTPUT_BYTES
+            ? `[notice: output truncated to ${MAX_OUTPUT_BYTES} bytes per stream]`
             : "";
           const suffix = result.timedOut
             ? `\n\n[command timed out after ${effectiveTimeoutMs / 1000} seconds]`
@@ -236,9 +240,8 @@ export function createBashTool(
           stdio: ["ignore", "pipe", "pipe"],
           detached: process.platform !== "win32",
         });
-        const chunks: Buffer[] = [];
-        let size = 0;
-        let truncated = false;
+        const stdoutCapture = createBoundedOutput(MAX_OUTPUT_BYTES);
+        const stderrCapture = createBoundedOutput(MAX_OUTPUT_BYTES);
         let timer: NodeJS.Timeout | undefined;
         let forceKillTimer: NodeJS.Timeout | undefined;
         let settled = false;
@@ -252,15 +255,9 @@ export function createBashTool(
           signal?.removeEventListener("abort", abort);
           fn();
         };
-        const collect = (chunk: Buffer) => {
-          if (size >= MAX_OUTPUT_BYTES) {
-            truncated = true;
-            return;
-          }
-          const remaining = MAX_OUTPUT_BYTES - size;
-          chunks.push(chunk.subarray(0, remaining));
-          size += Math.min(chunk.byteLength, remaining);
-          if (chunk.byteLength > remaining) truncated = true;
+        const collect = (chunk: Buffer, stream: "stdout" | "stderr") => {
+          if (stream === "stdout") stdoutCapture.push(chunk);
+          else stderrCapture.push(chunk);
         };
         const abort = () => {
           aborted = true;
@@ -269,8 +266,8 @@ export function createBashTool(
             forceKillTimer = setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1_000);
           }
         };
-        child.stdout.on("data", collect);
-        child.stderr.on("data", collect);
+        child.stdout.on("data", (chunk: Buffer) => collect(chunk, "stdout"));
+        child.stderr.on("data", (chunk: Buffer) => collect(chunk, "stderr"));
         child.once("error", (error) => finish(() => reject(error)));
         child.once("close", (code, signalName) => {
           finish(() => {
@@ -278,8 +275,12 @@ export function createBashTool(
               reject(Object.assign(new Error("Operation aborted"), { name: "AbortError" }));
               return;
             }
-            const output = Buffer.concat(chunks).toString("utf8");
-            const notice = truncated ? `\n\n[notice: output truncated to ${MAX_OUTPUT_BYTES} bytes]` : "";
+            const stdout = stdoutCapture.text();
+            const stderr = stderrCapture.text();
+            const output = stdout + (stderr ? `\n${stderr}` : "");
+            const notice = stdoutCapture.truncated || stderrCapture.truncated
+              ? `\n\n[notice: output truncated to ${MAX_OUTPUT_BYTES} bytes per stream]`
+              : "";
             const suffix = timedOut
               ? `\n\n[command timed out after ${effectiveTimeoutMs / 1000} seconds]`
               : code === 0 ? "" : `\n\n[exit code: ${code ?? `signal ${signalName ?? "unknown"}`}]`;

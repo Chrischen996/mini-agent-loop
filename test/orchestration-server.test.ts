@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm as removeFs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -9,6 +9,13 @@ import { createAgentServer } from "../src/server.ts";
 import { researcherProfile } from "../src/subagent/index.ts";
 
 const llm = makeLlmConfig({ apiKey: "test", baseUrl: "http://localhost/v1", model: "faux" });
+/** Server jobs may still flush their session store while the test cleans up. */
+const rm = (target: string, _options?: { recursive?: boolean; force?: boolean }): Promise<void> => removeFs(target, {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 50,
+});
 
 describe("orchestration server APIs", () => {
   it("runs a background job and persists confirmed project memory", async () => {

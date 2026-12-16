@@ -5,6 +5,7 @@ import { TUI_COLORS as C } from "../theme.ts";
 import { selectMessageViewport, type MessageHeightCache } from "../message-viewport.ts";
 import type { PhysicalRow } from "../message-rows.ts";
 import { activityPresentation, activityRowColor, formatActivity, loadingGlyph, LOADING_FRAME_MS } from "../activity.ts";
+import { useTuiClock } from "../hooks/useTuiClock.ts";
 import { statusLabel } from "../claude-style.ts";
 import { bootProbe } from "../boot-trace.ts";
 import { hexToAnsi, backgroundSlotColor, backgroundCodes } from "../render-line-format.ts";
@@ -143,11 +144,7 @@ function ActivityRow({
   spinnerMessage?: string;
   todoPanelVisible?: boolean;
 }): React.ReactElement {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), LOADING_FRAME_MS);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useTuiClock(LOADING_FRAME_MS);
   const activity = activityPresentation({
     busy: true,
     status,

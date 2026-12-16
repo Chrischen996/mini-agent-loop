@@ -6,6 +6,39 @@ export type TerminalSize = {
   rows: number;
 };
 
+/** Coalesce drag-resize events; each applied width change can re-project the
+ *  whole transcript, so applying every event makes a window drag visibly
+ *  freeze. */
+export const TERMINAL_RESIZE_DEBOUNCE_MS = 120;
+
+export function createResizeScheduler(
+  apply: (size: TerminalSize) => void,
+  delayMs = TERMINAL_RESIZE_DEBOUNCE_MS,
+): { push(size: TerminalSize): void; dispose(): void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let latest: TerminalSize | null = null;
+  const flush = () => {
+    timer = null;
+    if (!latest) return;
+    const size = latest;
+    latest = null;
+    apply(size);
+  };
+  return {
+    push(size) {
+      latest = size;
+      if (timer !== null) return;
+      timer = setTimeout(flush, delayMs);
+      timer.unref?.();
+    },
+    dispose() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      latest = null;
+    },
+  };
+}
+
 /**
  * Track the terminal size from Ink's stdout stream.
  *
@@ -22,19 +55,27 @@ export function useTerminalSize(): TerminalSize {
 
   useEffect(() => {
     if (!stdout) return;
-    const syncTerminalSize = () => {
-      const columns = stdout.columns || 80;
-      const rows = stdout.rows || 24;
+    const applySize = (size: TerminalSize) => {
       setTerminalSize((current) =>
-        current.columns === columns && current.rows === rows
+        current.columns === size.columns && current.rows === size.rows
           ? current
-          : { columns, rows },
+          : size,
       );
     };
+    const readSize = (): TerminalSize => {
+      const columns = stdout.columns || 80;
+      const rows = stdout.rows || 24;
+      return { columns, rows };
+    };
+    const scheduler = createResizeScheduler(applySize);
+    const syncTerminalSize = () => scheduler.push(readSize());
     stdout.on("resize", syncTerminalSize);
-    syncTerminalSize();
+    // Capture a size change that landed between the initial render and this
+    // effect; later resize events stay debounced.
+    applySize(readSize());
     return () => {
       stdout.off("resize", syncTerminalSize);
+      scheduler.dispose();
     };
   }, [stdout]);
 

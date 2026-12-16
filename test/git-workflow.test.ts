@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm as removeFs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +8,17 @@ import { describe, it } from "node:test";
 import { GitWorkflow } from "../src/git/workflow.ts";
 
 const execFileAsync = promisify(execFile);
+/** Git/worktree teardown can still hold files open on a loaded CI box. */
+const rm = (
+  target: string,
+  options: { recursive?: boolean; force?: boolean } = {},
+): Promise<void> => removeFs(target, {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 50,
+  ...options,
+});
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await execFileAsync("git", ["-C", cwd, ...args], {
     cwd,

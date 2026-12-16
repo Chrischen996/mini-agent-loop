@@ -50,6 +50,10 @@ function eraseRows(range: RowRange): string {
 /** Startup diagnostics: MINI_AGENT_BOOT_TRACE=1 logs anchor/geometry events. */
 const BOOT_TRACE = process.env.MINI_AGENT_BOOT_TRACE === "1";
 
+/** Bound the renderer-owned burst queue; overflow is flushed to the stream in
+ *  order rather than dropped, so transcript content is never lost. */
+const MAX_PENDING_BURST_BYTES = 4 * 1024 * 1024;
+
 export class IncrementalTerminalRenderer {
   private previousLines: string[] | undefined;
   private forceRedrawOnNextFrame = false;
@@ -89,6 +93,19 @@ export class IncrementalTerminalRenderer {
   private lastPaintAnchor: number | undefined;
   /** Anchor-to-main-screen pipeline flag: true for inline AND document layouts. */
   private readonly inline: boolean;
+  /**
+   * Terminal backpressure. `stream.write()` returns false when its internal
+   * buffer is full; continuing to write at that point queues every frame in
+   * memory and turns a slow terminal into an unbounded latency/memory leak.
+   * While blocked we keep only the newest frame's logical lines and repaint
+   * once `drain` fires. Static transcript bursts are rare and ordered, so they
+   * still flush (after the pending frame) rather than being dropped.
+   */
+  private blocked = false;
+  private pendingFrameLines: string[] | null = null;
+  private pendingBursts: string[] = [];
+  private pendingBurstBytes = 0;
+  private disposed = false;
 
   constructor(
     private readonly target: WriteStream,
@@ -98,18 +115,97 @@ export class IncrementalTerminalRenderer {
   }
 
   write(data: string): boolean {
+    if (this.disposed) return true;
     const forceRedraw = this.forceRedrawOnNextFrame || data.includes(ANSI_CLEAR_TERMINAL);
     const frame = extractInkFrame(data);
     if (frame === undefined) {
-      this.target.write(data);
+      this.writeToTarget(data);
       return true;
     }
 
     const nextLines = frame.split("\n");
     if (nextLines.at(-1) === "") nextLines.pop();
+    if (this.blocked) {
+      // Coalesce to the newest logical frame. `previousLines` still describes
+      // the last frame actually accepted by the stream, so the deferred paint
+      // diffs correctly when the terminal drains.
+      this.pendingFrameLines = nextLines;
+      return true;
+    }
     this.renderRows(nextLines, forceRedraw);
     this.forceRedrawOnNextFrame = false;
     return true;
+  }
+
+  /**
+   * Write one terminal burst and track backpressure.
+   *
+   * Returns false only when the stream asked us to wait for `drain`; the data
+   * itself is already buffered by Node, so callers must still treat it as
+   * painted for baseline bookkeeping.
+   */
+  private writeToTarget(output: string): boolean {
+    if (this.disposed) return true;
+    if (!output) return true;
+    if (this.blocked) {
+      // Only reached by ordered static bursts; frames never get here because
+      // `write()` coalesces them above.
+      this.target.write(output);
+      return false;
+    }
+    const accepted = this.target.write(output);
+    if (accepted !== false || typeof this.target.once !== "function") return true;
+    this.blocked = true;
+    this.target.once("drain", () => {
+      if (this.disposed) return;
+      this.blocked = false;
+      this.flushPendingBursts();
+      const pending = this.pendingFrameLines;
+      this.pendingFrameLines = null;
+      if (pending) {
+        this.renderRows(pending, this.forceRedrawOnNextFrame);
+        this.forceRedrawOnNextFrame = false;
+      }
+    });
+    return false;
+  }
+
+  /**
+   * Queue one sealed-transcript write while the stream is blocked.
+   *
+   * Burst output already contains absolute cursor positions, so it must be
+   * written in emission order. If a frame is pending, flush queued bursts and
+   * paint that frame first; otherwise the burst's anchor math would describe
+   * a screen state the terminal has not reached yet. Overflow flushes the
+   * oldest burst to the stream in order instead of dropping content.
+   */
+  private emitStaticOutput(output: string): void {
+    if (!output) return;
+    if (!this.blocked) {
+      this.writeToTarget(output);
+      return;
+    }
+    if (output.length > MAX_PENDING_BURST_BYTES) {
+      // A single oversized burst cannot be split without knowing ANSI
+      // sequence boundaries; hand it to the stream instead of retaining it.
+      this.target.write(output);
+      return;
+    }
+    this.pendingBursts.push(output);
+    this.pendingBurstBytes += output.length;
+    while (this.pendingBurstBytes > MAX_PENDING_BURST_BYTES && this.pendingBursts.length > 1) {
+      const oldest = this.pendingBursts.shift()!;
+      this.pendingBurstBytes -= oldest.length;
+      this.target.write(oldest);
+    }
+  }
+
+  private flushPendingBursts(): void {
+    while (this.pendingBursts.length > 0) {
+      const burst = this.pendingBursts.shift()!;
+      this.pendingBurstBytes -= burst.length;
+      this.target.write(burst);
+    }
   }
 
   /**
@@ -147,6 +243,21 @@ export class IncrementalTerminalRenderer {
   }
 
   emitStaticBurst(text: string): void {
+    if (this.disposed) return;
+    if (this.blocked) {
+      // A frame queued before this burst must be painted before the burst's
+      // anchor math runs. If earlier bursts are queued too, flush them first
+      // so the stream order remains burst → frame → new burst.
+      if (this.pendingBursts.length > 0 && this.pendingFrameLines) {
+        this.flushPendingBursts();
+      }
+      if (this.pendingFrameLines) {
+        const lines = this.pendingFrameLines;
+        this.pendingFrameLines = null;
+        this.renderRows(lines, this.forceRedrawOnNextFrame);
+        this.forceRedrawOnNextFrame = false;
+      }
+    }
     const startedAt = performance.now();
     const rows = Math.max(1, this.target.rows ?? 24);
     const columns = Math.max(1, this.target.columns ?? 80);
@@ -176,7 +287,7 @@ export class IncrementalTerminalRenderer {
       if (safe) {
         // Autowrap stays disabled around the burst so even a residual
         // over-wide line cannot wrap and desynchronize the anchor below it.
-        this.target.write(`${DISABLE_AUTOWRAP}\x1b[${anchor};1H${burst}${ENABLE_AUTOWRAP}`);
+        this.emitStaticOutput(`${DISABLE_AUTOWRAP}\x1b[${anchor};1H${burst}${ENABLE_AUTOWRAP}`);
         this.frameTopRow = Math.min(rows, anchor + emittedLines);
         this.lastBurstBottomRow = anchor + emittedLines - 1;
         // The burst rows are sealed transcript now: only the frame BELOW them
@@ -241,7 +352,7 @@ export class IncrementalTerminalRenderer {
             output += `\x1b[${physical};1H${ANSI_ERASE_LINE}${safeRowText(chromeTexts[index] ?? "", columns)}`;
           }
         }
-        this.target.write(output);
+        this.emitStaticOutput(output);
         this.frameTopRow = Math.min(rows, base + Math.max(0, emittedLines));
         if (emittedLines > 0) this.lastBurstBottomRow = base + emittedLines - 1;
         this.lastPaintAnchor = this.frameTopRow;
@@ -266,8 +377,10 @@ export class IncrementalTerminalRenderer {
     } else {
       // Anchor unknown: start at the bottom row, let the burst scroll, then
       // clear the screen so the first frame anchors on a clean surface.
-      this.target.write(`\x1b[${rows};1H\n${this.normalizeBurst(text, columns)}`);
-      this.target.write(`\x1b[${rows};1H${"\n".repeat(rows)}`);
+      this.emitStaticOutput(
+        `\x1b[${rows};1H\n${this.normalizeBurst(text, columns)}`
+        + `\x1b[${rows};1H${"\n".repeat(rows)}`,
+      );
       this.previousLines = [];
       this.lastBurstBottomRow = undefined;
     }
@@ -282,6 +395,7 @@ export class IncrementalTerminalRenderer {
 
   /** Format terminal rows before updating only the cells changed by Ink. */
   renderRows(nextLines: readonly string[], forceRedraw = false): void {
+    if (this.disposed) return;
     const startedAt = performance.now();
     const previous = this.previousLines ?? [];
     const columns = Math.max(1, this.target.columns ?? 80);
@@ -370,7 +484,7 @@ export class IncrementalTerminalRenderer {
       // must not scroll the terminal.
       const parkRow = Math.min(rows, Math.max(1, nextPaintEnd));
       output = `${DISABLE_AUTOWRAP}${output}\x1b[${parkRow};1H${ENABLE_AUTOWRAP}`;
-      this.target.write(output);
+      this.writeToTarget(output);
     }
     if (nextPaintEnd > 0) {
       this.lastFrameTop = 1;
@@ -482,7 +596,7 @@ export class IncrementalTerminalRenderer {
     if (output) {
       const parkRow = Math.min(rows, Math.max(1, nextPaintEnd));
       output = `${DISABLE_AUTOWRAP}${output}\x1b[${parkRow};1H${ENABLE_AUTOWRAP}`;
-      this.target.write(output);
+      this.writeToTarget(output);
     }
     this.lastPaintAnchor = this.frameTopRow;
     if (visibleHeight > 0) {
@@ -513,8 +627,12 @@ export class IncrementalTerminalRenderer {
    * screen to diff against, so the renderer must restore its own baseline.
    */
   clearScreen(options: { repaint?: boolean } = {}): void {
+    if (this.disposed) return;
     const previous = this.previousLines ? [...this.previousLines] : [];
-    this.target.write(`${ANSI_CLEAR_TERMINAL}\x1b[H`);
+    this.pendingFrameLines = null;
+    this.pendingBursts = [];
+    this.pendingBurstBytes = 0;
+    this.writeToTarget(`${ANSI_CLEAR_TERMINAL}\x1b[H`);
     this.previousLines = undefined;
     this.frameTopRow = undefined;
     this.lastBurstBottomRow = undefined;
@@ -600,7 +718,20 @@ export class IncrementalTerminalRenderer {
   }
 
   invalidate(): void {
+    if (this.disposed) return;
     this.forceRedrawOnNextFrame = true;
+  }
+
+  /**
+   * Stop painting and drop a deferred frame. The terminal restore path calls
+   * this before writing the shell state back, so a late `drain` or resize
+   * cannot repaint the TUI over the restored screen.
+   */
+  dispose(): void {
+    this.disposed = true;
+    this.pendingFrameLines = null;
+    this.pendingBursts = [];
+    this.pendingBurstBytes = 0;
   }
 }
 

@@ -401,13 +401,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   const heightCacheRef = useLazyRef(() => new MessageHeightCache());
   // Goal session wiring (store, manager, detached launcher, status ticker)
   // lives in its own hook; only the rendered status text comes back here.
-  const { goalConfig, goalStatus, getGoalSession } = useGoalSession({
+  const { goalConfig, goalState, getGoalSession } = useGoalSession({
     conversationId: () => conversationIdRef.current,
     projectCwd,
     registry: subagentTaskRegistry,
     dispatch,
-    busy: state.busy,
-    taskStartedAt: state.taskStartedAt,
   });
   /**
    * Latest sealed-transcript boundary, read by the `/search` command when it
@@ -803,6 +801,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     feedHeight,
     getSealedStaticCount: () => sealedStaticCountRef.current,
     llm,
+    getMessageHeightCache: () => heightCacheRef.current,
     llmRef,
     historyRef,
     activeTodosRef,
@@ -1056,7 +1055,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     queuedCount,
     bgTaskCount,
     mcpStatus,
-    goalStatus,
+    goalState,
+    goalEnabled: goalConfig.enabled,
     conversationId,
     subagentRegistry: subagentTaskRegistry,
     getBgManager,

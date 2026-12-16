@@ -69,7 +69,10 @@ export type SessionFooterProps = {
     queuedCount: number;
     bgTaskCount: number;
     mcpStatus: string | undefined;
-    goalStatus: string | undefined;
+    goalStatus?: string;
+    goalState?: import("../../goal/index.ts").GoalSnapshot | null;
+    goalEnabled?: boolean;
+    taskStartedAt?: number;
     thinkingLevel: ModelThinkingLevel;
     cacheReadTokens: number | undefined;
     cacheWriteTokens: number | undefined;
@@ -176,6 +179,9 @@ export function SessionFooter({
         bgTaskCount={status.bgTaskCount}
         mcpStatus={status.mcpStatus}
         goalStatus={status.goalStatus}
+        goalState={status.goalState}
+        goalEnabled={status.goalEnabled}
+        taskStartedAt={status.taskStartedAt}
         permissionMode={state.permissionMode}
         thinkingLevel={status.thinkingLevel}
         cacheReadTokens={status.cacheReadTokens}

@@ -48,6 +48,7 @@ async function buildEntry(
 await buildEntry("src/cli.ts", "cli.js", true);
 await buildEntry("src/tui/process-supervisor.ts", "tui-supervisor.js", false);
 await buildEntry("src/tui/ink-main.tsx", "tui.js", false);
+await buildEntry("src/tui/session/loop-worker.ts", "loop-worker.js", false);
 await buildEntry("src/bg-tasks/runner.ts", "runner.js", false);
 await buildEntry("src/server.ts", "server.js", false);
 await cp(

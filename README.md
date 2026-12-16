@@ -260,6 +260,10 @@ settings are optional; a live run needs a credential for the selected provider.
 | `MINI_AGENT_EXIT_CLEANUP_TIMEOUT_MS` | no | `3000`; force-exit cap for TUI teardown (`0` disables) |
 | `MINI_AGENT_TUI_LOG_CAPTURE` | no | enabled; set `0` to let `console.error`/`console.warn` reach the real stderr instead of in-app notices |
 | `MINI_AGENT_TUI_TRANSCRIPT_OFFLOAD` | no | `0` for `document`/`inline`; `2000` for `alternate` |
+| `MINI_AGENT_SLOW_FRAME_MS` | no | `200`; a paint slower than this counts as a slow frame |
+| `MINI_AGENT_EVENT_LOOP_LAG_MS` | no | `100`; a timer delay above this counts as an event-loop stall |
+| `MINI_AGENT_RENDER_STATS` | no | unset; set `1` to print frame, flicker, and event-loop lag stats on exit |
+| `MINI_AGENT_TUI_LOOP_WORKER` | no | unset/`0`; set `1` to run eligible TUI agent turns in a worker thread (tools still execute through the main-thread permission turn) |
 | `MINI_AGENT_GLOBAL_TOKEN_BUDGET` | no | unlimited; shared by parent and nested subagents |
 | `MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` | no | unlimited; applies across overlapping batches |
 | `MINI_AGENT_GOAL_WORKER_LIMIT` | no | unlimited; maximum detached persistent-goal workers (`0` disables the cap) |

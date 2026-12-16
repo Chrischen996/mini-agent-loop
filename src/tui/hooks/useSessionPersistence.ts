@@ -16,6 +16,27 @@ import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import { serializeTuiModelConfig } from "../model-isolation.ts";
 import { toPersistedQuestion } from "../../communication/ask-user.ts";
 
+/**
+ * Per-message serialized byte sizes, cached by object identity.
+ *
+ * The persisted snapshot is trimmed by serialized bytes, and message objects
+ * are immutable once appended (the loop replaces them on change), so a
+ * WeakMap hit is safe. Without this cache every checkpoint re-serialized the
+ * entire transcript to measure it — a long session made that O(n) work grow
+ * until the TUI stalled.
+ */
+const messageByteSizesCache = new WeakMap<object, number>();
+
+function messageByteSizes(messages: readonly AgentMessage[]): number[] {
+  return messages.map((message) => {
+    const cached = messageByteSizesCache.get(message);
+    if (cached !== undefined) return cached;
+    const size = Buffer.byteLength(JSON.stringify(message), "utf8");
+    messageByteSizesCache.set(message, size);
+    return size;
+  });
+}
+
 export type UseSessionPersistenceOptions = {
   cwd: string;
   projectCwd: string;
@@ -129,10 +150,22 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
       workspaceSnapshotRef.current ??= systemPromptContext.workspaceSnapshot;
       const inMemory = messages.length > MAX_IN_MEMORY_MESSAGES ? messages.slice(-MAX_IN_MEMORY_MESSAGES) : messages;
       let trimmed = inMemory.length > MAX_PERSISTED_MESSAGES ? inMemory.slice(-MAX_PERSISTED_MESSAGES) : inMemory;
-      let serialized = JSON.stringify(trimmed);
-      while (serialized.length > MAX_PERSISTED_BYTES && trimmed.length > 1) {
-        trimmed = trimmed.slice(Math.floor(trimmed.length / 2));
-        serialized = JSON.stringify(trimmed);
+      // Byte-trim from the tail without serializing the whole transcript
+      // repeatedly: the old halving loop re-stringified the full history on
+      // every pass, which made each checkpoint O(n) full serializations on
+      // the TUI main thread. Per-message sizes are cached across checkpoints,
+      // so steady-state trimming costs one pass over cached numbers; the
+      // store still serializes the retained tail exactly once when it writes.
+      if (trimmed.length > 0) {
+        const sizes = messageByteSizes(trimmed);
+        let total = 2; // "[" + "]"
+        for (const size of sizes) total += size + 1; // + comma
+        let drop = 0;
+        while (total > MAX_PERSISTED_BYTES && trimmed.length - drop > 1) {
+          total -= sizes[drop]! + 1;
+          drop += 1;
+        }
+        if (drop > 0) trimmed = trimmed.slice(drop);
       }
       await getSessionManager().save({ ...sessionSnapshotFields(modelConfig), messages: trimmed });
     } catch (error) {

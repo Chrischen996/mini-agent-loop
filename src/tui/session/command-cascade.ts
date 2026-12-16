@@ -28,6 +28,7 @@ import type { PlanOverrideResult } from "../plan-commands.ts";
 import type { PlanCapture } from "../requirement-commands.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import type { ThinkingMode } from "../../thinking-policy.ts";
+import type { MessageHeightCache } from "../message-viewport.ts";
 import {
   handleBackgroundCommands,
   handleLocalCommands,
@@ -64,6 +65,11 @@ export type CommandCascadeContext = {
    * it at submit time, when the latest value is the correct one.
    */
   getSealedStaticCount: () => number;
+  /**
+   * Shared physical-row cache for transcript search. Without it a long
+   * session re-projects every message (hundreds of ms) on each `/search`.
+   */
+  getMessageHeightCache?: () => MessageHeightCache;
   llm: LlmConfig;
   llmRef: MutableRefObject<LlmConfig>;
   historyRef: MutableRefObject<AgentMessage[]>;

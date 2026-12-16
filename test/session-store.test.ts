@@ -438,6 +438,105 @@ describe("SessionStore", () => {
     }
   });
 
+  it("writes append-only history updates as session_delta events", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-"));
+    try {
+      const store = new SessionStore(root);
+      const first = { role: "user" as const, content: "one" };
+      const second = { role: "assistant" as const, content: "two" };
+      const session = { id: "delta-session", createdAt: Date.now(), messages: [first] };
+      await store.create(session);
+      await store.save({ ...session, messages: [first, second] });
+
+      const events = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string; appendedMessages?: unknown[] });
+      assert.deepEqual(events.map((event) => event.type), [
+        "session_created",
+        "session_snapshot",
+        "session_delta",
+      ]);
+      assert.equal(events[2]?.appendedMessages?.length, 1);
+
+      const restored = await new SessionStore(root).load(session.id);
+      assert.deepEqual(restored?.messages.map((message) => message.content), ["one", "two"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("writes a metadata-only delta without repeating the transcript", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-meta-"));
+    try {
+      const store = new SessionStore(root);
+      const first = { role: "user" as const, content: "one" };
+      const session = { id: "delta-meta", createdAt: Date.now(), messages: [first] };
+      await store.create(session);
+      const todos: TodoItem[] = [{ id: "todo-1", content: "ship it", status: "pending" }];
+      await store.save({ ...session, messages: [first], todos, todoVersion: 2 });
+
+      const delta = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string; appendedMessages?: unknown[] })
+        .at(-1);
+      assert.equal(delta?.type, "session_delta");
+      assert.equal(delta?.appendedMessages?.length, 0);
+
+      const restored = await new SessionStore(root).load(session.id);
+      assert.deepEqual(restored?.todos, todos);
+      assert.equal(restored?.todoVersion, 2);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to a full snapshot when the history is replaced", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-replace-"));
+    try {
+      const store = new SessionStore(root);
+      const first = { role: "user" as const, content: "original" };
+      const session = { id: "delta-replace", createdAt: Date.now(), messages: [first] };
+      await store.create(session);
+      await store.save({
+        ...session,
+        messages: [{ role: "user" as const, content: "rewritten" }],
+      });
+
+      const last = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string })
+        .at(-1);
+      assert.equal(last?.type, "session_snapshot");
+      assert.equal((await new SessionStore(root).load(session.id))?.messages[0]?.content, "rewritten");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("compacts a log built from deltas into the latest snapshot", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-compact-"));
+    try {
+      const store = new SessionStore(root, { compactThreshold: 3 });
+      const messages: Array<{ role: "user" | "assistant"; content: string }> = [
+        { role: "user", content: "v1" },
+      ];
+      const session = { id: "delta-compact", createdAt: Date.now(), messages };
+      await store.create(session);
+      for (const version of ["v2", "v3", "v4", "v5"]) {
+        messages.push({ role: "assistant" as const, content: version });
+        await store.save({ ...session, messages });
+      }
+
+      const restored = await new SessionStore(root).load(session.id);
+      assert.deepEqual(restored?.messages.map((message) => message.content), ["v1", "v2", "v3", "v4", "v5"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("loads a single session by id via load()", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-load-"));
     try {
@@ -677,6 +776,67 @@ describe("SessionStore", () => {
         .filter(Boolean);
       assert.equal(lines.length, 4);
       assert.ok(["first", "second"].includes((await new SessionStore(root).load(session.id))?.messages[0]?.content as string));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the header cache in sync when another process appends", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-header-cache-"));
+    try {
+      const first = new SessionStore(root, { compactThreshold: 100 });
+      const second = new SessionStore(root, { compactThreshold: 100 });
+      const session = { id: "shared-session", createdAt: Date.now(), messages: [] };
+      await first.create(session);
+
+      // Populate first's header cache, then let another store append a full
+      // snapshot. The size/mtime fingerprint must invalidate the cached header
+      // so the next save still sees the real record instead of recreating it.
+      await first.save({ ...session, messages: [{ role: "user", content: "warm" }] });
+      await second.save({ ...session, messages: [{ role: "user", content: "external" }] });
+      await first.save({ ...session, messages: [{ role: "user", content: "after-external" }] });
+
+      const lines = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .split("\n")
+        .filter(Boolean);
+      assert.equal(lines.filter((line) => line.includes('"type":"session_created"')).length, 1);
+      assert.equal(
+        (await new SessionStore(root).load(session.id))?.messages[0]?.content,
+        "after-external",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("forces a full snapshot when another process wrote after our base", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-external-"));
+    try {
+      const first = new SessionStore(root, { compactThreshold: 100 });
+      const second = new SessionStore(root, { compactThreshold: 100 });
+      const base = { role: "user" as const, content: "base" };
+      const session = { id: "delta-external", createdAt: Date.now(), messages: [base] };
+      await first.create(session);
+      await first.save({ ...session, messages: [base] });
+
+      await second.save({
+        ...session,
+        messages: [base, { role: "assistant" as const, content: "external" }],
+      });
+      await first.save({
+        ...session,
+        messages: [base, { role: "assistant" as const, content: "ours" }],
+      });
+
+      const events = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string });
+      assert.equal(events.at(-1)?.type, "session_snapshot", "foreign base must not receive a delta");
+      assert.deepEqual(
+        (await new SessionStore(root).load(session.id))?.messages.map((message) => message.content),
+        ["base", "ours"],
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

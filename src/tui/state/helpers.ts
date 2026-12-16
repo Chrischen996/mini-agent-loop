@@ -400,6 +400,89 @@ export function noticeMessage(title: string | undefined, text: string): ChatMess
  * session; the first trim appends a one-time notice explaining that.
  */
 export function pruneTranscriptAndDictionaries(state: TuiState): TuiState {
+  const capActiveRecords = <T extends { status?: string }>(dict: Record<string, T>): Record<string, T> => {
+    const keys = Object.keys(dict);
+    if (keys.length <= MAX_DICT_ENTRIES) return dict;
+    const running = keys.filter((key) => dict[key]?.status === "running");
+    const rest = keys.filter((key) => dict[key]?.status !== "running");
+    const keep = [
+      ...running,
+      ...rest.slice(Math.max(0, rest.length - Math.max(0, MAX_DICT_ENTRIES - running.length))),
+    ];
+    return Object.fromEntries(keep.map((key) => [key, dict[key]])) as Record<string, T>;
+  };
+  const capArray = <T>(items: T[]): T[] =>
+    items.length <= MAX_DICT_ENTRIES ? items : items.slice(-MAX_DICT_ENTRIES);
+  const capCompactions = (items: TuiState["contextCompactions"]): TuiState["contextCompactions"] =>
+    items.length > MAX_CONTEXT_COMPACTIONS ? items.slice(-MAX_CONTEXT_COMPACTIONS) : items;
+  /**
+   * Bound an index map without dropping a still-running card: a long-running
+   * tool can outlive hundreds of short calls, and losing its index would make
+   * its eventual `tool_end` unable to update the card.
+   */
+  const capIndexMap = <T extends Record<string, number>>(
+    dict: T,
+    messages: readonly ChatMessage[],
+  ): T => {
+    const keys = Object.keys(dict);
+    if (keys.length <= MAX_DICT_ENTRIES) return dict;
+    const isRunning = (key: string): boolean => {
+      const message = messages[dict[key] ?? -1];
+      return (message?.kind === "tool_call" || message?.kind === "subagent_call")
+        && message.status === "running";
+    };
+    const running = keys.filter(isRunning);
+    const rest = keys.filter((key) => !isRunning(key));
+    const keep = [
+      ...running,
+      ...rest.slice(Math.max(0, rest.length - Math.max(0, MAX_DICT_ENTRIES - running.length))),
+    ];
+    return Object.fromEntries(keep.map((key) => [key, dict[key]])) as T;
+  };
+
+  // Fast path: flow layouts keep the full transcript in memory, so every
+  // tool/message event used to walk the whole history to rebuild lookup maps.
+  // The reducer maintains those maps incrementally for appends and in-place
+  // updates; only offloading (threshold > 0) can drop entries and force a
+  // rebuild. Cap the long-lived arrays/dictionaries here so a long session
+  // cannot grow them without bound.
+  if (
+    state.transcriptOffloadThreshold <= 0
+    || state.messages.length <= state.transcriptOffloadThreshold
+  ) {
+    const subagentById = capActiveRecords(state.subagentById);
+    const toolById = capActiveRecords(state.toolById);
+    // Index maps are keyed by the same ids as the dictionaries. Without the
+    // same cap a flow-layout session keeps one entry per tool call forever,
+    // even though the cards themselves were already bounded.
+    const subagentIndexById = capIndexMap(state.subagentIndexById, state.messages);
+    const toolIndexById = capIndexMap(state.toolIndexById, state.messages);
+    const steps = capArray(state.steps);
+    const toolCards = capArray(state.toolCards);
+    const contextCompactions = capCompactions(state.contextCompactions);
+    if (
+      subagentById === state.subagentById
+      && toolById === state.toolById
+      && subagentIndexById === state.subagentIndexById
+      && toolIndexById === state.toolIndexById
+      && steps === state.steps
+      && toolCards === state.toolCards
+      && contextCompactions === state.contextCompactions
+    ) {
+      return state;
+    }
+    return {
+      ...state,
+      subagentById,
+      toolById,
+      subagentIndexById,
+      toolIndexById,
+      steps,
+      toolCards,
+      contextCompactions,
+    };
+  }
+
   const retained = offloadTranscript(state.messages, state.transcriptOffloadThreshold);
   const trimmed = retained !== state.messages;
   // Tell the user once when history leaves the in-memory window. The notice is
@@ -443,30 +526,20 @@ export function pruneTranscriptAndDictionaries(state: TuiState): TuiState {
     ? remapTranscriptIndices(state, messages)
     : undefined;
 
-  // Cap dictionary size by dropping oldest entries if still over the limit.
-  const capDict = <T extends Record<string, unknown>>(dict: T): T => {
-    const keys = Object.keys(dict);
-    if (keys.length <= MAX_DICT_ENTRIES) return dict;
-    const keep = keys.slice(keys.length - MAX_DICT_ENTRIES);
-    return Object.fromEntries(keep.map((k) => [k, dict[k]])) as T;
-  };
-
   return {
     ...state,
     messages,
-    subagentById: capDict(subagentById),
-    toolById: capDict(toolById),
+    subagentById: capActiveRecords(subagentById),
+    toolById: capActiveRecords(toolById),
     subagentIndexById,
     toolIndexById,
     ...(remapped ?? {}),
     ...(shouldNotify ? { transcriptOffloadNotified: true } : {}),
     // steps and toolCards are keyed by tool id; drop entries no longer in messages
-    steps: state.steps.filter((step) => step.id in tools),
-    toolCards: state.toolCards.filter((card) => card.id in tools),
+    steps: capArray(state.steps.filter((step) => step.id in tools)),
+    toolCards: capArray(state.toolCards.filter((card) => card.id in tools)),
     // Cap the compaction log to prevent unbounded growth on very long sessions.
-    contextCompactions: state.contextCompactions.length > MAX_CONTEXT_COMPACTIONS
-      ? state.contextCompactions.slice(-MAX_CONTEXT_COMPACTIONS)
-      : state.contextCompactions,
+    contextCompactions: capCompactions(state.contextCompactions),
   };
 }
 

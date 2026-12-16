@@ -5,6 +5,8 @@ import { TUI_COLORS as C } from "../theme.ts";
 import { panelBorderStyle } from "../pixel-glyphs.ts";
 import { buildStatusSegments, type StatusLineInput } from "../status-line.ts";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
+import type { GoalSnapshot } from "../../goal/index.ts";
+import { useGoalStatusText } from "../hooks/useGoalStatusTicker.ts";
 
 type StatusBarProps = {
   modelName: string;
@@ -19,6 +21,10 @@ type StatusBarProps = {
   mcpStatus?: string;
   /** Compact goal status segment, for example `Goal 12K/50K`. */
   goalStatus?: string;
+  /** Live goal inputs for the leaf ticker; `goalStatus` wins when supplied. */
+  goalState?: GoalSnapshot | null;
+  goalEnabled?: boolean;
+  taskStartedAt?: number;
   permissionMode: PermissionMode;
   thinkingLevel: ModelThinkingLevel;
   cacheReadTokens?: number;
@@ -79,4 +85,12 @@ export function StatusBarStatic({ modelName, tokenEstimate, contextWindow, busy,
  * During keystrokes and spinner ticks the parent re-renders with identical
  * props, and this boundary keeps that work off the frame path.
  */
-export const StatusBar = React.memo(StatusBarStatic);
+export const StatusBar = React.memo(function StatusBar(props: StatusBarProps): React.ReactElement {
+  const computedGoalStatus = useGoalStatusText(
+    props.goalState ?? null,
+    props.goalEnabled === true,
+    props.busy === true,
+    props.taskStartedAt,
+  );
+  return <StatusBarStatic {...props} goalStatus={computedGoalStatus ?? props.goalStatus} />;
+});

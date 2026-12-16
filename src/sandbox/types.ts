@@ -21,7 +21,20 @@ export interface SandboxResult {
   exitCode: number;
   timedOut: boolean;
   signal?: string;
+  /**
+   * True when the captured output hit the runner's byte cap. The head is kept
+   * and the caller appends its own truncation notice; a long-running command
+   * that streams unbounded output must not grow the TUI process without limit.
+   */
+  truncated?: boolean;
 }
+
+/**
+ * Upper bound on each of stdout and stderr a sandbox runner keeps in memory.
+ * Matches the bash tool's own cap so a sandboxed command and a directly-spawned
+ * command report the same amount of output.
+ */
+export const SANDBOX_MAX_OUTPUT_BYTES = 100 * 1024;
 
 export interface SandboxRunner {
   readonly type: SandboxType;

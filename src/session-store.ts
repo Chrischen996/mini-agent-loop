@@ -123,7 +123,17 @@ type SessionSnapshotEvent = {
   workspaceSnapshot?: { generatedAt: number; content: string };
 };
 
-type SessionEvent = SessionCreatedEvent | SessionSnapshotEvent;
+/**
+ * Append-only delta on top of the last snapshot/delta. Only messages that
+ * were appended are stored; metadata is repeated so a delta is self-describing
+ * for fields like pending cards and phase.
+ */
+type SessionDeltaEvent = Omit<SessionSnapshotEvent, "type" | "messages"> & {
+  type: "session_delta";
+  appendedMessages: AgentMessage[];
+};
+
+type SessionEvent = SessionCreatedEvent | SessionSnapshotEvent | SessionDeltaEvent;
 
 export type TuiModelConfigSnapshot = Omit<LlmConfig, "getApiKey" | "sessionId"> & {
   modelId: string;
@@ -189,6 +199,35 @@ export type PersistedSession = {
   };
 };
 
+/**
+ * The subset of a persisted session that the write path needs to decide
+ * whether it may append (`createdAt`, workspace scope) and what provenance to
+ * preserve. Kept free of `messages` so the events-file header cache never
+ * retains a second copy of the transcript.
+ */
+type SessionRecordHeader = Pick<
+  PersistedSession,
+  | "id"
+  | "createdAt"
+  | "workspaceId"
+  | "origin"
+  | "parentSessionId"
+  | "forkedFromMessage"
+  | "forkedFromMessageId"
+>;
+
+function sessionHeader(session: PersistedSession): SessionRecordHeader {
+  return {
+    id: session.id,
+    createdAt: session.createdAt,
+    workspaceId: session.workspaceId,
+    origin: session.origin,
+    parentSessionId: session.parentSessionId,
+    forkedFromMessage: session.forkedFromMessage,
+    forkedFromMessageId: session.forkedFromMessageId,
+  };
+}
+
 /** Lightweight metadata for resume pickers (CLI `--resume`, TUI `/sessions`). */
 export type PersistedSessionMeta = {
   id: string;
@@ -217,7 +256,9 @@ function isSessionEvent(value: unknown): value is SessionEvent {
   if (!value || typeof value !== "object") return false;
   const event = value as Partial<SessionEvent>;
   return (
-    (event.type === "session_created" || event.type === "session_snapshot") &&
+    (event.type === "session_created"
+      || event.type === "session_snapshot"
+      || (event.type === "session_delta" && Array.isArray((event as Partial<SessionDeltaEvent>).appendedMessages))) &&
     typeof event.sessionId === "string"
   );
 }
@@ -228,8 +269,8 @@ export type SessionStoreOptions = {
   /** Session time-to-live in milliseconds. Default: 30 days. */
   sessionTtlMs?: number;
   /**
-   * Number of snapshot events tolerated in `events.jsonl` before the file is
-   * rewritten to keep only the latest snapshot. Mirrors Claude Code's
+   * Number of record events (snapshots + deltas) tolerated in `events.jsonl`
+   * before the file is rewritten to keep only the latest snapshot. Mirrors Claude Code's
    * transcript compaction: append-only writes stay cheap, while the file does
    * not grow without bound. Default: 20.
    */
@@ -325,8 +366,36 @@ export class SessionStore {
   private readonly sessionTtlMs: number;
   private readonly compactThreshold: number;
   private readonly workspaceId: string | undefined;
-  /** Per-session snapshot-event counters to avoid re-reading files on save. */
+  /** Per-session record-event counters (snapshot + delta) for compaction. */
   private readonly snapshotCounts = new Map<string, number>();
+  /**
+   * Header of the last known session record, keyed by the events file's
+   * (size, mtime).
+   *
+   * The write path (`create` / `upsert` / `save`) only needs the record's
+   * existence, `createdAt`, workspace and fork provenance. It used to obtain
+   * them by re-reading and `JSON.parse`-ing the whole `events.jsonl`, which
+   * holds up to `compactThreshold` full transcript snapshots. On a long
+   * session every checkpoint therefore parsed tens of megabytes on the TUI
+   * main thread, and the terminal front end eventually reported "window not
+   * responding". Our own writes refresh this cache without parsing; an
+   * external write changes size or mtime and falls back to a real parse, so
+   * multi-process safety is unchanged.
+   */
+  private readonly headerCache = new Map<
+    string,
+    { size: number; mtimeMs: number; header: SessionRecordHeader }
+  >();
+  /**
+   * Last state written by this store, used to turn an append-only history
+   * update into a small `session_delta` instead of a full snapshot. The
+   * fingerprint guards multi-process writers: an external append forces a
+   * self-contained snapshot so a delta never lands on a foreign base.
+   */
+  private readonly lastPersisted = new Map<
+    string,
+    { messages: AgentMessage[]; size: number; mtimeMs: number }
+  >();
 
   constructor(dataDir?: string, options: SessionStoreOptions = {}) {
     const configuredRoot = path.resolve(
@@ -482,7 +551,7 @@ export class SessionStore {
   async create(session: PersistedSession): Promise<void> {
     this.assertSessionId(session.id);
     await this.withSessionLock(session.id, async () => {
-      if (await this.parseEventsFile(session.id)) {
+      if (await this.readSessionHeader(session.id)) {
         throw new Error(`Session already exists: ${session.id}`);
       }
       await this.createLocked(session);
@@ -498,7 +567,7 @@ export class SessionStore {
     this.assertSessionId(session.id);
     let persisted: PersistedSession = session;
     await this.withSessionLock(session.id, async () => {
-      const existing = await this.parseEventsFile(session.id);
+      const existing = await this.readSessionHeader(session.id);
       if (existing) {
         this.assertWritable(existing, session.id);
         persisted = {
@@ -569,13 +638,14 @@ export class SessionStore {
       subagentModelConfigs: session.subagentModelConfigs,
       workspaceSnapshot: session.workspaceSnapshot,
     });
+    await this.rememberHeader(session.id, session);
     await this.saveLocked(session, updateActivity);
   }
 
   async save(session: PersistedSession): Promise<void> {
     this.assertSessionId(session.id);
     await this.withSessionLock(session.id, async () => {
-      const existing = await this.parseEventsFile(session.id);
+      const existing = await this.readSessionHeader(session.id);
       if (existing) this.assertWritable(existing, session.id);
       await this.saveLocked(session);
     });
@@ -586,35 +656,26 @@ export class SessionStore {
     const lastActiveAt = updateActivity
       ? Date.now()
       : session.lastActiveAt ?? session.createdAt;
-    await this.append({
-      type: "session_snapshot",
-      sessionId: session.id,
-      createdAt: session.createdAt,
-      lastActiveAt,
-      modelId: session.modelId,
-      thinkingLevel: session.thinkingLevel,
-      thinkingMode: session.thinkingMode,
-      permissionMode: session.permissionMode,
-      pendingModeRequest: session.pendingModeRequest,
-      pendingQuestion: session.pendingQuestion,
-      skillNames: session.skillNames,
-      phase: session.phase,
-      currentPlan: session.currentPlan ?? null,
-      messages: session.messages,
-      todos: session.todos,
-      todoVersion: session.todoVersion,
-      runState: session.runState ?? null,
-      modelConfig: session.modelConfig,
-      subagentModelConfigs: session.subagentModelConfigs,
-      parentSessionId: session.parentSessionId,
-      forkedFromMessage: session.forkedFromMessage,
-      forkedFromMessageId: session.forkedFromMessageId,
-      workspaceId: session.workspaceId ?? this.workspaceId,
-      cwd: session.cwd,
-      origin: session.origin,
-      workspaceSnapshot: session.workspaceSnapshot,
-    });
+    const previous = this.lastPersisted.get(session.id);
+    const canDelta = previous !== undefined
+      && this.isAppendOnly(previous.messages, session.messages)
+      && await this.matchesPersistedFingerprint(session.id, previous);
+    const event = canDelta
+      ? this.deltaEvent(
+        { ...session, lastActiveAt },
+        lastActiveAt,
+        session.messages.slice(previous!.messages.length),
+      )
+      : this.snapshotEvent({ ...session, lastActiveAt });
+    await this.append(event);
+    // Refresh the base before meta/compaction so a failure after the append
+    // cannot make the next save replay these messages as another delta.
+    await this.rememberPersisted(session.id, session);
     await this.writeMeta(this.sessionMeta({ ...session, lastActiveAt }));
+    // Our own append just changed the file fingerprint; refresh it here so the
+    // next checkpoint can use the cached header instead of re-parsing every
+    // snapshot in the log.
+    await this.rememberHeader(session.id, { ...session, lastActiveAt });
     // Keep the append-only log bounded (Claude Code-style transcript compaction).
     const count = (this.snapshotCounts.get(session.id) ?? 0) + 1;
     this.snapshotCounts.set(session.id, count);
@@ -640,6 +701,8 @@ export class SessionStore {
     await this.writeAtomic(path.join(directory, "events.jsonl"), `${snapshot}\n`);
     await this.writeMeta(this.sessionMeta(session));
     this.snapshotCounts.set(session.id, 1);
+    await this.rememberHeader(session.id, session);
+    await this.rememberPersisted(session.id, session);
   }
 
   async clearMessages(sessionId: string, session: PersistedSession): Promise<void> {
@@ -651,6 +714,8 @@ export class SessionStore {
     this.assertSessionId(sessionId);
     await this.withSessionLock(sessionId, async () => {
       this.snapshotCounts.delete(sessionId);
+      this.headerCache.delete(sessionId);
+      this.lastPersisted.delete(sessionId);
       await rm(path.join(this.root, sessionId), { recursive: true, force: true });
     });
   }
@@ -684,6 +749,66 @@ export class SessionStore {
       workspaceSnapshot: session.workspaceSnapshot,
       // null is intentional: it clears a previously persisted plan.
       currentPlan: session.currentPlan ?? null,
+    };
+  }
+
+  private deltaEvent(
+    session: PersistedSession,
+    lastActiveAt: number,
+    appendedMessages: AgentMessage[],
+  ): SessionDeltaEvent {
+    const snapshot = this.snapshotEvent({ ...session, lastActiveAt });
+    const { type: _type, messages: _messages, ...fields } = snapshot;
+    return {
+      type: "session_delta",
+      ...fields,
+      appendedMessages,
+    };
+  }
+
+  /**
+   * Merge one snapshot or delta onto the current record.
+   *
+   * Shared by both event types so a delta cannot silently drift from the
+   * snapshot merge rules (pending cards clearing, `null` plan/run-state
+   * clearing, and fallback fields).
+   */
+  private applySnapshotEvent(
+    current: PersistedSession | undefined,
+    parsed: SessionSnapshotEvent | SessionDeltaEvent,
+    messages: AgentMessage[],
+  ): PersistedSession {
+    return {
+      id: parsed.sessionId,
+      createdAt: parsed.createdAt,
+      lastActiveAt: parsed.lastActiveAt ?? current?.lastActiveAt,
+      modelId: parsed.modelId ?? current?.modelId,
+      thinkingLevel: parsed.thinkingLevel ?? current?.thinkingLevel,
+      thinkingMode: parsed.thinkingMode ?? current?.thinkingMode,
+      permissionMode: isPermissionMode(parsed.permissionMode) ? parsed.permissionMode : isPermissionMode(current?.permissionMode) ? current.permissionMode : undefined,
+      ...((parsed as { permissionMode?: unknown }).permissionMode === "approval" || current?.permissionModeMigratedFrom === "approval"
+        ? { permissionModeMigratedFrom: "approval" as const }
+        : {}),
+      skillNames: parsed.skillNames ?? current?.skillNames,
+      // A newer snapshot/delta that resolved the request omits the field,
+      // which must clear the older pending card rather than keep it alive.
+      pendingModeRequest: parsed.pendingModeRequest,
+      pendingQuestion: parsed.pendingQuestion,
+      phase: parsed.phase ?? current?.phase,
+      currentPlan: parsed.currentPlan === null ? undefined : parsed.currentPlan ?? current?.currentPlan,
+      messages,
+      todos: parsed.todos ?? current?.todos ?? [],
+      todoVersion: parsed.todoVersion ?? current?.todoVersion ?? 0,
+      runState: parsed.runState === null ? undefined : (parsed.runState ?? current?.runState),
+      parentSessionId: parsed.parentSessionId ?? current?.parentSessionId,
+      forkedFromMessage: parsed.forkedFromMessage ?? current?.forkedFromMessage,
+      forkedFromMessageId: parsed.forkedFromMessageId ?? current?.forkedFromMessageId,
+      workspaceId: parsed.workspaceId ?? current?.workspaceId,
+      cwd: parsed.cwd ?? current?.cwd,
+      origin: parsed.origin ?? current?.origin,
+      modelConfig: parsed.modelConfig ?? current?.modelConfig,
+      subagentModelConfigs: parsed.subagentModelConfigs ?? current?.subagentModelConfigs,
+      workspaceSnapshot: parsed.workspaceSnapshot ?? current?.workspaceSnapshot,
     };
   }
 
@@ -732,40 +857,13 @@ export class SessionStore {
             subagentModelConfigs: parsed.subagentModelConfigs,
             workspaceSnapshot: parsed.workspaceSnapshot,
           };
-        } else if (Array.isArray(parsed.messages)) {
+        } else if (parsed.type === "session_snapshot" && Array.isArray(parsed.messages)) {
           snapshotCount += 1;
-          current = {
-            id: parsed.sessionId,
-            createdAt: parsed.createdAt,
-            lastActiveAt: parsed.lastActiveAt ?? current?.lastActiveAt,
-            modelId: parsed.modelId ?? current?.modelId,
-            thinkingLevel: parsed.thinkingLevel ?? current?.thinkingLevel,
-            thinkingMode: parsed.thinkingMode ?? current?.thinkingMode,
-            permissionMode: isPermissionMode(parsed.permissionMode) ? parsed.permissionMode : isPermissionMode(current?.permissionMode) ? current.permissionMode : undefined,
-            ...((parsed as { permissionMode?: unknown }).permissionMode === "approval" || current?.permissionModeMigratedFrom === "approval"
-              ? { permissionModeMigratedFrom: "approval" as const }
-              : {}),
-            skillNames: parsed.skillNames ?? current?.skillNames,
-            // A newer snapshot that resolved the request omits the field, which
-            // must clear the older pending card rather than keep it alive.
-            pendingModeRequest: parsed.pendingModeRequest,
-            pendingQuestion: parsed.pendingQuestion,
-            phase: parsed.phase ?? current?.phase,
-            currentPlan: parsed.currentPlan === null ? undefined : parsed.currentPlan ?? current?.currentPlan,
-            messages: parsed.messages,
-            todos: parsed.todos ?? current?.todos ?? [],
-            todoVersion: parsed.todoVersion ?? current?.todoVersion ?? 0,
-            runState: parsed.runState === null ? undefined : (parsed.runState ?? current?.runState),
-            parentSessionId: parsed.parentSessionId ?? current?.parentSessionId,
-            forkedFromMessage: parsed.forkedFromMessage ?? current?.forkedFromMessage,
-            forkedFromMessageId: parsed.forkedFromMessageId ?? current?.forkedFromMessageId,
-            workspaceId: parsed.workspaceId ?? current?.workspaceId,
-            cwd: parsed.cwd ?? current?.cwd,
-            origin: parsed.origin ?? current?.origin,
-            modelConfig: parsed.modelConfig ?? current?.modelConfig,
-            subagentModelConfigs: parsed.subagentModelConfigs ?? current?.subagentModelConfigs,
-            workspaceSnapshot: parsed.workspaceSnapshot ?? current?.workspaceSnapshot,
-          };
+          current = this.applySnapshotEvent(current, parsed, parsed.messages);
+        } else if (parsed.type === "session_delta" && Array.isArray(parsed.appendedMessages)) {
+          if (!current) continue;
+          snapshotCount += 1;
+          current = this.applySnapshotEvent(current, parsed, [...current.messages, ...parsed.appendedMessages]);
         }
       } catch {
         // Ignore one malformed JSONL record and recover later snapshots.
@@ -774,7 +872,84 @@ export class SessionStore {
     if (!current) return undefined;
     this.snapshotCounts.set(name, snapshotCount);
     this.ensureMessageIds(current.messages);
+    await this.rememberHeader(name, current);
+    await this.rememberPersisted(name, current);
     return current;
+  }
+
+  /**
+   * Header-only read for the write path.
+   *
+   * `save` / `upsert` / `create` only need the record's existence and
+   * provenance, but used to call `parseEventsFile` and therefore parse every
+   * snapshot in the append-only log on every checkpoint. The fingerprint cache
+   * is refreshed by our own writes; an external writer changes size/mtime and
+   * falls back to the full parse.
+   */
+  private async readSessionHeader(name: string): Promise<SessionRecordHeader | undefined> {
+    const filePath = path.join(this.root, name, "events.jsonl");
+    let fileStat: Awaited<ReturnType<typeof stat>>;
+    try {
+      fileStat = await stat(filePath);
+    } catch {
+      this.headerCache.delete(name);
+      return undefined;
+    }
+    const cached = this.headerCache.get(name);
+    if (cached && cached.size === fileStat.size && cached.mtimeMs === fileStat.mtimeMs) {
+      return cached.header;
+    }
+    const parsed = await this.parseEventsFile(name);
+    return parsed ? sessionHeader(parsed) : undefined;
+  }
+
+  /** Refresh the fingerprint cache after a write this store performed. */
+  private async rememberHeader(name: string, session: PersistedSession): Promise<void> {
+    try {
+      const fileStat = await stat(path.join(this.root, name, "events.jsonl"));
+      this.headerCache.set(name, {
+        size: fileStat.size,
+        mtimeMs: fileStat.mtimeMs,
+        header: sessionHeader(session),
+      });
+    } catch {
+      this.headerCache.delete(name);
+    }
+  }
+
+  /** True when `messages` only appended to the previously persisted array. */
+  private isAppendOnly(previous: readonly AgentMessage[], messages: readonly AgentMessage[]): boolean {
+    if (messages.length < previous.length) return false;
+    for (let index = 0; index < previous.length; index++) {
+      if (previous[index] !== messages[index]) return false;
+    }
+    return true;
+  }
+
+  /** Guard against appending a delta on top of another process's write. */
+  private async matchesPersistedFingerprint(
+    name: string,
+    previous: { size: number; mtimeMs: number },
+  ): Promise<boolean> {
+    try {
+      const fileStat = await stat(path.join(this.root, name, "events.jsonl"));
+      return fileStat.size === previous.size && fileStat.mtimeMs === previous.mtimeMs;
+    } catch {
+      return false;
+    }
+  }
+
+  private async rememberPersisted(name: string, session: PersistedSession): Promise<void> {
+    try {
+      const fileStat = await stat(path.join(this.root, name, "events.jsonl"));
+      this.lastPersisted.set(name, {
+        messages: [...session.messages],
+        size: fileStat.size,
+        mtimeMs: fileStat.mtimeMs,
+      });
+    } catch {
+      this.lastPersisted.delete(name);
+    }
   }
 
   private async append(event: SessionEvent): Promise<void> {

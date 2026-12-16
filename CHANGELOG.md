@@ -9,6 +9,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Long-session TUI responsiveness fixes:
+  - Opt-in worker-thread turn isolation (`MINI_AGENT_TUI_LOOP_WORKER=1`):
+    the agent loop and provider streaming run off the Ink thread, while tools
+    are executed back on the main thread through the existing permission turn
+    (`tool_execute` RPC). Turns needing goals, vision preprocessors,
+    auto-checkpoint, dynamic API-key resolvers, or broker/audit-only features
+    fall back to the in-process loop.
+  - One shared wall clock (`src/tui/tui-clock.ts`) drives every animated
+    surface at its own cadence. The spinner row, todo panel, and goal status
+    used to own separate `setInterval` timers, so each tick could reconcile a
+    different subtree and a blocked event loop made all of them fire at once.
+  - Appending to the transcript now reuses the cached physical-row prefix
+    instead of re-projecting every message. On a 2,000-message session this
+    drops a viewport build from ~145ms to ~0.05ms, which is the difference
+    between a smooth tail and a visibly stalling frame.
+  - The incremental renderer honors terminal backpressure: when
+    `stream.write()` returns `false`, intermediate frames are coalesced and
+    only the newest frame repaints on `drain` instead of queueing without
+    bound behind a slow terminal. Static transcript bursts use an ordered,
+    byte-bounded queue; overflow flushes the oldest burst to the stream in
+    order rather than dropping transcript content.
+  - Terminal resize events are trailing-debounced (120ms), so dragging the
+    window no longer re-projects the whole transcript on every intermediate
+    width.
+  - Each message keeps up to two physical-row variants, so switching back
+    to a previous width/thinking mode (the common A→B→A resize or toggle)
+    reuses the warm projection instead of reflowing the transcript again.
+  - `/search` reuses the App's physical-row cache instead of building a cold
+    `MessageHeightCache`, and the activity row finds running tools from the
+    bounded overlay map so restored or parallel turns still name what is
+    running.
+  - The 1 Hz goal status text is computed inside the status bar leaf instead
+    of the session hook, so a long-running goal no longer re-renders the whole
+    session tree once per second.
+  - Checkpoint persistence is throttled to at most one full snapshot per
+    second during a turn (the turn-final save still flushes immediately), so
+    a tool-heavy turn no longer writes a 4MB transcript at every step.
+  - Append-only session updates now write a `session_delta` (new messages plus
+    metadata) instead of repeating the full transcript. The first write,
+    history rewrites, and writes after another process changes the log still
+    use a self-contained snapshot; compaction folds deltas into one snapshot.
+  - Event-loop lag is sampled and reported alongside render stats
+    (`MINI_AGENT_EVENT_LOOP_LAG_MS`, `MINI_AGENT_RENDER_STATS=1`), so the
+    stall that precedes "window not responding" is measurable. Stalls above
+    the threshold are also written (rate-limited) to
+    `logs/tui-event-loop.log`, which survives a force-kill.
+  - Sandboxed and directly-spawned command output is capped on a UTF-8
+    boundary, so a byte-limited cap can no longer split a multi-byte
+    character into a replacement glyph. Stdout and stderr keep separate
+    budgets, so a stdout flood cannot starve the stderr error text, and each
+    stream keeps both its head and tail with an explicit omission marker.
+  - The incremental renderer has an explicit `dispose()`, called before the
+    terminal restore, so a late `drain` or resize can no longer repaint the
+    TUI over the shell.
 - `/specdev` clarification now uses interactive answer cards: the planning
   model asks one `ask_user` question at a time with 2-5 choices, marks its
   suggestions as `★ Recommended` (pre-focused, Enter accepts), and keeps the
@@ -78,6 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TUI activity row: `validate_workspace` now completes like every other tool.
+  Its dedicated status wording previously returned before updating the tool
+  record, so the card stayed `running`, `activeToolId` was never cleared, and
+  the row kept showing `Running validate_workspace…` with an ever-growing
+  elapsed time (for example `102m 55s`) after validation had finished.
 - TUI supervisor: the packaged bin (`dist/tui-supervisor.js`) resolved its
   child entry with `dir.includes("/dist/")`, which never matches a directory
   that *is* `.../dist`. Every `mini-agent-loop` launch therefore spawned the
@@ -87,6 +146,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- TUI long sessions: checkpoints no longer re-read and `JSON.parse` the whole
+  append-only `events.jsonl` (which holds up to 20 full transcript snapshots)
+  just to learn the session's `createdAt`/workspace. A size+mtime fingerprint
+  cache answers the write path instead, so checkpoint cost no longer grows
+  quadratically with conversation length. Snapshot byte-trimming also reuses
+  cached per-message sizes instead of re-stringifying the full history on
+  every pass.
+- Sandboxed commands (`bash` under the node/docker runner) cap captured
+  stdout/stderr at 100 KiB and report truncation, so a long build that streams
+  logs cannot grow the TUI heap until the terminal front end stops responding.
+- TUI long sessions: the 240 ms activity-row refresh no longer falls back to
+  scanning the entire transcript when the indexed `toolById` map is present,
+  and state pruning uses an O(1) fast path instead of rebuilding every
+  tool/subagent index on each message event. The goal status ticker now
+  updates only when its rendered elapsed text changes, so a goal running for
+  minutes no longer re-renders the session every second.
 - TUI startup: the cursor probe (DSR `CSI 6 n`) is now issued from
   `early-cursor-probe.ts`, evaluated before the rest of the UI module graph, so
   its wait overlaps module loading, MCP handshake and the other startup tasks

@@ -43,6 +43,8 @@ export type UseCommandCascadeContextOptions = {
   termWidth: number;
   feedHeight: number;
   getSealedStaticCount: () => number;
+  /** Shared row cache so `/search` does not re-project a long transcript. */
+  getMessageHeightCache?: () => import("../message-viewport.ts").MessageHeightCache;
 
   llm: LlmConfig;
   llmRef: MutableRefObject<LlmConfig>;
@@ -108,6 +110,7 @@ export function useCommandCascadeContext(
 ): CommandCascadeContext {
   const {
     cwd, state, dispatch, setInput, termWidth, feedHeight, getSealedStaticCount,
+    getMessageHeightCache,
     llm, llmRef, historyRef, activeTodosRef, localRoleLlmConfigsRef,
     pendingImagesRef, skillNamesRef, thinkingPolicyModeRef, sessionProvenanceRef,
     workspaceSnapshotRef, planCaptureRef, execCaptureRef, diffFilesRef, foregroundCommandRunningRef,
@@ -133,6 +136,7 @@ export function useCommandCascadeContext(
     termWidth,
     feedHeight,
     getSealedStaticCount,
+    ...(getMessageHeightCache ? { getMessageHeightCache } : {}),
     llm,
     llmRef,
     historyRef,

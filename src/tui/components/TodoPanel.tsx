@@ -13,6 +13,7 @@ import {
   TODO_PLAN_STATUS_LABELS,
 } from "../todo-format.ts";
 import { LOADING_FRAME_MS, breathingColor, loadingGlyph } from "../activity.ts";
+import { useTuiClock } from "../hooks/useTuiClock.ts";
 
 // ─── Single shared loading marker for in-progress items ────────────────────
 
@@ -246,13 +247,7 @@ export const TodoPanel = React.memo(function TodoPanel(props: TodoPanelProps): R
   const items = resolveTodoItems({ plan: props.plan, todos: props.todos });
   const hasInProgress = items.some((item) => item.status === "in_progress");
 
-  const [now, setNow] = React.useState(() => Date.now());
-
-  React.useEffect(() => {
-    if (!hasInProgress) return;
-    const timer = setInterval(() => setNow(Date.now()), LOADING_FRAME_MS);
-    return () => clearInterval(timer);
-  }, [hasInProgress]);
+  const now = useTuiClock(LOADING_FRAME_MS, hasInProgress);
 
   return <TodoPanelStatic {...props} now={now} />;
 }, (previous, next) =>

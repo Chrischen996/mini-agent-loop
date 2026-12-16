@@ -152,6 +152,20 @@ export function reduceLoopEvent(
           .map(remapMessageIndex)
           .sort((a, b) => a - b);
         const focusedMessageIndex = remapMessageIndex(state.focusedMessageIndex);
+        // The fast prune path trusts the incrementally maintained index maps.
+        // Removing a reasoning-only assistant message shifts every later
+        // index, so remap them here instead of rebuilding from the transcript
+        // on every assistant event.
+        const remapIndexMap = (map: Readonly<Record<string, number>>): Record<string, number> => {
+          if (removedAssistantIndex < 0) return map as Record<string, number>;
+          const next: Record<string, number> = {};
+          for (const [id, index] of Object.entries(map)) next[id] = remapMessageIndex(index);
+          return next;
+        };
+        const remapDynamicChange = <T extends { index: number } | undefined>(change: T): T => {
+          if (!change || removedAssistantIndex < 0) return change;
+          return { ...change, index: remapMessageIndex(change.index) };
+        };
         const usedTokens = event.usage?.totalTokens ?? state.usedTokens;
         // A usage payload with promptTokens === 0 carries no context
         // measurement; keep the previous reading instead of zeroing the
@@ -181,6 +195,14 @@ export function reduceLoopEvent(
           messages: newMessages,
           expandedThinking,
           focusedMessageIndex,
+          subagentIndexById: remapIndexMap(state.subagentIndexById),
+          toolIndexById: remapIndexMap(state.toolIndexById),
+          ...(removedAssistantIndex >= 0
+            ? {
+                subagentChange: remapDynamicChange(state.subagentChange),
+                toolChange: remapDynamicChange(state.toolChange),
+              }
+            : {}),
           streamingText: "",
           streamingReasoning: "",
           streamingTextParts: [],
@@ -458,8 +480,34 @@ export function reduceLoopEvent(
           };
         }
         if (event.call.name === "validate_workspace") {
+          // This tool gets dedicated status wording, but it must still go
+          // through the same completion bookkeeping as every other tool:
+          // leaving the card "running" kept `activeToolId` set forever, so the
+          // activity row showed "Running validate_workspace…" and kept
+          // accumulating elapsed time long after the command finished.
+          const now = Date.now();
+          const transcriptResult = resultContent(event.result.content);
+          const nextState = updateToolMessage(state, event.call.id, (message) => ({
+            ...message,
+            status: (event.result.isError ? "error" : "done") as ToolState,
+            result: transcriptResult,
+            durationMs: now - message.startedAt,
+          }));
           return {
-            ...state,
+            ...nextState,
+            toolCards: state.toolCards.map((card) => card.id === event.call.id
+              ? {
+                  ...card,
+                  status: event.result.isError ? "error" : (event.result.partial ? "partial" : "done"),
+                  preview: resultPreview(event.result.content) || undefined,
+                  durationMs: card.startedAt ? Math.max(0, now - card.startedAt) : undefined,
+                } satisfies ToolCardState
+              : card),
+            steps: state.steps.map((step) =>
+              step.id === event.call.id
+                ? { ...step, status: event.result.isError ? ("error" as const) : ("done" as const) }
+                : step,
+            ),
             status: event.result.isError ? "Post-edit verification failed, repairing" : "Post-edit verification passed",
             spinnerMessage: undefined,
           };

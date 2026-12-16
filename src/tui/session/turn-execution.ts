@@ -18,6 +18,8 @@ import {
   type AgentRuntimeRef,
   type LoopEvent,
 } from "../../loop.ts";
+import { runAgentTurnInWorker } from "./loop-worker-client.ts";
+import { shouldUseLoopWorker } from "./loop-worker-eligibility.ts";
 import { LlmTimeoutError } from "../../llm/retry.ts";
 import type { LlmConfig } from "../../llm/index.ts";
 import {
@@ -296,27 +298,45 @@ export async function runSessionTurn(
   // run inline between every LLM/tool step, stalling the loop on a
   // full-transcript serialize + appendFile up to 4 times per turn. Writes
   // are now chained in the background and coalesced (only the latest queued
-  // batch is kept); the turn-final save flushes the queue first so the last
-  // snapshot in the append-only log is always the newest.
+  // batch is kept); a 1s throttle keeps a tool-heavy turn from writing a
+  // full snapshot at every step, and the turn-final save flushes the queue
+  // first so the last snapshot in the append-only log is always the newest.
   let persistChain: Promise<void> = Promise.resolve();
   let persistQueued: AgentMessage[] | null = null;
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  const enqueuePersist = (): void => {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    const batch = persistQueued;
+    persistQueued = null;
+    if (!batch) return;
+    persistChain = persistChain
+      .then(() => persistSessionSnapshot(batch))
+      .catch(() => {
+        // persistSessionSnapshot already surfaces failures as notices.
+      });
+  };
   const schedulePersist = (messages: AgentMessage[]): void => {
     persistQueued = messages;
-    persistChain = persistChain.then(async () => {
-      const batch = persistQueued;
-      persistQueued = null;
-      if (batch) await persistSessionSnapshot(batch);
-    }).catch(() => {
-      // persistSessionSnapshot already surfaces failures as notices.
-    });
+    if (persistTimer !== null) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      enqueuePersist();
+    }, 1_000);
+    persistTimer.unref?.();
   };
   const flushPersistQueue = async (): Promise<void> => {
-    while (persistQueued) {
-      const batch = persistQueued;
-      persistQueued = null;
-      persistChain = persistChain.then(() => persistSessionSnapshot(batch)).catch(() => {});
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
     }
-    await persistChain;
+    while (true) {
+      while (persistQueued) enqueuePersist();
+      await persistChain;
+      if (!persistQueued) break;
+    }
   };
 
   try {
@@ -350,84 +370,117 @@ export async function runSessionTurn(
     const backgroundOwnsGoal = goalSessionForTurn
       ? await isBackgroundGoalActive(goalSessionForTurn.store, conversationId, subagentTaskRegistry).catch(() => false)
       : false;
+    const autoValidateEnabled = isTuiFeatureEnabled(process.env.MINI_AGENT_AUTO_VALIDATE);
+    const autoCheckpointEnabled = isTuiFeatureEnabled(process.env.MINI_AGENT_AUTO_CHECKPOINT);
+    const runtimeContext = {
+      sessionId: conversationId,
+      workspaceId: projectCwd,
+      cwd,
+    } satisfies RuntimeExecutionContext;
+    const turnTools = () => [
+      ...resolveToolProvider(agentToolsRef.current),
+      ...getSubagentTools(turnLlm),
+      ...(goalSessionForTurn ? goalSessionForTurn.tools : []),
+    ];
+    const getPendingUserMessages = async (): Promise<string[]> => {
+      // User-typed steering payloads (Ctrl+Enter, `/now`) expand
+      // @file/@folder references like the main prompt does, so a follow-up
+      // mid-turn works identically to a fresh turn.
+      const steerRaw = takeSteeringMessages?.() ?? [];
+      const steerExpanded = await Promise.all(
+        steerRaw.map((message) => expandAtRefsText(message, cwd)),
+      );
+      const completionMessages = completionMailbox.take(conversationId).map(renderCompletionMessage);
+      const messages = [
+        ...completionMessages,
+        ...steerExpanded,
+      ];
+      for (const message of completionMessages) {
+        dispatch({
+          type: "STEER_MESSAGE",
+          text: message,
+          displayText: steeringDisplayText(message),
+        });
+      }
+      steerRaw.forEach((raw, index) => {
+        dispatch({
+          type: "STEER_MESSAGE",
+          text: steerExpanded[index]!,
+          // The transcript shows what the user typed; the model receives the
+          // expanded content.
+          displayText: steeringDisplayText(raw),
+        });
+      });
+      return messages;
+    };
+    const persistCheckpoint = async (checkpoint: { messages: AgentMessage[] }): Promise<void> => {
+      historyRef.current = checkpoint.messages;
+      schedulePersist(checkpoint.messages);
+    };
+    const runtimeRef = subagentRuntimeRef.current;
+    const loopWorkerEnabled = shouldUseLoopWorker({
+      envValue: process.env.MINI_AGENT_TUI_LOOP_WORKER,
+      goalSession: goalSessionForTurn !== null,
+      vision: Boolean(vision),
+      autoCheckpoint: autoCheckpointEnabled,
+      llm: turnLlm,
+      runtimeRef,
+    });
 
     // Auto-continue loop: re-invoke runAgentTurn when maxTurns is exceeded.
     while (true) {
       try {
-        historyRef.current = await runAgentTurn(historyRef.current, currentUserText, {
+        const turnOptions = {
           llm: { ...turnLlm, sessionId: conversationId },
-          tools: () => [
-            ...resolveToolProvider(agentToolsRef.current),
-            ...getSubagentTools(turnLlm),
-            ...(goalSessionForTurn ? goalSessionForTurn.tools : []),
-          ],
+          tools: turnTools,
           ...(goalSessionForTurn && !backgroundOwnsGoal ? { goalRuntime: goalSessionForTurn.runtime } : {}),
           autoSubagent,
           preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
           signal: abortRef.current.signal,
           userContent: currentUserContent,
-          // Follow-ups typed with Ctrl+Enter (or `/now`) are injected here: the
-          // loop appends them as user messages at the next checkpoint and fires
-          // a `user_input` checkpoint, which the existing onCheckpoint handler
-          // already persists. Mirror them onto the feed as the loop consumes
-          // them, so the transcript shows the steering row where the model
-          // actually sees it.
-          ...((takeSteeringMessages || conversationId)
-            ? {
-                getPendingUserMessages: async () => {
-                  // User-typed steering payloads (Ctrl+Enter, `/now`) expand
-                  // @file/@folder references like the main prompt does, so a
-                  // follow-up mid-turn works identically to a fresh turn.
-                  const steerRaw = takeSteeringMessages?.() ?? [];
-                  const steerExpanded = await Promise.all(
-                    steerRaw.map((message) => expandAtRefsText(message, cwd)),
-                  );
-                  const completionMessages = completionMailbox.take(conversationId).map(renderCompletionMessage);
-                  const messages = [
-                    ...completionMessages,
-                    ...steerExpanded,
-                  ];
-                  for (const message of completionMessages) {
-                    dispatch({
-                      type: "STEER_MESSAGE",
-                      text: message,
-                      displayText: steeringDisplayText(message),
-                    });
-                  }
-                  steerRaw.forEach((raw, index) => {
-                    dispatch({
-                      type: "STEER_MESSAGE",
-                      text: steerExpanded[index]!,
-                      // The transcript shows what the user typed; the model
-                      // receives the expanded content.
-                      displayText: steeringDisplayText(raw),
-                    });
-                  });
-                  return messages;
-                },
-              }
-            : {}),
+          getPendingUserMessages,
           permissionTurn,
           sessionPhase: stateRef.current.currentPlan ? stateRef.current.phase : undefined,
-          runtimeContext: {
-            sessionId: conversationId,
-            workspaceId: projectCwd,
-            cwd,
-          } satisfies RuntimeExecutionContext,
+          runtimeContext,
           globalTokenBudget,
-          autoValidate: isTuiFeatureEnabled(process.env.MINI_AGENT_AUTO_VALIDATE),
+          autoValidate: autoValidateEnabled,
           validationWorkspace: cwd,
-          autoCheckpoint: isTuiFeatureEnabled(process.env.MINI_AGENT_AUTO_CHECKPOINT),
+          autoCheckpoint: autoCheckpointEnabled,
           thinkingMode,
-          runtimeRef: subagentRuntimeRef.current,
+          runtimeRef,
           skillNames: skillNamesRef.current,
           skillRegistry: defaultSkillRegistry,
           onEvent: onLoopEvent,
-          onCheckpoint: async (checkpoint) => {
-            historyRef.current = checkpoint.messages;
-            schedulePersist(checkpoint.messages);
-          },
-        });
+          onCheckpoint: persistCheckpoint,
+        };
+        historyRef.current = loopWorkerEnabled
+          ? await runAgentTurnInWorker({
+            history: historyRef.current,
+            userText: currentUserText,
+            llm: { ...turnLlm, sessionId: conversationId },
+            tools: turnTools(),
+            permissionTurn,
+            runtime: {
+              userContent: currentUserContent,
+              permissionMode: permissionTurn.mode,
+              sessionPhase: stateRef.current.currentPlan ? stateRef.current.phase : undefined,
+              runtimeContext,
+              autoValidate: autoValidateEnabled,
+              validationWorkspace: cwd,
+              autoCheckpoint: autoCheckpointEnabled,
+              thinkingMode,
+              skillNames: skillNamesRef.current,
+              autoSubagent,
+              globalTokenBudget,
+            },
+            signal: abortRef.current.signal,
+            cwd,
+            sessionId: conversationId,
+            onEvent: onLoopEvent,
+            onCheckpoint: persistCheckpoint,
+            getPendingUserMessages,
+          })
+          : await runAgentTurn(historyRef.current, currentUserText, turnOptions);
         streamBuffer.finish(runId);
         turnSucceeded = true;
         break;

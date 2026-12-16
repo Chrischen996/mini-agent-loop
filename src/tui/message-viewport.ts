@@ -35,11 +35,21 @@ type HistoryBlock = { item: RawViewportItem; height: number; rows: PhysicalRow[]
 
 type PerMessageEntry = { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; focused: boolean; rows: PhysicalRow[] };
 
+/**
+ * Variants kept per message. Resize is debounced to the final width, and
+ * thinking mode toggles between two modes; one slot threw the old projection
+ * away and forced a full cold reflow on every A→B→A transition. Two slots
+ * keep that common case warm without doubling memory further.
+ */
+const MESSAGE_VARIANT_CACHE_SIZE = 2;
+
 /** One cached walk of a specific messages array — the "window" layer. */
 type DynamicChange = { id: string; index: number; revision: number; kind?: "subagent" | "tool" };
 
 type ArrayBlocksEntry = {
   messages: ChatMessage[];
+  /** First transcript index represented by `blocks[0]`. */
+  blockStart: number;
   width: number;
   thinkingMode: ThinkingDisplayMode;
   expandedKey: string;
@@ -131,7 +141,9 @@ function countSettledLines(settled: string): number {
 }
 
 export class MessageHeightCache {
-  private entries = new WeakMap<ChatMessage, PerMessageEntry>();
+  private entries = new WeakMap<ChatMessage, PerMessageEntry[]>();
+  private cacheHits = 0;
+  private cacheMisses = 0;
   private arrayEntries: ArrayBlocksEntry[] = [];
   private liveEntry: LiveBlocksEntry | undefined;
   private sealedEntry:
@@ -158,19 +170,88 @@ export class MessageHeightCache {
   ): { height: number; rows: PhysicalRow[] } {
     const { width, thinkingMode, expanded } = options;
     const focused = options.focused === true;
-    const hit = this.entries.get(message);
-    if (
-      hit &&
-      hit.width === width &&
-      hit.thinkingMode === thinkingMode &&
-      hit.expanded === expanded &&
-      hit.focused === focused
-    ) {
-      return { height: hit.rows.length, rows: hit.rows };
+    const variants = this.entries.get(message);
+    if (variants) {
+      for (const hit of variants) {
+        if (
+          hit.width === width &&
+          hit.thinkingMode === thinkingMode &&
+          hit.expanded === expanded &&
+          hit.focused === focused
+        ) {
+          this.cacheHits += 1;
+          return { height: hit.rows.length, rows: hit.rows };
+        }
+      }
     }
+    this.cacheMisses += 1;
     const rows = messagePhysicalRows(message, index, { width, thinkingMode, expanded, focused });
-    this.entries.set(message, { width, thinkingMode, expanded, focused, rows });
+    const next = variants ? [...variants, { width, thinkingMode, expanded, focused, rows }] : [
+      { width, thinkingMode, expanded, focused, rows },
+    ];
+    if (next.length > MESSAGE_VARIANT_CACHE_SIZE) next.shift();
+    this.entries.set(message, next);
     return { height: rows.length, rows };
+  }
+
+  /**
+   * Find a cached entry whose blocks are a prefix of `messages`.
+   *
+   * The reducer appends by creating a new array with the same message object
+   * references, so an append-only update can reuse every already-projected
+   * block. Returns `undefined` when the array changed shape (rewind, offload,
+   * resume) and a full projection is required.
+   */
+  private findAppendPrefix(
+    messages: ChatMessage[],
+    blockStart: number,
+    options: {
+      width: number;
+      thinkingMode: ThinkingDisplayMode;
+      expandedKey: string;
+      maxMessages: number;
+      focusedMessageIndex: number;
+      historyStartIndex: number;
+      subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+      toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+      subagentRevision: number;
+      toolRevision: number;
+    },
+  ): { entry: ArrayBlocksEntry; reuseFrom: number; projectFrom: number } | undefined {
+    for (let candidate = this.arrayEntries.length - 1; candidate >= 0; candidate--) {
+      const entry = this.arrayEntries[candidate]!;
+      if (
+        entry.width !== options.width ||
+        entry.thinkingMode !== options.thinkingMode ||
+        entry.expandedKey !== options.expandedKey ||
+        entry.maxMessages !== options.maxMessages ||
+        entry.focusedMessageIndex !== options.focusedMessageIndex ||
+        entry.historyStartIndex !== options.historyStartIndex ||
+        entry.messages === messages ||
+        messages.length < entry.messages.length ||
+        // The new window may start later (sealing / maxMessages) but never
+        // earlier: earlier entries would have to be projected from scratch.
+        blockStart < entry.blockStart
+      ) continue;
+      const source = entry.messages;
+      // Pointer comparisons only: an append shares every message object with
+      // the cached array, and 2k of these cost microseconds. The expensive
+      // part this avoids is re-projecting physical rows, not the scan.
+      let shared = true;
+      for (let index = 0; index < source.length; index++) {
+        if (source[index] !== messages[index]) {
+          shared = false;
+          break;
+        }
+      }
+      if (!shared) continue;
+      return {
+        entry,
+        reuseFrom: Math.max(blockStart, entry.blockStart) - entry.blockStart,
+        projectFrom: Math.max(entry.messages.length, blockStart),
+      };
+    }
+    return undefined;
   }
 
   /**
@@ -247,8 +328,50 @@ export class MessageHeightCache {
     }
     const blockStart = Math.max(0, messages.length - options.maxMessages, historyStartIndex);
     const expanded = new Set(options.expandedThinking);
-    const blocks: HistoryBlock[] = [];
-    for (let index = blockStart; index < messages.length; index++) {
+    // Append-only growth is the hot path (every tool result / assistant
+    // message replaces the array). Reuse the longest cached prefix and
+    // project only the tail instead of walking the whole transcript again.
+    const reusable = this.findAppendPrefix(messages, blockStart, {
+      width: options.width,
+      thinkingMode: options.thinkingMode,
+      expandedKey,
+      maxMessages: options.maxMessages,
+      focusedMessageIndex,
+      historyStartIndex,
+      subagentById: options.subagentById,
+      toolById: options.toolById,
+      subagentRevision: currentSubagentRevision,
+      toolRevision: currentToolRevision,
+    });
+    const blocks: HistoryBlock[] = reusable
+      ? reusable.entry.blocks.slice(reusable.reuseFrom)
+      : [];
+    if (reusable) {
+      // Reuse the projected rows, but re-resolve cards whose overlay changed.
+      // `MessageHeightCache.get` is a WeakMap hit for unchanged messages, so
+      // this stays cheap while keeping a running subagent card current.
+      for (let offset = 0; offset < blocks.length; offset++) {
+        const index = reusable.entry.blockStart + reusable.reuseFrom + offset;
+        const raw = messages[index];
+        if (!raw) continue;
+        const message = resolveTranscriptMessage(raw, options.subagentById ?? {}, options.toolById ?? {});
+        const block = blocks[offset]!;
+        if (block.item.kind === "message" && block.item.message === message) continue;
+        const projected = this.get(message, index, {
+          width: options.width,
+          thinkingMode: options.thinkingMode,
+          expanded: expanded.has(index),
+          focused: index === focusedMessageIndex,
+        });
+        blocks[offset] = {
+          item: { kind: "message", index, message },
+          height: projected.height,
+          rows: projected.rows,
+        };
+      }
+    }
+    const projectFrom = reusable ? reusable.projectFrom : blockStart;
+    for (let index = projectFrom; index < messages.length; index++) {
       const message = resolveTranscriptMessage(messages[index]!, options.subagentById ?? {}, options.toolById ?? {});
       const block = this.get(message, index, {
         width: options.width,
@@ -266,6 +389,7 @@ export class MessageHeightCache {
     }
     this.arrayEntries.push({
       messages,
+      blockStart,
       width: options.width,
       thinkingMode: options.thinkingMode,
       expandedKey,
@@ -429,10 +553,17 @@ export class MessageHeightCache {
 
   clear(): void {
     this.entries = new WeakMap();
+    this.cacheHits = 0;
+    this.cacheMisses = 0;
     this.arrayEntries = [];
     this.liveEntry = undefined;
     this.sealedEntry = undefined;
     this.streamingEntry = undefined;
+  }
+
+  /** Test/benchmark counters: a long-session append should almost all hit. */
+  getCacheStats(): { hits: number; misses: number } {
+    return { hits: this.cacheHits, misses: this.cacheMisses };
   }
 }
 
@@ -801,6 +932,7 @@ function fallbackHistoryEntry(options: Parameters<typeof buildBlocks>[0]): Array
   }
   return {
     messages: options.messages,
+    blockStart,
     width: options.width,
     thinkingMode: options.thinkingMode,
     expandedKey: options.expandedThinking.join(","),

@@ -32,8 +32,11 @@ import { initTheme } from "./theme.ts";
 import { bootProbe } from "./boot-trace.ts";
 import {
   installRenderStatsReporting,
+  resolveEventLoopLagThresholdFromEnv,
   resolveSlowFrameThresholdFromEnv,
+  setEventLoopLagThreshold,
   setSlowFrameThreshold,
+  startEventLoopLagMonitor,
 } from "./perf-monitor.ts";
 import { getStartupSessionRequest } from "./session-serialization.ts";
 import { loadTuiSystemPromptContext } from "./system-prompt.ts";
@@ -84,7 +87,21 @@ const layoutMode = resolvedLayout.mode;
 
 // Slow-frame threshold + optional at-exit render report (MINI_AGENT_RENDER_STATS).
 setSlowFrameThreshold(resolveSlowFrameThresholdFromEnv());
+setEventLoopLagThreshold(resolveEventLoopLagThresholdFromEnv());
 const disposeRenderStatsReport = installRenderStatsReporting();
+// Event-loop lag is the signal that precedes the macOS "window not
+// responding" watchdog. Sampling is cheap and unref'd, so it never keeps the
+// process alive; the at-exit report prints the worst stall.
+const eventLoopLagMirror = createAppendFileMirror(path.join(getDataRoot(), "logs", "tui-event-loop.log"));
+const disposeEventLoopLagMonitor = startEventLoopLagMonitor(
+  250,
+  resolveEventLoopLagThresholdFromEnv(),
+  (lagMs) => {
+    // Kept in its own rotating file so a hang that ends in a force-kill still
+    // leaves a durable timestamp of the stall.
+    eventLoopLagMirror(`${new Date().toISOString()} [event-loop] ${lagMs.toFixed(0)}ms`);
+  },
+);
 
 function bootTrace(step: string): void {
   bootProbe(step, ` rows=${process.stdout.rows} cols=${process.stdout.columns}`);
@@ -177,6 +194,8 @@ async function runMain(): Promise<void> {
   // Assigned at the alternate-screen entry so the guards only exist while the
   // alternate buffer is actually in use.
   let disposeTerminalGuards: () => void = () => undefined;
+  // Stop the renderer before the terminal restore writes the shell state back.
+  let disposeIncrementalRenderer: () => void = () => undefined;
   // Divert agent-core diagnostics away from the shared pty for the lifetime of
   // the UI: captured lines become in-app notices, so a background agent's
   // `console.error` cannot paint over the session that owns the screen.
@@ -258,6 +277,7 @@ async function runMain(): Promise<void> {
     if (logCaptureEnabled) restoreLogCapture = logCapture.installStderrCapture();
     const { facade: incrementalStdout, renderer: incrementalRenderer } =
       createIncrementalStdoutHandle(process.stdout, { mode: layoutMode });
+    disposeIncrementalRenderer = () => incrementalRenderer.dispose();
     // Flow layouts: anchor the first frame at the prompt's actual row so the
     // screen between prompt and bottom is not left as dead space. The capture
     // (or the probe, when the capture declined) owns stdin until it restores
@@ -333,11 +353,13 @@ async function runMain(): Promise<void> {
     restoreLogCapture();
     // Restore first, then drop the guards: a signal arriving in between is
     // still covered by the (idempotent) guard path.
+    disposeIncrementalRenderer();
     restoreTerminal(process.stdout, {
       alternate: layoutMode === "alternate",
       bracketedPaste: true,
     });
     disposeTerminalGuards();
+    disposeEventLoopLagMonitor();
     disposeRenderStatsReport();
     await runExitCleanup(
       [

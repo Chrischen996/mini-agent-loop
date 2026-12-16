@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm as removeFs, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { realpath } from "node:fs/promises";
@@ -14,6 +14,14 @@ import {
   parseGoalCommand,
 } from "../src/goal/index.ts";
 import { SubagentTaskRegistry } from "../src/subagent/task-registry.ts";
+
+/** Background git worktrees may still release files while teardown starts. */
+const rm = (target: string, _options?: { recursive?: boolean; force?: boolean }): Promise<void> => removeFs(target, {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 50,
+});
 
 async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), "goal-bg-"));

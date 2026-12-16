@@ -146,7 +146,9 @@ export type UseSessionViewOptions = {
   queuedCount: number;
   bgTaskCount: number;
   mcpStatus: string | undefined;
-  goalStatus: string | undefined;
+  goalStatus?: string;
+  goalState?: import("../../goal/index.ts").GoalSnapshot | null;
+  goalEnabled?: boolean;
   conversationId: string;
   subagentRegistry: FooterProps["panels"]["subagentRegistry"];
   getBgManager: () => FooterProps["panels"]["bgManager"];
@@ -280,6 +282,8 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
     bgTaskCount: o.bgTaskCount,
     mcpStatus: o.mcpStatus,
     goalStatus: o.goalStatus,
+    goalState: o.goalState,
+    goalEnabled: o.goalEnabled,
     conversationId: o.conversationId,
     subagentRegistry: o.subagentRegistry,
     getBgManager: o.getBgManager,
