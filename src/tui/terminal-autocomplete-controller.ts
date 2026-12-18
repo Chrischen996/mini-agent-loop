@@ -237,14 +237,17 @@ export class TerminalAutocompleteController {
     this.setState({ ...EMPTY_STATE, mode: "resume-messages", resumeMessages: [...messages] });
   }
 
-  openModelPicker(query = "", models?: ModelRef[]): void {
+  openModelPicker(query = "", models?: ModelRef[], section?: ModelPickerSection): void {
     const choices = modelChoices(query, models);
     const requestId = ++this.modelPickerLoadId;
-    this.modelPickerSectionPinned = false;
+    // Match the hook: an explicit section (e.g. reopening right after the
+    // add-custom-model save path) pins the picker there; a bare open keeps the
+    // catalog default.
+    this.modelPickerSectionPinned = section !== undefined;
     // Match Ink's openModelPicker: keep a bare query so empty input displays
     // the `Search models` placeholder rather than `/model `.
     this.options.setInput(query);
-    this.setState({ ...EMPTY_STATE, mode: "model-picker", modelQuery: query, models: choices.references, modelContextWindows: choices.contextWindows });
+    this.setState({ ...EMPTY_STATE, mode: "model-picker", modelQuery: query, models: choices.references, modelContextWindows: choices.contextWindows, modelPickerSection: section ?? "catalog" });
     void loadConfiguredModelProfiles().then((profiles) => {
       if (requestId !== this.modelPickerLoadId || this.state.mode !== "model-picker") return;
       this.configuredModels = profiles;
@@ -252,7 +255,8 @@ export class TerminalAutocompleteController {
       this.setState({
         ...this.state,
         configuredModels,
-        // Keep the catalog default (matching the sync branch above).
+        // Keep the requested section (matching the sync branch above): a bare
+        // open lands on the catalog; an explicit section stays pinned.
         modelPickerSection: this.modelPickerSectionPinned
           ? this.state.modelPickerSection
           : "catalog",
@@ -261,7 +265,10 @@ export class TerminalAutocompleteController {
     });
   }
 
-  /** Reload the Configured models list in place after a profile deletion. */
+  /**
+   * Reload the Configured models list in place after a profile mutation
+   * (deletion, or the add-custom-model save path reopens the picker).
+   */
   refreshConfiguredModels(): void {
     if (this.state.mode !== "model-picker") return;
     const requestId = ++this.modelPickerLoadId;

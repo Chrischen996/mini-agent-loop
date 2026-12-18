@@ -114,6 +114,7 @@ export type CommandCascadeContext = {
   openProfileListRef: (profileNames?: string[]) => Promise<unknown>;
   openModelPicker: (query?: string) => void;
   openEffortPicker: () => void;
+  startAddCustomModel: () => void;
   handleEffortConfirm: (level: ModelThinkingLevel) => void;
   setSkillNames: (names: string[]) => void;
   setConversationId: (id: string) => void;

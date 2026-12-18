@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add custom model wizard: a new optional **display name** step after the
+  thinking level (empty keeps the provider id), persisted on the
+  `CustomProviderProfile` and used for the auto-saved profile. The success
+  notice now names the display name, lists the discovered models, and points
+  to **/effort** / `Ctrl+R` (off + the enabled levels) for reasoning models.
+  The status bar and header use the entered friendly name while the picker
+  keeps the canonical `provider/model` reference for selection and lookup.
+  The reasoning step explains the `no` / `yes` / `all` / custom-list choices
+  (e.g. `low,high,xhigh`), so the thinking levels a user enables are the ones
+  the post-save Effort picker offers.
 - Long-session TUI responsiveness fixes:
   - Opt-in worker-thread turn isolation (`MINI_AGENT_TUI_LOOP_WORKER=1`):
     the agent loop and provider streaming run off the Ink thread, while tools

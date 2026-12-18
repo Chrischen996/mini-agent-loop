@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import React, { useState } from "react";
 import { App } from "../src/tui/App.tsx";
 import { Header } from "../src/tui/components/Header.tsx";
+import { Overlays } from "../src/tui/components/Overlays.tsx";
 import { PromptInput } from "../src/tui/components/PromptInput.tsx";
 import { BgTaskManager, stableBgTaskInstanceId } from "../src/bg-tasks/manager.js";
 import { BgTaskStore } from "../src/bg-tasks/store.js";
@@ -28,6 +29,22 @@ try {
 }
 
 const waitForRender = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
+
+/** Wait for a rendered frame to contain `pattern`. */
+async function waitForFrame(
+  view: { lastFrame(): string | undefined },
+  pattern: RegExp,
+  timeoutMs = 3_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let text = "";
+  while (Date.now() < deadline) {
+    text = visibleText(view.lastFrame() ?? "");
+    if (pattern.test(text)) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.match(text, pattern);
+}
 
 /** Strip SGR/OSC styling so assertions compare visible text. */
 function visibleText(text: string): string {
@@ -145,7 +162,9 @@ describe("the single Ink terminal", () => {
     // Ink finishes mounting its input subscriptions on the next tick.
     await waitForRender();
     view.stdin.write(command);
-    await waitForRender();
+    const probe = command.slice(0, Math.min(12, command.length));
+    if (probe) await waitForFrame(view, new RegExp(probe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    else await waitForRender();
     view.stdin.write("\r");
     await waitForRender();
   }
@@ -1883,6 +1902,114 @@ describe("the single Ink terminal", () => {
         await waitForRender();
       }
       assert.match(view.lastFrame() ?? "", /Add custom model/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("opens and saves a custom model by its display name in Configured models", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ data: [{ id: "reasoner" }] }),
+      { headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+    const view = open();
+    try {
+      await submit(view, "/model add-custom-model");
+      await waitForFrame(view, /Provider: editing/);
+      await submit(view, "team");
+      await waitForFrame(view, /Base URL: editing/);
+      await submit(view, "https://gateway.example/v1");
+      await waitForFrame(view, /API key: editing/);
+      view.stdin.write("test-key");
+      await waitForFrame(view, /\*{8}/);
+      view.stdin.write("\r");
+      await waitForFrame(view, /Protocol: editing/);
+      await submit(view, "");
+      await waitForFrame(view, /Reasoning: editing/);
+      await submit(view, "no");
+      await waitForFrame(view, /Display name: editing/);
+      await submit(view, "My Friendly Model");
+
+      await waitForFrame(view, /\[Configured models\]/);
+      await waitForFrame(view, /My Friendly Model \(team\/reasoner\)/);
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /\[Configured models\]/);
+      assert.match(frame, /My Friendly Model \(team\/reasoner\)/);
+      assert.doesNotMatch(frame, /custom\/add-custom-model/i);
+    } finally {
+      view.cleanup();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("shows the custom provider display name in the status and header", async () => {
+    writeFileSync(path.join(cwd, "models.json"), JSON.stringify({
+      version: 1,
+      activeProfile: "My Custom Model",
+      profiles: {
+        "My Custom Model": {
+          model: "team/reasoner",
+          baseUrl: "https://gateway.example/v1",
+          apiKey: "not-a-real-key",
+          protocol: "openai-completions",
+        },
+      },
+      customProviders: {
+        team: {
+          displayName: "My Custom Model",
+          baseUrl: "https://gateway.example/v1",
+          protocol: "openai-completions",
+          apiKey: "not-a-real-key",
+          models: [{ id: "reasoner", name: "Reasoner Pro" }],
+        },
+      },
+    }));
+    const view = open();
+    try {
+      await waitForFrame(view, /My Custom Model/);
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /My Custom Model/);
+      assert.doesNotMatch(frame, /team\/reasoner/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("shows the configured name in the Configure model overlay", async () => {
+    if (!render) return;
+    const inputStore = { subscribe: () => () => {}, get: () => "" };
+    const model = {
+      provider: "team",
+      id: "reasoner",
+      displayName: "Team Gateway",
+      baseUrl: "https://gateway.example/v1",
+      apiKeyEnv: [],
+    };
+    const view = render(React.createElement(Overlays, {
+      acMode: "model-setup",
+      inputStore,
+      acIndex: 0,
+      cmdCandidates: [],
+      fileCandidates: [],
+      fileFragment: "",
+      modelCandidates: [],
+      configuredModelCandidates: [],
+      modelPickerSection: "catalog",
+      modelContextWindows: {},
+      modelQuery: "",
+      sessionCandidates: [],
+      sessionLoading: false,
+      currentModel: "team/reasoner",
+      modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "baseUrl" },
+      pickerItemRows: 12,
+      width: 80,
+    } as never));
+    try {
+      await waitForFrame(view, /Model: Team Gateway/);
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /Model: Team Gateway/);
+      assert.doesNotMatch(frame, /team\/reasoner/);
     } finally {
       view.cleanup();
     }

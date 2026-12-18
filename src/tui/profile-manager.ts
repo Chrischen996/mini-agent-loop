@@ -171,7 +171,9 @@ export async function commitModelSetup(
     const bindsSpecdevCoder = setup.onComplete?.kind === "specdev-coder";
     if (!bindsSpecdevCoder) {
       setLlm(newLlmConfig);
-      dispatch({ type: "MODEL_CHANGED", modelName: setup.model.id });
+      // Qualified `provider/id` reference: the picker, /context, and the
+      // status bar all key on the same string the model list shows.
+      dispatch({ type: "MODEL_CHANGED", modelName: `${setup.model.provider}/${setup.model.id}` });
 
       // Adapt existing conversation history for the new model's capabilities
       if (historyRef.current.length > 1) {
@@ -232,7 +234,7 @@ export async function activateSavedModelProfile(
   await activateProfile(profileName);
   const newLlm = loadLlmConfigFromEnv();
   setLlm(newLlm);
-  dispatch({ type: "MODEL_CHANGED", modelName: newLlm.model });
+  dispatch({ type: "MODEL_CHANGED", modelName: `${newLlm.provider}/${newLlm.model}` });
   dispatch({
     type: "ADD_NOTICE",
     title: "Model",

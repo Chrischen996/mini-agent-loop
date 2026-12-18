@@ -108,8 +108,11 @@ export function useModelControls(options: UseModelControlsOptions) {
     return openProfileList(wiring, profileNames);
   }, [wiring]);
 
-  const activateConfiguredProfileRef = useCallback((profileName: string) => {
-    void activateSavedModelProfile(profileName, wiring).catch(reportActivationFailure);
+  // Awaitable so callers (e.g. the add-custom-model save chain) can reopen
+  // the picker in the Configured models section only after activation has
+  // finished clearing the overlay state.
+  const activateConfiguredProfileRef = useCallback(async (profileName: string) => {
+    await activateSavedModelProfile(profileName, wiring).catch(reportActivationFailure);
   }, [wiring, reportActivationFailure]);
 
   // Match Codex's direct effort controls: the active model stays fixed and

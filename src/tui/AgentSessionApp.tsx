@@ -253,7 +253,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   // of `state`.
   const [state, dispatch] = useReducer(
     tuiReducer,
-    { model: llm.model, layoutMode: effectiveLayoutMode },
+    { model: `${llm.provider}/${llm.model}`, layoutMode: effectiveLayoutMode },
     (init) => createInitialState(init.model, init.layoutMode),
   );
   const [foregroundCommandWaiting, setForegroundCommandWaiting] = useState(false);
@@ -512,6 +512,9 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   });
 
   const openModelPickerRef = useRef<((query?: string) => void) | undefined>(undefined);
+  const openConfiguredModelPickerRef = useRef<(() => void) | undefined>(undefined);
+  const activateSavedProfileRef = useRef<((profileName: string) => void | Promise<void>) | undefined>(undefined);
+  const [pendingConfiguredProfileName, setPendingConfiguredProfileName] = useState<string | undefined>();
 
   const {
     acMode,
@@ -551,6 +554,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     onModelPickerDeleteConfigured: handleModelPickerDeleteConfigured,
   });
   openModelPickerRef.current = openModelPicker;
+  openConfiguredModelPickerRef.current = () => openModelPicker("", undefined, "configured");
 
   const {
     customModelSetup,
@@ -561,9 +565,18 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     setAcMode,
     setInput,
     dispatch,
-    onSaved: () => openModelPickerRef.current?.(),
+    onSaved: async (profileName) => {
+      await activateSavedProfileRef.current?.(profileName);
+      setPendingConfiguredProfileName(profileName);
+    },
     onCancelled: () => openModelPickerRef.current?.(),
   });
+
+  useEffect(() => {
+    if (!pendingConfiguredProfileName || acMode !== null || customModelSetup) return;
+    setPendingConfiguredProfileName(undefined);
+    openConfiguredModelPickerRef.current?.();
+  }, [pendingConfiguredProfileName, acMode, customModelSetup]);
 
   // Read live acMode inside callbacks whose dependency arrays omit acMode (notably
   // handleSubmit). Prevents stale `null` values that skip picker-scoped behavior.
@@ -653,6 +666,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     clearAc,
     persistSessionSnapshot,
   });
+  activateSavedProfileRef.current = activateConfiguredProfileRef;
 
   const {
     showWelcome,
@@ -844,6 +858,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     openProfileListRef,
     openModelPicker,
     openEffortPicker,
+    startAddCustomModel,
     handleEffortConfirm,
     setSkillNames,
     setConversationId,

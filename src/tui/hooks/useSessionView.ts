@@ -193,6 +193,7 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
     active,
     screenEpoch,
     sessionLabel,
+    modelLabel: o.llm.displayName ?? state.modelName,
     heightCache,
     resizeRefreshRef,
   });
@@ -330,6 +331,7 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
 
   return {
     state,
+    modelLabel: o.llm.displayName ?? state.modelName,
     termWidth,
     termHeight,
     isDocumentLayout,

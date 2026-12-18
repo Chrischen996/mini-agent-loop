@@ -2,13 +2,14 @@ import { useCallback, useState, type Dispatch } from "react";
 import { loadLlmConfigFromEnv, type LlmConfig } from "../../../llm/index.ts";
 import type { TuiAction } from "../../state.ts";
 import { adaptHistoryForModel } from "../../../message-adapter.ts";
-import { removeProfile, loadProfileStoreSync } from "../../../profile-store.ts";
+import { removeProfile, loadProfileStoreSync, saveProfile } from "../../../profile-store.ts";
 import type { AgentMessage } from "../../../types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
 import {
   INITIAL_CUSTOM_MODEL_SETUP,
   parseCustomProviderProtocol,
-  parseReasoningChoice,
+  defaultLevelFor,
+  parseReasoningLevels,
   parseThinkingLevel,
   saveDiscoveredCustomProvider,
 } from "./add-custom-model.ts";
@@ -75,7 +76,7 @@ export async function deleteConfiguredProfile(
       const nextLlm = deps.reloadLlm();
       state.llmRef.current = nextLlm;
       state.setLlm(nextLlm);
-      state.dispatch({ type: "MODEL_CHANGED", modelName: nextLlm.model });
+      state.dispatch({ type: "MODEL_CHANGED", modelName: `${nextLlm.provider}/${nextLlm.model}` });
       if (state.historyRef.current.length > 1) {
         state.historyRef.current = deps.adaptHistory(state.historyRef.current, previousLlm, nextLlm);
       }
@@ -121,7 +122,7 @@ export type AddCustomModelState = {
   setAcMode: (mode: "custom-model-setup" | null) => void;
   setInput: (value: string) => void;
   dispatch: Dispatch<TuiAction>;
-  onSaved?: () => void;
+  onSaved?: (profileName: string) => void | Promise<void>;
   onCancelled?: () => void;
 };
 
@@ -156,14 +157,30 @@ export function useAddCustomModel(state: AddCustomModelState): {
     const complete = async (next: CustomModelSetupState): Promise<void> => {
       try {
         const result = await saveDiscoveredCustomProvider(next);
+        // Also save a profile named after the display name the user entered so
+        // the model appears under "Configured models" with that name.
+        const firstModel = result.models[0];
+        if (firstModel) {
+          await saveProfile(result.displayName, {
+            model: firstModel,
+            baseUrl: next.baseUrl.trim().replace(/\/$/, ""),
+            apiKey: next.apiKey.trim(),
+            ...(next.protocol ? { protocol: next.protocol } : {}),
+            thinkingLevel: next.thinkingLevel,
+          }, false);
+        }
+        const hint = next.reasoning
+          ? `\nThinking level: /effort or Ctrl+R (off, ${result.levels.join(", ")}).`
+          : "";
         dispatch({
           type: "ADD_NOTICE",
           title: "Custom model provider saved",
-          text: `${result.models.length} model(s) discovered.\n${result.models.join("\n")}`,
+          text: `${result.displayName}: ${result.models.length} model(s) discovered.\n${result.models.join("\n")}${hint}`,
         });
         setCustomModelSetup(undefined);
+        setInput("");
         setAcMode(null);
-        onSaved?.();
+        await onSaved?.(result.displayName);
       } catch (error) {
         setCustomModelSetup({ ...next, error: error instanceof Error ? error.message : String(error) });
       }
@@ -202,28 +219,48 @@ export function useAddCustomModel(state: AddCustomModelState): {
       return true;
     }
     if (setup.field === "reasoning") {
-      const reasoning = parseReasoningChoice(trimmed);
-      if (reasoning === null) {
-        setCustomModelSetup({ ...setup, error: "Enable reasoning? Enter yes or no." });
+      const choice = parseReasoningLevels(trimmed);
+      if (choice === null) {
+        setCustomModelSetup({
+          ...setup,
+          error: "Reasoning? no (no thinking levels), yes (minimal, low, medium, high), all, or a custom list (e.g. low,high,xhigh).",
+        });
         setInput("");
         return true;
       }
-      const next = { ...setup, reasoning, field: "thinkingLevel" as const };
+      const next = choice.reasoning
+        ? {
+            ...setup,
+            reasoning: true,
+            reasoningLevels: choice.levels,
+            thinkingLevel: defaultLevelFor(choice.levels),
+            field: "thinkingLevel" as const,
+            error: undefined,
+          }
+        : { ...setup, reasoning: false, reasoningLevels: [], thinkingLevel: "off" as const, field: "displayName" as const, error: undefined };
       setCustomModelSetup(next);
       setInput("");
-      if (!reasoning) await complete(next);
+      // The reasoning answer is consumed here either way: off routes to the
+      // display-name step, on routes to the thinking-level step. A fallthrough
+      // would re-parse this input as a thinking level, so always stop.
       return true;
     }
-    const thinkingLevel = parseThinkingLevel(trimmed);
+    if (setup.field === "displayName") {
+      const next = { ...setup, displayName: trimmed };
+      setCustomModelSetup(next);
+      setInput("");
+      await complete(next);
+      return true;
+    }
+    const thinkingLevel = parseThinkingLevel(trimmed, setup.reasoningLevels);
     if (!thinkingLevel) {
-      setCustomModelSetup({ ...setup, error: "Choose off, minimal, low, medium, high, xhigh, max, or ultra." });
+      setCustomModelSetup({ ...setup, error: `Choose off or one of: ${setup.reasoningLevels.join(", ")}.` });
       setInput("");
       return true;
     }
-    const next = { ...setup, thinkingLevel };
+    const next = { ...setup, thinkingLevel, field: "displayName" as const };
     setCustomModelSetup(next);
     setInput("");
-    await complete(next);
     return true;
   }, [customModelSetup, dispatch, onSaved, setAcMode, setInput]);
 

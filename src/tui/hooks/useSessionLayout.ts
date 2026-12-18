@@ -89,8 +89,9 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
     if (customModelSetup?.field === "baseUrl") return "Enter Base URL";
     if (customModelSetup?.field === "apiKey") return "Enter API key";
     if (customModelSetup?.field === "protocol") return "Choose a protocol: Enter OpenAI Chat Completions, or type anthropic/responses";
-    if (customModelSetup?.field === "reasoning") return "Enable reasoning? Enter yes or no";
-    return "Default thinking level: off, minimal, low, medium, high, xhigh, max, or ultra";
+    if (customModelSetup?.field === "reasoning") return "Reasoning levels? no, yes (minimal–high), all, or a list like low,high,max";
+    if (customModelSetup?.field === "displayName") return "Enter a custom model name (optional; Enter keeps the provider id)";
+    return `Default thinking level: off or ${customModelSetup?.reasoningLevels?.join(", ") || "minimal, low, medium, high"} (Enter = default)`;
   }
   if (acMode === "profile-list") return "↑↓ select profile, Enter activate";
   return "Message, /command, or @file reference";

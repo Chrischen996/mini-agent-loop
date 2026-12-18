@@ -153,11 +153,11 @@ export async function resumeSessionInTui(
     }
     setSkillNames(restoredSkillNames);
     skillNamesRef.current = restoredSkillNames;
-    dispatch({ type: "MODEL_CHANGED", modelName: restoredLlm.model });
+    dispatch({ type: "MODEL_CHANGED", modelName: `${restoredLlm.provider}/${restoredLlm.model}` });
     dispatch({
       type: "RESTORE_SESSION",
       history: restored.history,
-      modelName: restoredLlm.model,
+      modelName: `${restoredLlm.provider}/${restoredLlm.model}`,
       thinkingMode: stateRef.current.thinkingMode,
       permissionMode,
       phase: session.phase,
@@ -226,7 +226,7 @@ export async function importForeignSessionInTui(
     dispatch({
       type: "RESTORE_SESSION",
       history: restored.history,
-      modelName: llmRef.current.model,
+      modelName: `${llmRef.current.provider}/${llmRef.current.model}`,
       thinkingMode: stateRef.current.thinkingMode,
       permissionMode,
       phase: imported.session.phase,

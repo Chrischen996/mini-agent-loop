@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { findExactModelReferenceMatch, getAllModels } from "../../models.ts";
 import { switchLlmModel } from "../../llm/index.ts";
 import { getThinkingLevelChoices } from "../../think-intensity.ts";
+import { isAddCustomModelRow } from "../model-picker.ts";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
 import { loadProfileStore, removeProfile } from "../../profile-store.ts";
 import { resolveToolProvider } from "../../tools/types.ts";
@@ -538,6 +539,7 @@ export async function handlePlanAndModelCommands(
     openProfileListRef,
     openModelPicker,
     openEffortPicker,
+    startAddCustomModel,
     handleEffortConfirm,
     setThemeDialogOpen,
     selectModelRef,
@@ -769,6 +771,11 @@ export async function handlePlanAndModelCommands(
       setInput("");
       openModelPicker();
     } else {
+      if (isAddCustomModelRow(parsed.reference)) {
+        setInput("");
+        startAddCustomModel();
+        return { handled: { handled: true }, planTurnOverride };
+      }
       const match = findExactModelReferenceMatch(parsed.reference, getAllModels());
       if (match?.ambiguous) openModelPicker(parsed.reference);
       else {

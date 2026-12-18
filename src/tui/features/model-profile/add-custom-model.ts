@@ -1,7 +1,7 @@
 import { discoverCustomProviderModels } from "../../../custom-provider-discovery.ts";
 import { saveCustomProvider, type CustomProviderProtocol } from "../../../profile-store.ts";
-import { ALL_THINKING_LEVELS } from "../../../pi-ai/thinking-levels.ts";
-import type { ModelThinkingLevel } from "../../../pi-ai/types.ts";
+import { ALL_THINKING_LEVELS, THINKING_EFFORT_LEVELS } from "../../../pi-ai/thinking-levels.ts";
+import type { ModelThinkingLevel, ThinkingLevel } from "../../../pi-ai/types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
 
 export const INITIAL_CUSTOM_MODEL_SETUP: CustomModelSetupState = {
@@ -11,8 +11,41 @@ export const INITIAL_CUSTOM_MODEL_SETUP: CustomModelSetupState = {
   apiKey: "",
   protocol: "openai-completions",
   reasoning: false,
+  reasoningLevels: [],
   thinkingLevel: "high",
+  displayName: "",
 };
+
+/** Levels assumed when the user enables reasoning without listing levels. */
+export const DEFAULT_REASONING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high"];
+
+export type ReasoningLevelsChoice = { reasoning: false } | { reasoning: true; levels: ThinkingLevel[] };
+
+/**
+ * Parse the reasoning step: "no"/"off" disables reasoning, "yes"/empty enables
+ * the base levels, and a comma/space separated list (e.g. "low,high,max")
+ * enables exactly those levels, ordered by the shared level order.
+ */
+export function parseReasoningLevels(value: string): ReasoningLevelsChoice | null {
+  const choice = parseReasoningChoice(value);
+  if (choice === false) return { reasoning: false };
+  if (choice === true) return { reasoning: true, levels: [...DEFAULT_REASONING_LEVELS] };
+  const tokens = value.trim().toLowerCase().split(/[\s,]+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const requested = new Set<string>();
+  for (const token of tokens) {
+    if (token === "all") THINKING_EFFORT_LEVELS.forEach((level) => requested.add(level));
+    else if ((THINKING_EFFORT_LEVELS as readonly string[]).includes(token)) requested.add(token);
+    else return null;
+  }
+  return { reasoning: true, levels: THINKING_EFFORT_LEVELS.filter((level) => requested.has(level)) };
+}
+
+/** Default level for the chosen set: "high" when offered, otherwise the highest level. */
+export function defaultLevelFor(levels: readonly ThinkingLevel[]): ModelThinkingLevel {
+  if (levels.includes("high")) return "high";
+  return levels[levels.length - 1] ?? "off";
+}
 
 export function parseCustomProviderProtocol(value: string): CustomProviderProtocol | null {
   const normalized = value.trim().toLowerCase();
@@ -33,14 +66,25 @@ export function parseReasoningChoice(value: string): boolean | null {
   return null;
 }
 
-export function parseThinkingLevel(value: string): ModelThinkingLevel | null {
+/**
+ * Parse the default-level step. When `levels` is given, only "off" or one of
+ * those levels is accepted; an empty answer picks the set's default.
+ */
+export function parseThinkingLevel(value: string, levels?: readonly ThinkingLevel[]): ModelThinkingLevel | null {
   const normalized = value.trim().toLowerCase() as ModelThinkingLevel;
-  return ALL_THINKING_LEVELS.includes(normalized) ? normalized : null;
+  if (!normalized && levels) return defaultLevelFor(levels);
+  if (!ALL_THINKING_LEVELS.includes(normalized)) return null;
+  if (levels && normalized !== "off" && !levels.includes(normalized as ThinkingLevel)) return null;
+  return normalized;
 }
 
 export type CustomModelSaveResult = {
   models: string[];
   provider: string;
+  /** Friendly name actually persisted for the provider (id when none was given). */
+  displayName: string;
+  /** Effort levels enabled when reasoning is on (empty when reasoning is off). */
+  levels: string[];
 };
 
 export async function saveDiscoveredCustomProvider(
@@ -55,18 +99,24 @@ export async function saveDiscoveredCustomProvider(
 
   const discovered = await discoverCustomProviderModels(baseUrl, setup.protocol, setup.apiKey.trim());
   if (discovered.length === 0) throw new Error("No models were discovered from the provider.");
+  const levels = setup.reasoningLevels.length > 0 ? setup.reasoningLevels : [...THINKING_EFFORT_LEVELS];
+  const defaultThinkingLevel = setup.thinkingLevel === "off" || levels.includes(setup.thinkingLevel as ThinkingLevel)
+    ? setup.thinkingLevel
+    : defaultLevelFor(levels);
   const models = setup.reasoning
     ? discovered.map((model) => ({
         ...model,
         reasoning: true,
-        reasoningEfforts: Object.fromEntries(
-          ALL_THINKING_LEVELS.map((level) => [level, level === "off" ? null : level]),
-        ),
-        defaultThinkingLevel: setup.thinkingLevel,
+        reasoningEfforts: Object.fromEntries([
+          ["off", null],
+          ...levels.map((level) => [level, level]),
+        ]),
+        defaultThinkingLevel,
       }))
     : discovered;
+  const displayName = setup.displayName.trim();
   await saveCustomProvider(provider, {
-    displayName: provider,
+    ...(displayName ? { displayName } : {}),
     baseUrl,
     protocol: setup.protocol,
     apiKey: setup.apiKey.trim(),
@@ -75,5 +125,12 @@ export async function saveDiscoveredCustomProvider(
       : {}),
     models,
   });
-  return { provider, models: discovered.map((model) => `${provider}/${model.id}`) };
+  return {
+    provider,
+    // The fallback is still useful as the auto-saved profile name, but an
+    // empty display name must not replace the model id in UI chrome.
+    displayName: displayName || provider,
+    levels: setup.reasoning ? levels : [],
+    models: discovered.map((model) => `${provider}/${model.id}`),
+  };
 }

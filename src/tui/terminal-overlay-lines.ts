@@ -19,7 +19,7 @@ import type { TerminalAutocompleteState } from "./terminal-autocomplete-controll
 import type { TodoEditorState } from "./todo-editor.ts";
 import { PICKER_SELECTED_MARKER, PICKER_UNSELECTED_MARKER, TODO_EDITOR_DRAFT_HINT, TODO_EDITOR_SELECT_HINT, permissionRiskLabel, toolArgumentSummary } from "./claude-style.ts";
 import { toolVisualName } from "./tool-lines.ts";
-import { ADD_CUSTOM_MODEL_ROW, configuredModelDetailText, configuredModelRowText } from "./model-picker.ts";
+import { ADD_CUSTOM_MODEL_ROW, configuredModelDetailText, configuredModelRowText, modelSetupLabel } from "./model-picker.ts";
 import { executionStepStatusToTodoStatus, todoIcon } from "./todo-format.ts";
 import { SESSION_PICKER_HINT } from "./session-serialization.ts";
 import { commandUsageColumn } from "./slash-commands.ts";
@@ -422,7 +422,9 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
     : state.mode === "command"
       ? state.commands.map((item) => item.description)
       : modelRows
-        ? (values as string[]).map((model) => `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`)
+        ? (values as string[]).map((model) => model === ADD_CUSTOM_MODEL_ROW
+          ? "discover models from a gateway"
+          : `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`)
         : [];
   if (state.mode === "role-setup" && state.roleSetup) {
     const rs = state.roleSetup;
@@ -456,6 +458,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   }
   if (state.mode === "model-setup" && state.modelSetup) {
     const setup = state.modelSetup;
+    const modelLabel = modelSetupLabel(setup.model);
     return [
       {
         key: "autocomplete-model-setup-title",
@@ -465,13 +468,13 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
         tone: "running",
         bold: true,
       },
-      { key: "autocomplete-model-setup-model", text: `Model: ${setup.model.provider}/${setup.model.id}`, style: "muted" },
+      { key: "autocomplete-model-setup-model", text: `Model: ${modelLabel}`, style: "muted" },
       { key: "autocomplete-model-setup-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
       { key: "autocomplete-model-setup-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
       {
         key: "autocomplete-model-setup-delete",
         text: setup.field === "deleteConfirm"
-          ? `Delete ${setup.model.provider}/${setup.model.id}? This cannot be undone.`
+          ? `Delete ${modelLabel}? This cannot be undone.`
           : "Delete",
         style: setup.field === "deleteConfirm" ? "error" as const : "muted" as const,
         tone: setup.field === "deleteConfirm" ? "error" as const : "default" as const,
@@ -495,10 +498,11 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       { key: "autocomplete-custom-model-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
       { key: "autocomplete-custom-model-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
       { key: "autocomplete-custom-model-protocol", text: `Protocol: ${setup.field === "protocol" ? "editing" : setup.protocol}`, style: "muted" },
-      { key: "autocomplete-custom-model-reasoning", text: `Reasoning: ${setup.field === "reasoning" ? "editing" : setup.reasoning ? "yes" : "no"}`, style: "muted" },
+      { key: "autocomplete-custom-model-reasoning", text: `Reasoning: ${setup.field === "reasoning" ? "editing" : setup.reasoning ? (setup.reasoningLevels?.join(", ") || "yes") : "no"}`, style: "muted" },
       { key: "autocomplete-custom-model-thinking", text: `Thinking level: ${setup.field === "thinkingLevel" ? "editing" : setup.thinkingLevel}`, style: "muted" },
+      { key: "autocomplete-custom-model-display-name", text: `Display name: ${setup.field === "displayName" ? "editing" : (setup.displayName || setup.provider)}`, style: "muted" },
       ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
-      { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  reasoning: yes/no  ·  level: off…ultra", style: "muted", dim: true },
+      { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level  ·  name: Enter keeps the id", style: "muted", dim: true },
     ];
   }
   if (state.mode === "profile-name" && state.pendingProfileSetup) {
@@ -541,7 +545,9 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   const { visible: visibleValues, start } = pickerVisibleWindow(values, state.index, pickerPageItems(state.mode, values.length, maxItems));
   const visibleDetails = details.slice(start, start + visibleValues.length);
   const labels = modelRows
-    ? (visibleValues as string[]).map((model) => modelNameLabel(model, model === context?.currentModel))
+    ? (visibleValues as string[]).map((model) => model === ADD_CUSTOM_MODEL_ROW
+      ? modelNameLabel("Add custom model", false)
+      : modelNameLabel(model, model === context?.currentModel))
     : visibleValues;
   const detailColumn = visibleDetails.length === 0
     ? 0

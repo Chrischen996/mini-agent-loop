@@ -255,7 +255,7 @@ describe("shared TUI presentation", () => {
   });
 
   it("asks for confirmation before the configure-model delete option removes a model", () => {
-    const model = { provider: "openai", id: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKeyEnv: [] };
+    const model = { provider: "openai", id: "gpt-4o-mini", displayName: "Fast Model", baseUrl: "https://api.openai.com/v1", apiKeyEnv: [] };
     const rows = autocompleteRenderLines({
       mode: "model-setup",
       index: 0,
@@ -264,6 +264,7 @@ describe("shared TUI presentation", () => {
       models: [],
       modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "baseUrl" },
     } as never);
+    assert.equal(rows.some((row) => row.text === "Model: Fast Model"), true);
     assert.equal(rows.some((row) => row.text === "Delete"), true);
     assert.match(rows.at(-1)?.text ?? "", /type delete to remove/);
 
@@ -276,7 +277,7 @@ describe("shared TUI presentation", () => {
       modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "deleteConfirm" },
     } as never);
     assert.equal(
-      confirming.some((row) => row.text === "Delete openai/gpt-4o-mini? This cannot be undone."),
+      confirming.some((row) => row.text === "Delete Fast Model? This cannot be undone."),
       true,
     );
     assert.equal(confirming.at(-1)?.text, "y confirm  \u00b7  n or Esc cancel");
@@ -364,6 +365,10 @@ describe("shared TUI presentation", () => {
     assert.equal(promptPlaceholder({ acMode: "model-setup", modelSetupField: "deleteConfirm" }), "y to delete this model, n to cancel");
     assert.equal(promptPlaceholder({ acMode: "profile-name" }), "Enter a profile name (for example coding-fast)");
     assert.equal(promptPlaceholder({ acMode: "profile-list" }), "↑↓ select profile, Enter activate");
+    assert.equal(
+      promptPlaceholder({ acMode: "custom-model-setup", modelSetupField: "displayName" }),
+      "Enter a custom model name (optional; Enter keeps the provider id)",
+    );
     // Busy outranks every overlay, matching Ink's cascade.
     assert.equal(promptPlaceholder({ busy: true, acMode: "model-picker" }), "Working; Enter queues · Ctrl+Enter or /now steers");
 

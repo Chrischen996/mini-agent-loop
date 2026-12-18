@@ -84,7 +84,7 @@ export async function handleProfileSubmit(deps: ProfileSubmitDeps): Promise<Prof
         const newLlm = loadLlmConfigFromEnv();
         llmRef.current = newLlm;
         setLlm(newLlm);
-        dispatch({ type: "MODEL_CHANGED", modelName: newLlm.model });
+        dispatch({ type: "MODEL_CHANGED", modelName: `${newLlm.provider}/${newLlm.model}` });
         // Adapt existing conversation history for the new model's capabilities.
         if (historyRef.current.length > 1) {
           historyRef.current = adaptHistoryForModel(historyRef.current, {
@@ -127,7 +127,7 @@ export async function handleProfileSubmit(deps: ProfileSubmitDeps): Promise<Prof
         const nextLlm = loadLlmConfigFromEnv();
         llmRef.current = nextLlm;
         setLlm(nextLlm);
-        dispatch({ type: "MODEL_CHANGED", modelName: nextLlm.model });
+        dispatch({ type: "MODEL_CHANGED", modelName: `${nextLlm.provider}/${nextLlm.model}` });
         await persistSessionSnapshot(historyRef.current, nextLlm);
       }
       dispatch({ type: "ADD_NOTICE", title: "Model", text: `Profile "${profileName}" deleted.` });

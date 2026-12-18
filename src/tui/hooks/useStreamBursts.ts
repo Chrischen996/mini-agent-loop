@@ -89,6 +89,8 @@ export type UseStreamBurstsOptions = {
   termWidth: number;
   termHeight: number;
   cwd: string;
+  /** UI label for the active model (custom display name or provider/model). */
+  modelLabel?: string;
   /** Inactive sessions must never print into the shared terminal. */
   active: boolean;
   /**
@@ -130,6 +132,7 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
     termWidth,
     termHeight,
     cwd,
+    modelLabel,
     active,
     screenEpoch,
     sessionLabel,
@@ -263,12 +266,13 @@ export function useStreamBursts(options: UseStreamBurstsOptions): StreamBursts {
     // Inactive sessions must never print into the shared terminal.
     if (!active || !isDocumentLayout || !writeStaticBurst) return;
     const generation = sealedGenerationRef.current.generation;
-    const signature = `${state.modelName ?? ""}|${cwd}|${sessionLabel ?? ""}`;
+    const label = modelLabel ?? state.modelName;
+    const signature = `${label}|${cwd}|${sessionLabel ?? ""}`;
     const current = headerBurstRef.current;
     if (current.generation === generation && current.signature === signature && current.epoch === screenEpoch) return;
     headerBurstRef.current = { generation, signature, epoch: screenEpoch };
-    writeStaticBurst(`${headerStaticText({ width: termWidth, modelName: state.modelName, cwd, ...(sessionLabel ? { sessionLabel } : {}) })}\n`);
-  }, [active, isDocumentLayout, writeStaticBurst, state.modelName, cwd, termWidth, state.messages, screenEpoch, sessionLabel]);
+    writeStaticBurst(`${headerStaticText({ width: termWidth, modelName: label, cwd, ...(sessionLabel ? { sessionLabel } : {}) })}\n`);
+  }, [active, isDocumentLayout, writeStaticBurst, modelLabel, state.modelName, cwd, termWidth, state.messages, screenEpoch, sessionLabel]);
 
   // Emit newly sealed transcript rows into the native scrollback. Layout
   // effects run synchronously after the commit but before Ink's throttled

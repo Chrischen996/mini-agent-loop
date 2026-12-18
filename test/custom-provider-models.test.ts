@@ -54,6 +54,7 @@ async function withStore(
 
 function providerProfile(overrides: Record<string, unknown> = {}) {
   return {
+    displayName: "Acme Gateway",
     baseUrl: BASE_URL,
     protocol: "openai-completions",
     apiKey: SECRET,
@@ -81,6 +82,7 @@ describe("persisted custom provider models", () => {
       assert.equal(resolved.id, MODEL_ID);
       assert.equal(resolved.provider, PROVIDER);
       assert.equal(resolved.baseUrl, BASE_URL);
+      assert.equal(resolved.displayName, "Acme Gateway");
       // The key must come from the provider, not from the OpenAI env var.
       assert.deepEqual(resolved.apiKeyEnv, []);
       assert.equal(resolved.apiKey, SECRET);
@@ -96,6 +98,12 @@ describe("persisted custom provider models", () => {
     });
   });
 
+  it("treats a legacy provider-id display name as no custom label", async () => {
+    await withStore({ [PROVIDER]: providerProfile({ displayName: PROVIDER }) }, async () => {
+      assert.equal(resolveModel(QUALIFIED).displayName, undefined);
+    });
+  });
+
   it("switchLlmModel targets the provider endpoint with the provider key", async () => {
     await withStore({ [PROVIDER]: providerProfile() }, async () => {
       const next = switchLlmModel(parent, QUALIFIED);
@@ -103,6 +111,12 @@ describe("persisted custom provider models", () => {
       assert.equal(next.apiKey, SECRET);
       assert.equal(next.model, MODEL_ID);
       assert.equal(next.provider, PROVIDER);
+      assert.equal(next.displayName, "Acme Gateway");
+      assert.equal(
+        switchLlmModel({ ...parent, displayName: "Acme Gateway" }, "totally-unknown-model").displayName,
+        undefined,
+        "switching away from a custom model must clear its friendly label",
+      );
     });
   });
 

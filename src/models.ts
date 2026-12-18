@@ -20,6 +20,11 @@ export type ModelCapabilities = {
 export type ModelRef = {
   id: string;
   name: string;
+  /**
+   * Friendly label supplied by a persisted custom provider. It is display
+   * metadata only; routing always keys on provider/id.
+   */
+  displayName?: string;
   provider: string;
   api: Api;
   protocol: "pi" | "openai-compatible";
@@ -78,6 +83,13 @@ export function customProviderModels(
   if (!providers) return [];
   const models: ModelRef[] = [];
   for (const [provider, profile] of Object.entries(providers)) {
+    const displayName = profile.displayName?.trim();
+    // Older stores always persisted the provider id as the fallback display
+    // name. Treat that (and an empty value) as "no custom label" so the UI
+    // keeps the canonical provider/model identity instead of hiding the model.
+    const friendlyName = displayName && displayName.toLowerCase() !== provider.toLowerCase()
+      ? displayName
+      : undefined;
     for (const definition of profile.models) {
       const thinkingLevelMap: ThinkingLevelMap | undefined = definition.reasoningEfforts && typeof definition.reasoningEfforts === "object"
         ? Object.fromEntries(ALL_THINKING_LEVELS.flatMap((level) => {
@@ -112,6 +124,7 @@ export function customProviderModels(
       models.push({
         id: definition.id,
         name: definition.name ?? definition.id,
+        ...(friendlyName ? { displayName: friendlyName } : {}),
         provider,
         api: anthropic ? "anthropic-messages" : responses ? "openai-responses" : "openai-completions",
         protocol: anthropic || responses ? "pi" : "openai-compatible",

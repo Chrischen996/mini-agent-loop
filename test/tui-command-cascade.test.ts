@@ -21,7 +21,7 @@ type Harness = {
   notices: () => { title: string; text: string }[];
   input: () => string;
   acMode: () => string | null;
-  opened: { modelPicker: number; effortPicker: number; profileList: number; dashboard: number };
+  opened: { modelPicker: number; effortPicker: number; addCustomModel: number; profileList: number; dashboard: number };
   cleanup: () => Promise<void>;
 };
 
@@ -36,7 +36,7 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
   const actions: TuiAction[] = [];
   let input = "";
   let acMode: string | null = null;
-  const opened = { modelPicker: 0, effortPicker: 0, profileList: 0, dashboard: 0 };
+  const opened = { modelPicker: 0, effortPicker: 0, addCustomModel: 0, profileList: 0, dashboard: 0 };
 
   const dispatch: Dispatch<TuiAction> = (action) => {
     actions.push(action);
@@ -91,6 +91,7 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
     },
     openModelPicker: () => { opened.modelPicker += 1; },
     openEffortPicker: () => { opened.effortPicker += 1; },
+    startAddCustomModel: () => { opened.addCustomModel += 1; },
     handleEffortConfirm: () => undefined,
     setSkillNames: () => undefined,
     setConversationId: () => undefined,
@@ -167,6 +168,20 @@ describe("runCommandCascade", () => {
       const result = await runCommandCascade(h.ctx, "/model");
       assert.equal(result.handled, true);
       assert.equal(h.opened.modelPicker, 1);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("routes custom-model sentinel references to the custom-model wizard", async () => {
+    const h = await makeHarness();
+    try {
+      for (const reference of ["add-custom-model", "custom/add-custom-model"]) {
+        const result = await runCommandCascade(h.ctx, `/model ${reference}`);
+        assert.equal(result.handled, true);
+      }
+      assert.equal(h.opened.addCustomModel, 2);
+      assert.equal(h.opened.modelPicker, 0);
     } finally {
       await h.cleanup();
     }

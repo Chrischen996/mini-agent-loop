@@ -13,7 +13,7 @@ import {
   profileRowText,
 } from "../picker-window.ts";
 import type { CustomModelSetupState, ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
-import type { ModelPickerSection } from "../model-picker.ts";
+import { modelSetupLabel, type ModelPickerSection } from "../model-picker.ts";
 import type { CommandDef } from "./FileAutocomplete.tsx";
 import type { AcMode } from "../input-utils.ts";
 import { TodoEditor } from "./TodoEditor.tsx";
@@ -225,17 +225,18 @@ export function Overlays({
   }
 
   if (acMode === "model-setup" && modelSetup) {
+    const modelLabel = modelSetupLabel(modelSetup.model);
     return (
       <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
         <Text color={C.primary} bold wrap="truncate-end">
           {modelSetup.onComplete?.kind === "specdev-coder" ? "⚙ Configure spec coder model" : "⚙ Configure model"}
         </Text>
-        <Text wrap="truncate-end">Model: {modelSetup.model.provider}/{modelSetup.model.id}</Text>
+        <Text wrap="truncate-end">Model: {modelLabel}</Text>
         <Text dimColor wrap="truncate-end">Base URL: {modelSetup.field === "baseUrl" ? "editing" : modelSetup.baseUrl}</Text>
         <Text dimColor wrap="truncate-end">API key: {modelSetup.field === "apiKey" ? "editing" : modelSetup.apiKey ? "saved" : "missing"}</Text>
         <Text color={modelSetup.field === "deleteConfirm" ? C.error : C.muted} wrap="truncate-end">
           {modelSetup.field === "deleteConfirm"
-            ? `Delete ${modelSetup.model.provider}/${modelSetup.model.id}? This cannot be undone.`
+            ? `Delete ${modelLabel}? This cannot be undone.`
             : "Delete"}
         </Text>
         {modelSetup.error && <Text color={C.error} wrap="truncate-end">{modelSetup.error}</Text>}
@@ -256,10 +257,11 @@ export function Overlays({
         <Text dimColor wrap="truncate-end">Base URL: {customModelSetup.field === "baseUrl" ? "editing" : customModelSetup.baseUrl}</Text>
         <Text dimColor wrap="truncate-end">API key: {customModelSetup.field === "apiKey" ? "editing" : "set"}</Text>
         <Text dimColor wrap="truncate-end">Protocol: {customModelSetup.field === "protocol" ? "editing" : customModelSetup.protocol}</Text>
-        <Text dimColor wrap="truncate-end">Reasoning: {customModelSetup.field === "reasoning" ? "editing" : customModelSetup.reasoning ? "yes" : "no"}</Text>
+        <Text dimColor wrap="truncate-end">Reasoning: {customModelSetup.field === "reasoning" ? "editing" : customModelSetup.reasoning ? (customModelSetup.reasoningLevels?.join(", ") || "yes") : "no"}</Text>
         <Text dimColor wrap="truncate-end">Thinking level: {customModelSetup.field === "thinkingLevel" ? "editing" : customModelSetup.thinkingLevel}</Text>
+        <Text dimColor wrap="truncate-end">Display name: {customModelSetup.field === "displayName" ? "editing" : (customModelSetup.displayName || customModelSetup.provider)}</Text>
         {customModelSetup.error && <Text color={C.error} wrap="truncate-end">{customModelSetup.error}</Text>}
-        <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  reasoning: yes/no  ·  level: off…ultra</Text>
+        <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level  ·  name: Enter keeps the id</Text>
       </Box>
     );
   }

@@ -672,10 +672,16 @@ trailing `/v1`.
 In the Ink TUI, choose **Add custom model** at the top of the **All models**
 section of `/model` and enter the provider id, base URL, API key, protocol
 (`Enter` for OpenAI Chat Completions, or type `responses` / `anthropic`),
-whether reasoning is enabled, and its default thinking level. The TUI calls
+the reasoning levels (a `yes`/`all` default or a custom list such as
+`low,high,xhigh`), its default thinking level, and an optional **display name**
+(`Enter` keeps the provider id). The TUI calls
 `/models` automatically, saves every discovered model under that provider with
-the full thinking-level range, and returns to the picker with the new entries
-selectable. Use the conversation's **Effort** menu to change the active level.
+the enabled thinking-level range, and returns to the picker with the new entries
+selectable. The configured model then shows in the model picker as the qualified
+`provider/model` reference; when a display name was entered, the status bar and
+header use that friendly name. After a reasoning model is saved,
+the success notice points to **/effort** or `Ctrl+R` to switch the active
+thinking level (off plus the enabled levels).
 
 For a custom reasoning model, check **Enable thinking** and choose the
 **Default thinking level**. Common settings are filled in automatically;

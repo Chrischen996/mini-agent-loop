@@ -24,6 +24,8 @@ import type { TuiState } from "../state.ts";
 
 export type SessionViewProps = {
   state: TuiState;
+  /** Friendly label for the active model; defaults to the canonical reference. */
+  modelLabel?: string;
   termWidth: number;
   termHeight: number;
   isDocumentLayout: boolean;
@@ -53,6 +55,7 @@ export type SessionViewProps = {
 
 export function SessionView({
   state,
+  modelLabel = state.modelName,
   termWidth,
   termHeight,
   isDocumentLayout,
@@ -71,7 +74,7 @@ export function SessionView({
           frame never re-renders them. Document layout additionally streams
           the header once, so nothing above the tail is pinned. */}
       {isDocumentLayout ? null : (
-        <Header modelName={state.modelName} cwd={cwd} showWelcome={showWelcome} dashboardOpen={dashboardOpen} />
+        <Header modelName={modelLabel} cwd={cwd} showWelcome={showWelcome} dashboardOpen={dashboardOpen} />
       )}
 
       <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} overflow="hidden">

@@ -93,6 +93,7 @@ export type UseCommandCascadeContextOptions = {
   openProfileListRef: (profileNames?: string[]) => Promise<unknown>;
   openModelPicker: (query?: string) => void;
   openEffortPicker: () => void;
+  startAddCustomModel: () => void;
   handleEffortConfirm: (level: ModelThinkingLevel) => void;
   setSkillNames: (names: string[]) => void;
   setConversationId: (id: string) => void;
@@ -120,7 +121,7 @@ export function useCommandCascadeContext(
     getSessionManager, refreshBgTaskCount, persistSessionSnapshot, resumeSession,
     importForeign, copyResolvedText, addPendingImageRef, handlePasteImageRef,
     runDirectToolRef, getToolsForModel, getConversationId, runTodosCommand,
-    selectModelRef, openProfileListRef, openModelPicker, openEffortPicker,
+    selectModelRef, openProfileListRef, openModelPicker, openEffortPicker, startAddCustomModel,
     handleEffortConfirm, setSkillNames, setConversationId, setAcMode, setAcIndex,
     setBgPanelOpen, setTasksPaneOpen, setThemeDialogOpen, setDiffFileCandidates,
     exit,
@@ -188,6 +189,7 @@ export function useCommandCascadeContext(
     openProfileListRef,
     openModelPicker,
     openEffortPicker,
+    startAddCustomModel,
     handleEffortConfirm,
     setSkillNames,
     setConversationId,

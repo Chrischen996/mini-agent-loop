@@ -1,3 +1,4 @@
+import { ADD_CUSTOM_MODEL_ROW } from "../model-picker.ts";
 import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import { type CommandDef } from "../components/FileAutocomplete.tsx";
 import { ARGUMENT_COMMANDS, PATH_COMMANDS } from "../slash-commands.ts";
@@ -336,7 +337,7 @@ export function useAutocomplete({
         return false;
       }
       const chosen = modelCandidates[idx];
-      if (!chosen) return false;
+      if (!chosen || chosen === ADD_CUSTOM_MODEL_ROW) return false;
       setInput(`/model ${chosen}`);
       resetInputCursorToEnd();
       clearAc();
@@ -372,15 +373,18 @@ export function useAutocomplete({
   }, [setInput]);
 
   const openModelPicker = useCallback(
-    (query = "", models?: ModelRef[]) => {
+    (query = "", models?: ModelRef[], section?: ModelPickerSection) => {
       const choices = modelChoices(query, models);
       setModelQuery(query);
       modelQueryRef.current = query;
       setModelCandidates(choices.references);
       setModelContextWindows(choices.contextWindows);
       setConfiguredModelCandidates([]);
-      setModelPickerSection("catalog");
-      modelPickerSectionPinnedRef.current = false;
+      // An explicit section (e.g. reopening right after the add-custom-model
+      // save path persists a new profile) pins the picker there; a bare open
+      // keeps the catalog default.
+      modelPickerSectionPinnedRef.current = section !== undefined;
+      setModelPickerSection(section ?? "catalog");
       setAcIndex(0);
       setInput(query);
       setAcMode("model-picker");
@@ -390,9 +394,10 @@ export function useAutocomplete({
         configuredModelsRef.current = profiles;
         const filtered = filterConfiguredModelProfiles(profiles, modelQueryRef.current);
         setConfiguredModelCandidates(filtered);
-        // Keep the catalog section as the default (matching the sync branch
-        // above): Enter on a fresh picker must re-enter the credential form;
-        // saved profiles activate only after an explicit left-arrow switch.
+        // Keep the requested section (matching the sync branch above): a bare
+        // open must land on the catalog so Enter re-enters the credential
+        // form; saved profiles activate only after an explicit left-arrow
+        // switch, unless an explicit section was requested (pinned above).
         if (!modelPickerSectionPinnedRef.current) setModelPickerSection("catalog");
         setAcIndex(0);
       });
@@ -402,7 +407,9 @@ export function useAutocomplete({
 
   /**
    * Reload the Configured models list in place (same picker section, same
-   * index clamped to the new size) after a profile mutation.
+   * index clamped to the new size) after a profile mutation (delete or the
+   * add-custom-model save path). Exposed so callers such as the onSaved
+   * refresh chain can update the visible list without a full reopen.
    */
   const refreshConfiguredModels = useCallback(async (): Promise<void> => {
     const requestId = ++modelPickerLoadRef.current;
@@ -546,5 +553,6 @@ export function useAutocomplete({
     handleAutocompleteKey,
     openResumeMessages,
     openModelPicker,
+    refreshConfiguredModels,
   };
 }

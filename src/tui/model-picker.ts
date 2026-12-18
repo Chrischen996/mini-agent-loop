@@ -1,4 +1,5 @@
 import { listProfiles, loadProfileStore } from "../profile-store.ts";
+import type { ModelRef } from "../models.ts";
 import type { ProfileSummary } from "./types.ts";
 
 export type ModelPickerSection = "configured" | "catalog";
@@ -7,7 +8,8 @@ export type ModelPickerSection = "configured" | "catalog";
 export const ADD_CUSTOM_MODEL_ROW = "add-custom-model";
 
 export function isAddCustomModelRow(value: string): boolean {
-  return value === ADD_CUSTOM_MODEL_ROW;
+  const reference = value.trim().toLocaleLowerCase();
+  return reference === ADD_CUSTOM_MODEL_ROW || reference === `custom/${ADD_CUSTOM_MODEL_ROW}`;
 }
 
 export async function loadConfiguredModelProfiles(): Promise<ProfileSummary[]> {
@@ -38,4 +40,9 @@ export function configuredModelRowText(profile: ProfileSummary): string {
 
 export function configuredModelDetailText(profile: ProfileSummary): string {
   return `${profile.baseUrl} · key saved`;
+}
+
+/** Friendly model label for configuration chrome, falling back to provider/id. */
+export function modelSetupLabel(model: Pick<ModelRef, "provider" | "id" | "displayName">): string {
+  return model.displayName ?? `${model.provider}/${model.id}`;
 }

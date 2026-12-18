@@ -43,6 +43,8 @@ export type LlmConfig = {
   provider: string;
   baseUrl: string;
   model: string;
+  /** Friendly label for UI chrome; routing still uses provider/model. */
+  displayName?: string;
   capabilities: ModelCapabilities;
   contextWindow: number;
   maxTokens: number;
@@ -326,6 +328,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
     const base: LlmConfig = {
       apiKey: activeProfile.apiKey,
       provider: resolved.provider,
+      ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
       baseUrl: activeProfile.baseUrl || resolved.baseUrl,
       model: resolved.id,
       capabilities: resolved.capabilities,
@@ -399,6 +402,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
   const base: LlmConfig = {
     apiKey: apiKey ?? "",
     provider: resolved.provider,
+    ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
     baseUrl,
     model: resolved.id,
     capabilities: resolved.capabilities,
@@ -434,6 +438,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
 export function makeLlmConfig(
   partial: Pick<LlmConfig, "apiKey" | "baseUrl" | "model"> & {
     provider?: string;
+    displayName?: string;
     capabilities?: ModelCapabilities;
     contextWindow?: number;
     maxTokens?: number;
@@ -453,6 +458,9 @@ export function makeLlmConfig(
   const base: LlmConfig = {
     apiKey: partial.apiKey,
     provider: partial.provider ?? resolved.provider,
+    ...(partial.displayName ?? resolved.displayName
+      ? { displayName: partial.displayName ?? resolved.displayName }
+      : {}),
     baseUrl: partial.baseUrl.replace(/\/$/, ""),
     model: partial.model,
     capabilities: partial.capabilities ?? resolved.capabilities,
@@ -537,6 +545,9 @@ export function switchLlmModel(
     // Clear any inherited getApiKey — the new model may need a different resolver
     getApiKey: undefined,
     provider: resolved.provider,
+    // Do not inherit the previous provider's friendly label when switching
+    // away from a custom model.
+    displayName: resolved.displayName,
     baseUrl: explicitBaseUrl || resolved.baseUrl,
     model: resolved.id,
     capabilities: resolved.capabilities,

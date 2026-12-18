@@ -108,7 +108,8 @@ export function promptPlaceholder(context: PromptPlaceholderContext = {}): strin
       if (context.modelSetupField === "baseUrl") return "Enter Base URL";
       if (context.modelSetupField === "apiKey") return "Enter API key";
       if (context.modelSetupField === "protocol") return "Choose a protocol: Enter OpenAI Chat Completions, or type anthropic/responses";
-      if (context.modelSetupField === "reasoning") return "Enable reasoning? Enter yes or no";
+      if (context.modelSetupField === "reasoning") return "Reasoning levels? no, yes (minimal–high), all, or a list like low,high,max";
+      if (context.modelSetupField === "displayName") return "Enter a custom model name (optional; Enter keeps the provider id)";
       return "Default thinking level: off, minimal, low, medium, high, xhigh, max, or ultra";
     case "profile-list":
       return "↑↓ select profile, Enter activate";

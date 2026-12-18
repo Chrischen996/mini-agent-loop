@@ -127,4 +127,15 @@ describe("resolvePromptSubmit", () => {
     }));
     assert.deepEqual(decision, { kind: "add-custom-model" });
   });
+
+  it("opens the custom-model wizard from the inline /model query", () => {
+    for (const reference of ["add-custom-model", "custom/add-custom-model"]) {
+      const decision = resolvePromptSubmit(state({
+        value: `/model ${reference}`,
+        acMode: "model",
+        modelCandidates: [reference, "openai/gpt-4o"],
+      }));
+      assert.deepEqual(decision, { kind: "add-custom-model" });
+    }
+  });
 });

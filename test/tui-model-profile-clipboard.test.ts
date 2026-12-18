@@ -10,8 +10,12 @@ import {
 import type { LlmConfig } from "../src/llm/index.ts";
 import type { AgentMessage } from "../src/types.ts";
 
-function llm(model: string, capabilities: string[] = ["text"]): LlmConfig {
-  return { model, capabilities } as unknown as LlmConfig;
+function llm(model: string, capabilities: string[] = ["text"], provider?: string): LlmConfig {
+  // MODEL_CHANGED carries a qualified `provider/id` reference, so the fake
+  // config keeps the two halves of the reference in separate fields. When no
+  // provider is passed explicitly, the `provider/id` shape of `model` seeds it.
+  const resolvedProvider = provider ?? (model.includes("/") ? model.slice(0, model.indexOf("/")) : "provider");
+  return { model, provider: resolvedProvider, capabilities } as unknown as LlmConfig;
 }
 
 function harness(options: {
@@ -25,7 +29,7 @@ function harness(options: {
   const removed: string[] = [];
   const adapted: string[] = [];
   const state: DeleteProfileState = {
-    llmRef: { current: llm("old/model") },
+    llmRef: { current: llm("model", ["text"], "old") },
     historyRef: { current: options.history ?? [] },
     setLlm: () => undefined,
     dispatch: (action: TuiAction) => actions.push(action),
@@ -39,7 +43,7 @@ function harness(options: {
       removed.push(name);
       if (options.removeError) throw options.removeError;
     },
-    reloadLlm: () => options.nextLlm ?? llm("next/model", ["text", "vision"]),
+    reloadLlm: () => options.nextLlm ?? llm("model", ["text", "vision"], "next"),
     adaptHistory: (messages) => {
       adapted.push(`${messages.length}`);
       return messages;
@@ -50,13 +54,14 @@ function harness(options: {
 
 describe("deleteConfiguredProfile", () => {
   it("removes a non-active profile without touching the live model", async () => {
-    const h = harness({ activeProfile: "other/model" });
+    const h = harness({ activeProfile: "other" });
 
-    const ok = await deleteConfiguredProfile("old/model", h.state, h.deps);
+    const ok = await deleteConfiguredProfile("old", h.state, h.deps);
 
     assert.equal(ok, true);
-    assert.deepEqual(h.removed, ["old/model"]);
-    assert.equal(h.state.llmRef.current.model, "old/model", "the live model must not change");
+    assert.deepEqual(h.removed, ["old"]);
+    assert.equal(h.state.llmRef.current.model, "model", "the live model must not change");
+    assert.equal(h.state.llmRef.current.provider, "old", "the live provider must not change");
     assert.equal(h.persisted.length, 0, "a non-active deletion must not persist a snapshot");
     const notice = h.actions[0] as Extract<TuiAction, { type: "ADD_NOTICE" }>;
     assert.equal(notice.title, "Model");
@@ -65,19 +70,20 @@ describe("deleteConfiguredProfile", () => {
 
   it("switches the live model when the active profile is deleted", async () => {
     const h = harness({
-      activeProfile: "old/model",
+      activeProfile: "old",
       history: [
         { role: "user", content: "hi" } as AgentMessage,
         { role: "assistant", content: "yo" } as AgentMessage,
       ],
     });
 
-    const ok = await deleteConfiguredProfile("old/model", h.state, h.deps);
+    const ok = await deleteConfiguredProfile("old", h.state, h.deps);
 
     assert.equal(ok, true);
-    assert.equal(h.state.llmRef.current.model, "next/model");
+    assert.equal(h.state.llmRef.current.model, "model");
+    assert.equal(h.state.llmRef.current.provider, "next", "the live provider follows the store");
     assert.equal(h.persisted.length, 1);
-    assert.equal(h.persisted[0]?.model, "next/model");
+    assert.equal(h.persisted[0]?.model, "model");
     assert.deepEqual(h.adapted, ["2"], "multi-turn history must be adapted to the new model");
     const changed = h.actions.find((action) => action.type === "MODEL_CHANGED");
     assert.deepEqual(changed, { type: "MODEL_CHANGED", modelName: "next/model" });
@@ -85,23 +91,23 @@ describe("deleteConfiguredProfile", () => {
 
   it("does not adapt a single-message history", async () => {
     const h = harness({
-      activeProfile: "old/model",
+      activeProfile: "old",
       history: [{ role: "user", content: "hi" } as AgentMessage],
     });
 
-    await deleteConfiguredProfile("old/model", h.state, h.deps);
+    await deleteConfiguredProfile("old", h.state, h.deps);
 
     assert.deepEqual(h.adapted, []);
     assert.equal(h.persisted.length, 1, "the snapshot is still persisted");
   });
 
   it("reports a failure and keeps the picker open", async () => {
-    const h = harness({ activeProfile: "old/model", removeError: new Error("store is read-only") });
+    const h = harness({ activeProfile: "old", removeError: new Error("store is read-only") });
 
-    const ok = await deleteConfiguredProfile("old/model", h.state, h.deps);
+    const ok = await deleteConfiguredProfile("old", h.state, h.deps);
 
     assert.equal(ok, false);
-    assert.equal(h.state.llmRef.current.model, "old/model");
+    assert.equal(h.state.llmRef.current.model, "model");
     assert.equal(h.persisted.length, 0);
     const notice = h.actions[0] as Extract<TuiAction, { type: "ADD_NOTICE" }>;
     assert.equal(notice.title, "Model profile deletion failed");

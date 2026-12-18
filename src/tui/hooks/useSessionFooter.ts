@@ -127,7 +127,7 @@ export function useSessionFooter(options: UseSessionFooterOptions): FooterProps 
       steerDraft: o.steerDraft,
     },
     status: {
-      modelName: o.state.modelName,
+      modelName: o.llm.displayName ?? o.state.modelName,
       contextWindow: o.llm.contextWindow,
       queuedCount: o.queuedCount,
       bgTaskCount: o.bgTaskCount,

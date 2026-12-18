@@ -10,7 +10,7 @@
 import { isExactSlashCommand } from "../autocomplete.ts";
 import { shouldAcceptAutocompleteOnEnter, type AcMode } from "../input-utils.ts";
 import { modelCommandFromPickerInput, shouldSubmitTypedModelCommand } from "../model-command.ts";
-import { ADD_CUSTOM_MODEL_ROW, type ModelPickerSection } from "../model-picker.ts";
+import { isAddCustomModelRow, type ModelPickerSection } from "../model-picker.ts";
 import type { CommandDef } from "../slash-commands.ts";
 import type { ProfileSummary } from "../types.ts";
 
@@ -91,9 +91,9 @@ export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecis
       // the model instead of sending the reference as a prompt.
       return { kind: "submit", value: modelCommandFromPickerInput(value), recordHistory: true };
     }
-    if (acMode === "model-picker") {
+    if (acMode === "model" || acMode === "model-picker") {
       const chosen = state.modelCandidates[acIndex];
-      if (chosen === ADD_CUSTOM_MODEL_ROW) return { kind: "add-custom-model" };
+      if (chosen && isAddCustomModelRow(chosen)) return { kind: "add-custom-model" };
     }
     if (acMode === "model-picker" && modelPickerSection === "configured") {
       return { kind: "ignore" };
