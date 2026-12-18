@@ -1,0 +1,86 @@
+CHANGELOG.md
+  h_e564a87d1b86b0 12-21
+README.md
+  h_e564a87d1b86b0 675-677,679-684
+README.zh-CN.md
+  h_e564a87d1b86b0 450
+src/llm/config.ts
+  h_e564a87d1b86b0 46-47,331,405,441,461-463,548-550
+src/models.ts
+  h_e564a87d1b86b0 23-27,86-92,127
+src/tui/AgentSessionApp.tsx
+  h_e564a87d1b86b0 256,515-517,557,568-571,575-580,669,861
+src/tui/components/Overlays.tsx
+  h_e564a87d1b86b0 16,228,234,239,260,262,264
+src/tui/components/SessionView.tsx
+  h_e564a87d1b86b0 27-28,58,77
+src/tui/features/model-profile/add-custom-model.ts
+  h_e564a87d1b86b0 3-4,14,16,19-49,69-73,75-78,84-87,102-105,110-114,117,119,128-135
+src/tui/features/model-profile/index.ts
+  h_e564a87d1b86b0 5,11-12,79,125,160-174,178,181,183,222-227,231-249,252,255,257,261
+src/tui/hooks/useAutocomplete.ts
+  h_e564a87d1b86b0 1,340,376,383-387,397-400,410-412,556
+src/tui/hooks/useCommandCascadeContext.ts
+  h_e564a87d1b86b0 96,124,192
+src/tui/hooks/useModelControls.ts
+  h_e564a87d1b86b0 111-115
+src/tui/hooks/useSessionFooter.ts
+  h_e564a87d1b86b0 130
+src/tui/hooks/useSessionLayout.ts
+  h_e564a87d1b86b0 92-94
+src/tui/hooks/useSessionView.ts
+  h_e564a87d1b86b0 196,334
+src/tui/hooks/useStreamBursts.ts
+  h_e564a87d1b86b0 92-93,135,269-270,274-275
+src/tui/input-utils.ts
+  h_e564a87d1b86b0 111-112
+src/tui/model-picker.ts
+  h_e564a87d1b86b0 2,11-12,44-48
+src/tui/profile-manager.ts
+  h_e564a87d1b86b0 174-176,237
+src/tui/session/command-cascade.ts
+  h_e564a87d1b86b0 117
+src/tui/session/command-domains.ts
+  h_e564a87d1b86b0 18,542,774-778
+src/tui/session/profile-submit.ts
+  h_e564a87d1b86b0 87,130
+src/tui/session/prompt-submit.ts
+  h_e564a87d1b86b0 13,94,96
+src/tui/session/session-restore.ts
+  h_e564a87d1b86b0 156,160,229
+src/tui/terminal-autocomplete-controller.ts
+  h_e564a87d1b86b0 240,243-246,250,258-259,268-271
+src/tui/terminal-overlay-lines.ts
+  h_e564a87d1b86b0 22,425-427,461,471,477,501,503,505,548-550
+src/tui/types.ts
+  h_e564a87d1b86b0 39,45-46,48-49
+test/add-custom-model-levels.test.ts
+  h_e564a87d1b86b0 1-18
+test/add-custom-model.test.ts
+  h_e564a87d1b86b0 12-13,58-62,84-168
+test/custom-model-effort-levels.test.ts
+  h_e564a87d1b86b0 1-24
+test/custom-provider-models.test.ts
+  h_e564a87d1b86b0 57,85,101-106,114-119,154
+test/tui-command-cascade.test.ts
+  h_e564a87d1b86b0 24,39,94,176-189
+test/tui-consistency.test.ts
+  h_e564a87d1b86b0 258,267,280,368-371
+test/tui-ink-app.test.ts
+  h_e564a87d1b86b0 11,33-48,165-167,1910-2017
+test/tui-model-profile-clipboard.test.ts
+  h_e564a87d1b86b0 13-18,32,46,57,59,62-64,73,80,83-84,86,94,98,105,107,110
+test/tui-prompt-submit.test.ts
+  h_e564a87d1b86b0 130-140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c742749e64aa779594a35f3cbc71c481d17f1497",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
