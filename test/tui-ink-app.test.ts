@@ -17,6 +17,7 @@ import { SessionManager } from "../src/session-manager.ts";
 import { TerminalInputHistory } from "../src/tui/terminal-input-history.ts";
 import { createBashTool } from "../src/tools/bash.ts";
 import { createTodoWriteTool } from "../src/tools/todo-write.ts";
+import { createAskUserTool } from "../src/communication/ask-user-tool.ts";
 import type { Tool } from "../src/tools/types.ts";
 import { saveProfile } from "../src/profile-store.ts";
 import { createAndSavePlan } from "../src/plan/index.ts";
@@ -30,7 +31,14 @@ try {
 
 const waitForRender = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
 
-/** Wait for a rendered frame to contain `pattern`. */
+/**
+ * Wait for a rendered frame to contain `pattern`.
+ *
+ * Fixed 60ms ticks are not enough under a loaded parallel test run: the
+ * command can be written before Ink has mounted its input subscription, and
+ * the picker/card then never appears. Polling the actual frame makes the
+ * assertion wait for the state it needs instead of guessing a duration.
+ */
 async function waitForFrame(
   view: { lastFrame(): string | undefined },
   pattern: RegExp,
@@ -162,9 +170,12 @@ describe("the single Ink terminal", () => {
     // Ink finishes mounting its input subscriptions on the next tick.
     await waitForRender();
     view.stdin.write(command);
+    // Do not press Enter until the composer actually owns the text; under
+    // load the first write can land before Ink subscribes to stdin.
     const probe = command.slice(0, Math.min(12, command.length));
-    if (probe) await waitForFrame(view, new RegExp(probe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    else await waitForRender();
+    if (probe) {
+      await waitForFrame(view, new RegExp(probe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    }
     view.stdin.write("\r");
     await waitForRender();
   }
@@ -179,12 +190,69 @@ describe("the single Ink terminal", () => {
     const view = open();
     try {
       await submit(view, "/specdev");
+      await waitForFrame(view, /How should \/specdev run/);
       const frame = visibleText(view.lastFrame() ?? "");
-      assert.match(frame, /Which development subagent model/);
-      assert.match(frame, /Configure a new dedicated coder model/);
+      assert.match(frame, /How should \/specdev run/);
+      assert.match(frame, /Run directly with the current session model/);
+      assert.match(frame, /Use coder and reviewer subagents/);
       assert.match(frame, /Cancel \/specdev/);
     } finally {
       view.cleanup();
+    }
+  });
+
+  it("turns a prose spec clarification into a titled card with recommendations", async () => {
+    const originalFetch = globalThis.fetch;
+    let requestCount = 0;
+    const prose = "1. Which cache should this use?";
+    const toolCall = `data: ${JSON.stringify({
+      choices: [{
+        delta: {
+          tool_calls: [{
+            index: 0,
+            id: "call_ask_cache",
+            type: "function",
+            function: {
+              name: "ask_user",
+              arguments: JSON.stringify({
+                question: "Which cache should this use?",
+                options: ["Redis", "SQLite"],
+                recommended: [1],
+              }),
+            },
+          }],
+        },
+        finish_reason: null,
+      }],
+    })}`;
+    const toolFinished = `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`;
+    globalThis.fetch = (async () => {
+      requestCount += 1;
+      const body = requestCount === 1
+        ? [
+            `data: ${JSON.stringify({ choices: [{ delta: { content: prose }, finish_reason: null }] })}`,
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}`,
+          ].join("\n\n") + "\n\ndata: [DONE]\n\n"
+        : [toolCall, toolFinished].join("\n\n") + "\n\ndata: [DONE]\n\n";
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const view = open({}, undefined, {
+      agentTools: [createAskUserTool() as unknown as Tool],
+    });
+    try {
+      await submit(view, "/specdev add a cache");
+      for (let attempt = 0; attempt < 100 && !(view.lastFrame() ?? "").includes("Requirement clarification"); attempt += 1) {
+        await waitForRender();
+      }
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.equal(requestCount, 2, "one prose turn is retried once through ask_user");
+      assert.match(frame, /Requirement clarification/);
+      assert.match(frame, /Which cache should this use\?/);
+      assert.match(frame, /2\. ★ SQLite/);
+      assert.match(frame, /Other \(type your own answer\)/);
+    } finally {
+      view.cleanup();
+      globalThis.fetch = originalFetch;
     }
   });
 
@@ -1051,9 +1119,15 @@ describe("the single Ink terminal", () => {
 
       stdout.rows = 14;
       stdout.emit("resize");
-      await waitForRender();
-
-      const resizedFrame = view.lastFrame() ?? "";
+      // Resize is trailing-debounced (120ms) so a window drag applies only
+      // the last size; wait for the shorter frame instead of a fixed tick.
+      const deadline = Date.now() + 3_000;
+      let resizedFrame = "";
+      while (Date.now() < deadline) {
+        resizedFrame = view.lastFrame() ?? "";
+        if (resizedFrame.split("\n").length < initialRows) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
       const resizedRows = resizedFrame.split("\n").length;
       assert.ok(resizedRows < initialRows, `expected viewport to shrink from ${initialRows} rows, got ${resizedRows}`);
       assert.match(resizedFrame, /❯/);
@@ -1719,16 +1793,12 @@ describe("the single Ink terminal", () => {
     try {
       await submit(view, "/diff");
       // The git status subprocess resolves asynchronously; wait for the picker.
-      for (let attempt = 0; attempt < 40 && !(view.lastFrame() ?? "").includes("Select a changed file"); attempt += 1) {
-        await waitForRender();
-      }
+      await waitForFrame(view, /Select a changed file/, 15_000);
       assert.match(view.lastFrame() ?? "", /tracked\.txt/);
       assert.match(view.lastFrame() ?? "", /Select a changed file/);
 
       view.stdin.write("\r");
-      for (let attempt = 0; attempt < 40 && !(view.lastFrame() ?? "").includes("diff --git"); attempt += 1) {
-        await waitForRender();
-      }
+      await waitForFrame(view, /diff --git a\/tracked\.txt b\/tracked\.txt/, 15_000);
       assert.match(view.lastFrame() ?? "", /\+after/);
       assert.match(view.lastFrame() ?? "", /diff --git a\/tracked\.txt b\/tracked\.txt/);
     } finally {
@@ -1907,38 +1977,79 @@ describe("the single Ink terminal", () => {
     }
   });
 
-  it("opens and saves a custom model by its display name in Configured models", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () => new Response(
-      JSON.stringify({ data: [{ id: "reasoner" }] }),
-      { headers: { "content-type": "application/json" } },
-    )) as typeof fetch;
+  it("opens the Add custom model wizard from the inline model query", async () => {
     const view = open();
     try {
       await submit(view, "/model add-custom-model");
       await waitForFrame(view, /Provider: editing/);
-      await submit(view, "team");
-      await waitForFrame(view, /Base URL: editing/);
-      await submit(view, "https://gateway.example/v1");
-      await waitForFrame(view, /API key: editing/);
-      view.stdin.write("test-key");
-      await waitForFrame(view, /\*{8}/);
-      view.stdin.write("\r");
-      await waitForFrame(view, /Protocol: editing/);
-      await submit(view, "");
-      await waitForFrame(view, /Reasoning: editing/);
-      await submit(view, "no");
-      await waitForFrame(view, /Display name: editing/);
-      await submit(view, "My Friendly Model");
-
-      await waitForFrame(view, /\[Configured models\]/);
-      await waitForFrame(view, /My Friendly Model \(team\/reasoner\)/);
       const frame = visibleText(view.lastFrame() ?? "");
-      assert.match(frame, /\[Configured models\]/);
-      assert.match(frame, /My Friendly Model \(team\/reasoner\)/);
-      assert.doesNotMatch(frame, /custom\/add-custom-model/i);
+      assert.match(frame, /Add custom model/);
+      assert.match(frame, /Provider: editing/);
+      assert.doesNotMatch(frame, /Configure model/);
     } finally {
       view.cleanup();
+    }
+  });
+
+  it("advances from the provider field instead of re-opening the stale picker", async () => {
+    const view = open();
+    try {
+      await submit(view, "/model add-custom-model");
+      await waitForFrame(view, /Provider: editing/);
+      await submit(view, "deepseek");
+      await waitForFrame(view, /Base URL: editing/);
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /Provider: deepseek/);
+      assert.match(frame, /Base URL: editing/);
+      assert.doesNotMatch(frame, /Configure model/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("activates a custom model and shows its profile in Configured models after saving", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ data: [{ id: "reasoner" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await submit(view, "/model add-custom-model");
+        await waitForFrame(view, /Provider: editing/);
+        await submit(view, "team");
+        await waitForFrame(view, /Base URL: editing/);
+        await submit(view, "https://gateway.example/v1");
+        await waitForFrame(view, /API key: editing/);
+        // The API-key field is intentionally masked, so its input cannot be
+        // observed through a frame-text probe like the other wizard fields.
+        await waitForRender();
+        view.stdin.write("test-key");
+        await waitForRender();
+        view.stdin.write("\r");
+        await waitForRender();
+        await waitForFrame(view, /Protocol: editing/);
+        await submit(view, "");
+        await waitForFrame(view, /Model id: editing/);
+        await submit(view, "");
+        await waitForFrame(view, /Reasoning: editing/);
+        await submit(view, "no");
+        await waitForFrame(view, /Display name: editing/);
+        await submit(view, "Team Gateway");
+        await waitForFrame(view, /\[Configured models\]/);
+        await waitForFrame(view, /Team Gateway \(team\/reasoner\)/);
+
+        const stored = JSON.parse(readFileSync(path.join(cwd, "models.json"), "utf8")) as {
+          activeProfile: string | null;
+        };
+        assert.equal(stored.activeProfile, "Team Gateway");
+        const frame = visibleText(view.lastFrame() ?? "");
+        assert.match(frame, /✓ Team Gateway \(team\/reasoner\)/);
+      } finally {
+        view.cleanup();
+      }
+    } finally {
       globalThis.fetch = originalFetch;
     }
   });
@@ -1978,7 +2089,10 @@ describe("the single Ink terminal", () => {
 
   it("shows the configured name in the Configure model overlay", async () => {
     if (!render) return;
-    const inputStore = { subscribe: () => () => {}, get: () => "" };
+    const inputStore = {
+      subscribe: () => () => {},
+      get: () => "",
+    };
     const model = {
       provider: "team",
       id: "reasoner",
@@ -2006,10 +2120,9 @@ describe("the single Ink terminal", () => {
       width: 80,
     } as never));
     try {
-      await waitForFrame(view, /Model: Team Gateway/);
+      await waitForFrame(view, /Model: team\/reasoner/);
       const frame = visibleText(view.lastFrame() ?? "");
-      assert.match(frame, /Model: Team Gateway/);
-      assert.doesNotMatch(frame, /team\/reasoner/);
+      assert.match(frame, /Model: team\/reasoner \(Team Gateway\)/);
     } finally {
       view.cleanup();
     }
@@ -2108,7 +2221,7 @@ describe("the single Ink terminal", () => {
     const view = open();
     try {
       await submit(view, "/init --print");
-      assert.match(view.lastFrame() ?? "", /Code Style and Guidelines/);
+      await waitForFrame(view, /Code Style and Guidelines/);
       assert.equal(existsSync(path.join(cwd, "AGENT.MD")), false);
     } finally {
       view.cleanup();

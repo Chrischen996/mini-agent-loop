@@ -138,4 +138,23 @@ describe("resolvePromptSubmit", () => {
       assert.deepEqual(decision, { kind: "add-custom-model" });
     }
   });
+
+  it("keeps a qualified Add custom model sentinel out of Configure model", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "custom/add-custom-model",
+      acMode: "model",
+      modelCandidates: ["custom/add-custom-model"],
+    }));
+    assert.deepEqual(decision, { kind: "add-custom-model" });
+  });
+
+  it("submits custom-model form fields even when picker candidates are stale", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "deepseek",
+      acMode: "custom-model-setup",
+      acIndex: 0,
+      modelCandidates: ["add-custom-model", "openai/gpt-4o"],
+    }));
+    assert.deepEqual(decision, { kind: "submit", value: "deepseek", recordHistory: false });
+  });
 });

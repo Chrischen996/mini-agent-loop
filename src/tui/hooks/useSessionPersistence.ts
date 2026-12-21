@@ -139,6 +139,9 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
       currentPlan: current.currentPlan,
       todos: toPersistedTodos(activeTodosRef.current),
       todoVersion: current.todoRevision,
+      // Persisted so `/tasks hide` survives a restart instead of silently
+      // reverting to the compact default.
+      todoViewMode: current.todoViewMode,
       cwd,
       ...sessionProvenanceRef.current,
       workspaceSnapshot: workspaceSnapshotRef.current,

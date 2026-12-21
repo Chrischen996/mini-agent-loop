@@ -14,6 +14,7 @@ import {
   loadProfileStore,
   loadProfileStoreSync,
   normalizeUrl,
+  isValidCustomProviderId,
   ProfileStoreValidationError,
   removeProfile,
   resolveProfileStorePath,
@@ -59,6 +60,16 @@ describe("normalizeUrl", () => {
 
   it("trims whitespace", () => {
     assert.equal(normalizeUrl("  https://api.example.com/v1  "), "https://api.example.com/v1");
+  });
+});
+
+describe("custom provider id validation", () => {
+  it("uses the same provider-id rule as persisted custom providers", () => {
+    assert.equal(isValidCustomProviderId("team"), true);
+    assert.equal(isValidCustomProviderId("my-gateway-2"), true);
+    assert.equal(isValidCustomProviderId("my_gateway"), false);
+    assert.equal(isValidCustomProviderId("2team"), false);
+    assert.equal(isValidCustomProviderId("-team"), false);
   });
 });
 

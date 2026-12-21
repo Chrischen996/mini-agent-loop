@@ -19,11 +19,47 @@ describe("TUI sidebar state", () => {
     state = tuiReducer(state, { type: "SET_TODO_PLAN", plan });
     assert.equal(state.todoPlan?.id, plan.id);
 
+    // `/clear` starts a fresh conversation, so the previous plan must not keep
+    // backing the panel; only the display preference survives the reset.
     state = tuiReducer(state, { type: "RESET" });
+    assert.equal(state.todoPlan, undefined);
+
+    state = tuiReducer(state, { type: "SET_TODO_PLAN", plan });
     assert.equal(state.todoPlan?.id, plan.id);
 
     state = tuiReducer(state, { type: "SET_TODO_PLAN", plan: undefined });
     assert.equal(state.todoPlan, undefined);
+  });
+
+  it("refreshes the plan without dropping the live TodoWrite checklist", () => {
+    const plan = createPlanDocument({
+      prompt: "task",
+      rawMarkdown: "1. Read src/a.ts",
+      cwd: "/tmp",
+    });
+    const todos: TodoItem[] = [{
+      id: "todo-1",
+      content: "Read files",
+      activeForm: "Reading files",
+      status: "in_progress",
+      source: "model",
+    }];
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "SET_TODO_ITEMS", todos, revision: nextTodoRevision() });
+    const revisionBefore = state.todoRevision;
+
+    // `/plan-show` and `/plan-approve` only re-read the same document; the
+    // running checklist and its revision guard must survive that.
+    state = tuiReducer(state, { type: "REFRESH_TODO_PLAN", plan });
+
+    assert.equal(state.todoPlan?.id, plan.id);
+    assert.equal(state.todoItems?.[0]?.content, "Read files");
+    assert.equal(state.todoRevision, revisionBefore, "a refresh must not advance the guard");
+
+    // Replace semantics still clear the checklist for a genuinely new plan.
+    state = tuiReducer(state, { type: "SET_TODO_PLAN", plan });
+    assert.equal(state.todoItems, undefined);
+    assert.ok(state.todoRevision > revisionBefore);
   });
 
   it("stores TodoWrite updates and ignores older revisions", () => {

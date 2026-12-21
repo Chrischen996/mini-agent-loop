@@ -44,5 +44,6 @@ export function configuredModelDetailText(profile: ProfileSummary): string {
 
 /** Friendly model label for configuration chrome, falling back to provider/id. */
 export function modelSetupLabel(model: Pick<ModelRef, "provider" | "id" | "displayName">): string {
-  return model.displayName ?? `${model.provider}/${model.id}`;
+  const reference = `${model.provider}/${model.id}`;
+  return model.displayName ? `${reference} (${model.displayName})` : reference;
 }

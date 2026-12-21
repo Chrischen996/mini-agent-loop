@@ -52,6 +52,26 @@ describe("plan requirement metadata", () => {
     assert.doesNotMatch(formatPlanDocumentPreview(doc), /requirement:/);
   });
 
+  it("resets the repair-round reservation when a requirement is carried into a fresh document", () => {
+    const doc = createPlanDocument({
+      prompt: "ship it",
+      rawMarkdown: "## 验收标准\n- [ ] writes src/a.ts",
+      cwd: "/tmp/ws",
+      requirement: {
+        task: "ship it",
+        criteria: ["writes src/a.ts"],
+        round: 3,
+        maxRounds: 2,
+        phase: "gap-report",
+        repairUsed: true,
+      },
+    });
+    // A new spec document is a fresh lifecycle: the one post-budget repair
+    // round of the previous lifecycle must not leak into it.
+    assert.equal(doc.requirement?.repairUsed, false, "the carried repairUsed is reset");
+    assert.equal(doc.requirement?.phase, "gap-report", "the rest of the state is preserved");
+  });
+
   it("survives a store round-trip", async () => {
     const { mkdtemp, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");

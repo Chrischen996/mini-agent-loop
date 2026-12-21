@@ -108,18 +108,23 @@ describe("formatAskUserOptionRow", () => {
     const rows = askUserRenderLines(question, 80);
     assert.match(rows[0]!.text, /Requirement clarification/);
     assert.equal(rows.length, askUserCardRows(question));
+    assert.equal(rows[0]?.text.includes("? Requirement clarification"), true);
+    assert.equal(rows.find((line) => line.key === "ask-user-question")?.bold, true);
   });
 });
 
 describe("recommended options", () => {
   it("renders the star and hint in the row model", () => {
     const rows = askUserRenderLines(
-      pending({ options: ["Redis", "SQLite"], recommended: [1] }),
+      pending({ options: ["Redis", "SQLite"], recommended: [1], cursor: 1 }),
       80,
     );
     const text = rows.map((line) => line.text).join("\n");
     assert.match(text, /2\. ★ SQLite/);
-    assert.match(text, /★ Recommended/);
+    assert.match(text, /★ SQLite/);
+    assert.equal(rows.find((line) => line.key === "ask-user-option-1")?.background, "selection");
+    assert.equal(rows.find((line) => line.key === "ask-user-option-1")?.bold, true);
+    assert.equal(rows.find((line) => line.key === "ask-user-options")?.text.includes("Choose an option"), true);
   });
 });
 

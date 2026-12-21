@@ -316,7 +316,7 @@ export async function completeChat(
   request.cleanup();
   if (!response.ok) {
     const { createLlmHttpError } = await import("./http-error.ts");
-    throw createLlmHttpError(response.status, response.statusText, rawText);
+    throw createLlmHttpError(response.status, response.statusText, rawText, config.model);
   }
   throwIfHtmlGatewayResponse(config, response, rawText);
 
@@ -469,7 +469,7 @@ export async function* streamChat(
     const { createLlmHttpError } = await import("./http-error.ts");
     const rawText = await response.text();
     request.cleanup();
-    throw createLlmHttpError(response.status, response.statusText, rawText);
+    throw createLlmHttpError(response.status, response.statusText, rawText, config.model);
   }
   const htmlHint = response.headers.get("content-type") ?? "";
   if (htmlHint.toLowerCase().includes("text/html")) {

@@ -60,7 +60,8 @@ export async function parsePlanTurnOverride(
         dispatch({ type: "SET_TODO_PLAN", plan: undefined });
         dispatch({ type: "ADD_NOTICE", title: "Plan", text: "No saved plan. Use /plan <task> to generate one." });
       } else {
-        dispatch({ type: "SET_TODO_PLAN", plan: doc });
+        // A display refresh of an already-saved plan: keep the live checklist.
+        dispatch({ type: "REFRESH_TODO_PLAN", plan: doc });
         dispatch({ type: "ADD_NOTICE", title: "Current plan", text: formatPlanDocumentPreview(doc) });
       }
     } catch (err) {
@@ -73,7 +74,8 @@ export async function parsePlanTurnOverride(
     setInput("");
     try {
       const doc = await approveCurrentPlan(cwd, "user");
-      dispatch({ type: "SET_TODO_PLAN", plan: doc });
+      // Approving only changes the document status; the running checklist stays.
+      dispatch({ type: "REFRESH_TODO_PLAN", plan: doc });
       dispatch({
         type: "ADD_NOTICE",
         title: "Plan approved",
@@ -142,7 +144,7 @@ export async function parsePlanTurnOverride(
       try {
         const doc = await loadPlanDocument(cwd);
         if (doc) {
-          dispatch({ type: "SET_TODO_PLAN", plan: doc });
+          dispatch({ type: "REFRESH_TODO_PLAN", plan: doc });
           dispatch({ type: "ADD_NOTICE", title: "Current plan", text: formatPlanDocumentPreview(doc) });
         } else {
           dispatch({ type: "ADD_NOTICE", title: "Plan", text: "Usage: /plan <task>" });

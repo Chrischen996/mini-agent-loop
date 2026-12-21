@@ -123,12 +123,12 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
   if (!question) return [];
   const options = question.options ?? [];
   const rows: RenderLine[] = [
-    panelTopLine("ask-user-top", question.title ?? "? Question", width, "running"),
-    panelContentLine("ask-user-question", question.question, "assistant", { width }),
+    panelTopLine("ask-user-top", `? ${question.title ?? "Question"}`, width, "running"),
+    panelContentLine("ask-user-question", question.question, "assistant", { width, bold: true }),
   ];
   if (options.length > 0) {
     const { start, end } = askUserOptionRows(options, question.cursor);
-    rows.push(panelContentLine("ask-user-options", "Choose an option:", "muted", { width, dim: true }));
+    rows.push(panelContentLine("ask-user-options", "Choose an option", "muted", { width, dim: true }));
     for (let index = start; index < end; index += 1) {
       rows.push(panelContentLine(
         `ask-user-option-${index}`,
@@ -141,7 +141,7 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
           question.recommended?.includes(index) ?? false,
         ),
         "assistant",
-        { width, tone: index === question.cursor ? "running" : undefined, bold: index === question.cursor },
+        { width, bold: index === question.cursor, background: index === question.cursor ? "selection" : undefined },
       ));
     }
     rows.push(panelContentLine(
@@ -150,17 +150,16 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
       "assistant",
       {
         width,
-        tone: question.cursor === options.length ? "running" : undefined,
         bold: question.cursor === options.length,
+        background: question.cursor === options.length ? "selection" : undefined,
       },
     ));
-    const recommendedHint = question.recommended?.length ? "  ·  ★ Recommended" : "";
-    rows.push(panelContentLine("ask-user-hint", `↑/↓ Move  ·  Enter Answer  ·  O Other${recommendedHint}  ·  Esc Skip`, "muted", { width, dim: true }));
+    rows.push(panelContentLine("ask-user-hint", "↑/↓ Move  ·  Enter Answer  ·  O Other  ·  Esc Skip", "muted", { width, dim: true }));
   } else {
     // Placeholder where the option list goes, so a free-form card reserves the
     // same ASK_USER_BASE_ROWS as the Ink panel (which shows its title row here).
     rows.push(panelContentLine("ask-user-options", "(free-form answer in the prompt)", "muted", { width, dim: true }));
-    rows.push(panelContentLine("ask-user-hint", "Type your answer and press Enter  ·  Esc Skip", "muted", { width, dim: true }));
+    rows.push(panelContentLine("ask-user-hint", "Type answer in prompt  ·  Enter send  ·  Esc skip", "muted", { width, dim: true }));
   }
   if (question.reason) {
     rows.push(panelContentLine("ask-user-reason", question.reason, "muted", { width, dim: true }));
@@ -498,11 +497,12 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       { key: "autocomplete-custom-model-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
       { key: "autocomplete-custom-model-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
       { key: "autocomplete-custom-model-protocol", text: `Protocol: ${setup.field === "protocol" ? "editing" : setup.protocol}`, style: "muted" },
+      { key: "autocomplete-custom-model-id", text: `Model id: ${setup.field === "modelId" ? "editing (optional)" : (setup.modelId || "discover from /models")}`, style: "muted" },
       { key: "autocomplete-custom-model-reasoning", text: `Reasoning: ${setup.field === "reasoning" ? "editing" : setup.reasoning ? (setup.reasoningLevels?.join(", ") || "yes") : "no"}`, style: "muted" },
       { key: "autocomplete-custom-model-thinking", text: `Thinking level: ${setup.field === "thinkingLevel" ? "editing" : setup.thinkingLevel}`, style: "muted" },
       { key: "autocomplete-custom-model-display-name", text: `Display name: ${setup.field === "displayName" ? "editing" : (setup.displayName || setup.provider)}`, style: "muted" },
       ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
-      { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level  ·  name: Enter keeps the id", style: "muted", dim: true },
+      { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level", style: "muted", dim: true },
     ];
   }
   if (state.mode === "profile-name" && state.pendingProfileSetup) {

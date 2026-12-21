@@ -91,14 +91,14 @@ describe("TUI plan slash commands", () => {
       } as const;
 
       await parsePlanTurnOverride("/plan-show", deps);
-      const shown = actions.find((action) => action.type === "SET_TODO_PLAN");
-      assert.equal(shown?.type, "SET_TODO_PLAN");
+      const shown = actions.find((action) => action.type === "REFRESH_TODO_PLAN");
+      assert.equal(shown?.type, "REFRESH_TODO_PLAN");
       assert.equal(shown?.plan?.status, "pending");
 
       actions.length = 0;
       await parsePlanTurnOverride("/plan-approve", deps);
-      const approved = actions.find((action) => action.type === "SET_TODO_PLAN");
-      assert.equal(approved?.type, "SET_TODO_PLAN");
+      const approved = actions.find((action) => action.type === "REFRESH_TODO_PLAN");
+      assert.equal(approved?.type, "REFRESH_TODO_PLAN");
       assert.equal(approved?.plan?.status, "approved");
 
       actions.length = 0;

@@ -61,6 +61,15 @@ const MAX_SUBAGENT_AWAIT_BUDGET_MS = 2_147_483_647;
 const SUBAGENT_TOOL_NAME = "subagent";
 const SUBAGENT_TOOL_NAMES = new Set(["subagent", "subagent_batch", "subagent_tasks", "subagent_output", "subagent_wait", "subagent_kill"]);
 
+function modelReferenceMatchesConfig(reference: string, config: LlmConfig): boolean {
+  const normalizedReference = reference.trim().toLowerCase();
+  const normalizedModelId = config.model.trim().toLowerCase();
+  if (!normalizedReference || !normalizedModelId) return false;
+  const normalizedProvider = config.provider.trim().toLowerCase();
+  return normalizedReference === normalizedModelId
+    || normalizedReference === `${normalizedProvider}/${normalizedModelId}`;
+}
+
 /**
  * Session-level tools a child agent must never receive.
  *
@@ -652,7 +661,12 @@ ${args.sharedContext}
       }
       if (args.model) {
         try {
-          llm = switchLlmModel(effectiveParentLlm, args.model);
+          // A model hint can repeat the current model either qualified or bare.
+          // Keep the full active config in that case so private gateways and
+          // profile-owned credentials are not replaced by catalog defaults.
+          llm = modelReferenceMatchesConfig(args.model, llm)
+            ? llm
+            : switchLlmModel(effectiveParentLlm, args.model);
         } catch (error) {
           // Explicit model override failed — return isError instead of
           // silently falling back to the profile or parent model.

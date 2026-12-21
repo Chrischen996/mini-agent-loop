@@ -2,7 +2,14 @@ import { useCallback, useState, type Dispatch } from "react";
 import { loadLlmConfigFromEnv, type LlmConfig } from "../../../llm/index.ts";
 import type { TuiAction } from "../../state.ts";
 import { adaptHistoryForModel } from "../../../message-adapter.ts";
-import { removeProfile, loadProfileStoreSync, saveProfile } from "../../../profile-store.ts";
+import {
+  loadProfileStore,
+  loadProfileStoreSync,
+  normalizeUrl,
+  removeProfile,
+  saveProfile,
+  type ModelProfile,
+} from "../../../profile-store.ts";
 import type { AgentMessage } from "../../../types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
 import {
@@ -13,6 +20,32 @@ import {
   parseThinkingLevel,
   saveDiscoveredCustomProvider,
 } from "./add-custom-model.ts";
+
+function sameProfile(left: ModelProfile, right: ModelProfile): boolean {
+  return left.model === right.model
+    && normalizeUrl(left.baseUrl) === normalizeUrl(right.baseUrl)
+    && left.apiKey === right.apiKey
+    && left.protocol === right.protocol
+    && left.thinkingLevel === right.thinkingLevel
+    && left.timeoutMs === right.timeoutMs
+    && left.firstResponseTimeoutMs === right.firstResponseTimeoutMs
+    && left.streamIdleTimeoutMs === right.streamIdleTimeoutMs;
+}
+
+/** Pick a safe name for the profile created by the custom-model wizard. */
+export async function resolveAutoProfileName(
+  preferredName: string,
+  candidate: ModelProfile,
+): Promise<string> {
+  const store = await loadProfileStore();
+  const existing = store.profiles[preferredName];
+  if (!existing || sameProfile(existing, candidate)) return preferredName;
+  const base = `${preferredName} (${candidate.model})`;
+  let selectedName = base;
+  let suffix = 2;
+  while (store.profiles[selectedName]) selectedName = `${base} ${suffix++}`;
+  return selectedName;
+}
 
 /** Side effects the delete flow performs; injected so the flow is testable. */
 export type DeleteProfileDeps = {
@@ -160,29 +193,36 @@ export function useAddCustomModel(state: AddCustomModelState): {
         // Also save a profile named after the display name the user entered so
         // the model appears under "Configured models" with that name.
         const firstModel = result.models[0];
+        let profileName = result.displayName;
         if (firstModel) {
-          await saveProfile(result.displayName, {
+          const candidateProfile: ModelProfile = {
             model: firstModel,
             baseUrl: next.baseUrl.trim().replace(/\/$/, ""),
             apiKey: next.apiKey.trim(),
             ...(next.protocol ? { protocol: next.protocol } : {}),
             thinkingLevel: next.thinkingLevel,
-          }, false);
+          };
+          profileName = await resolveAutoProfileName(
+            result.displayName,
+            candidateProfile,
+          );
+          await saveProfile(profileName, candidateProfile, false);
         }
         const hint = next.reasoning
           ? `\nThinking level: /effort or Ctrl+R (off, ${result.levels.join(", ")}).`
           : "";
+        const source = next.modelId.trim() ? "saved manually" : "discovered";
         dispatch({
           type: "ADD_NOTICE",
           title: "Custom model provider saved",
-          text: `${result.displayName}: ${result.models.length} model(s) discovered.\n${result.models.join("\n")}${hint}`,
+          text: `${result.displayName}: ${result.models.length} model(s) ${source}.\n${result.models.join("\n")}${hint}\nConfigured profile: ${profileName}`,
         });
         setCustomModelSetup(undefined);
-        setInput("");
         setAcMode(null);
-        await onSaved?.(result.displayName);
+        await onSaved?.(profileName);
       } catch (error) {
         setCustomModelSetup({ ...next, error: error instanceof Error ? error.message : String(error) });
+        setAcMode("custom-model-setup");
       }
     };
 
@@ -214,7 +254,19 @@ export function useAddCustomModel(state: AddCustomModelState): {
         setInput("");
         return true;
       }
-      setCustomModelSetup({ ...setup, protocol, field: "reasoning" });
+      setCustomModelSetup({ ...setup, protocol, modelId: "", field: "modelId" });
+      setInput("");
+      return true;
+    }
+    if (setup.field === "modelId") {
+      // A blank model id keeps the discovery path; a non-empty value lets
+      // gateways without /models expose a manually configured model.
+      if (trimmed && /\s/.test(trimmed)) {
+        setCustomModelSetup({ ...setup, error: "Model id must not contain whitespace." });
+        setInput("");
+        return true;
+      }
+      setCustomModelSetup({ ...setup, modelId: trimmed, field: "reasoning", error: undefined });
       setInput("");
       return true;
     }

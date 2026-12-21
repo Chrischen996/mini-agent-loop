@@ -264,7 +264,7 @@ describe("shared TUI presentation", () => {
       models: [],
       modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "baseUrl" },
     } as never);
-    assert.equal(rows.some((row) => row.text === "Model: Fast Model"), true);
+    assert.equal(rows.some((row) => row.text === "Model: openai/gpt-4o-mini (Fast Model)"), true);
     assert.equal(rows.some((row) => row.text === "Delete"), true);
     assert.match(rows.at(-1)?.text ?? "", /type delete to remove/);
 
@@ -277,7 +277,7 @@ describe("shared TUI presentation", () => {
       modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "deleteConfirm" },
     } as never);
     assert.equal(
-      confirming.some((row) => row.text === "Delete Fast Model? This cannot be undone."),
+      confirming.some((row) => row.text === "Delete openai/gpt-4o-mini (Fast Model)? This cannot be undone."),
       true,
     );
     assert.equal(confirming.at(-1)?.text, "y confirm  \u00b7  n or Esc cancel");

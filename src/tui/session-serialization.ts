@@ -2,7 +2,7 @@ import { restoreAgentHistory } from "../loop.ts";
 import { contentAsString } from "../content.ts";
 import { switchLlmModel, type LlmConfig } from "../llm/index.ts";
 import { withThinkingLevel } from "../think-intensity.ts";
-import { advanceTodoRevisionFloor, nextTodoRevision, type TodoItem } from "../todo.ts";
+import { advanceTodoRevisionFloor, isTodoViewMode, nextTodoRevision, type TodoItem, type TodoViewMode } from "../todo.ts";
 import type { AgentMessage } from "../types.ts";
 import type { PersistedSession, PersistedSessionMeta } from "../session-store.ts";
 import {
@@ -231,6 +231,8 @@ export type RestoredTuiSession = {
   history: AgentMessage[];
   todos?: TodoItem[];
   todoRevision: number;
+  /** Panel view mode saved with the session; absent for older records. */
+  todoViewMode?: TodoViewMode;
 };
 
 /** Rebuild the transcript and presentation state shared by all TUI entrypoints. */
@@ -246,5 +248,6 @@ export function restoreTuiSession(
     history: restoreHistory(session, systemPrompt),
     todos,
     todoRevision,
+    todoViewMode: isTodoViewMode(session.todoViewMode) ? session.todoViewMode : undefined,
   };
 }

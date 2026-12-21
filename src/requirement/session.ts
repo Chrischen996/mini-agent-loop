@@ -16,9 +16,18 @@ import {
   type CriterionJudgement,
 } from "./loop.ts";
 import { buildSpecVerifyPrompt, verdictCoversAll } from "./spec.ts";
+import {
+  buildVerificationRetryInstruction,
+  formatVerificationReport,
+  type VerificationReport,
+  verificationGap,
+  verificationGateBlocked,
+} from "./verification.ts";
 
 export type RunCoder = (prompt: string) => Promise<string>;
 export type RunReview = (prompt: string) => Promise<string>;
+/** The host's verification step: runs the whitelisted commands for this round. */
+export type RunHostVerification = () => Promise<VerificationReport>;
 
 export type LoopResult =
   | { kind: "done"; rounds: number; judgements: CriterionJudgement[] }
@@ -28,8 +37,19 @@ export type LoopResult =
 export type LoopOptions = {
   task: string;
   criteria: string[];
+  /** The full clarified spec markdown (scope / boundary / exclusions / criteria).
+   *  When provided, the coder's retry prompt and the reviewer's verify prompt
+   *  both carry it, so no scope information is lost between rounds. */
+  specMarkdown?: string;
   runCoder: RunCoder;
   runReview: RunReview;
+  /**
+   * P1-4 host verification. When provided, the host runs its whitelisted
+   * commands between the coder and the reviewer each round. A round may only
+   * end `done` when every required command actually passed; the reviewer's
+   * verdict alone is not enough. Omit to run without host verification.
+   */
+  verify?: RunHostVerification;
   maxRounds?: number;
   signal?: AbortSignal;
 };
@@ -50,7 +70,19 @@ export async function runRequirementLoop(opts: LoopOptions): Promise<LoopResult>
     const coderReport = await opts.runCoder(prompt);
     if (opts.signal?.aborted) return { kind: "cancelled", rounds: round };
 
-    const verdictText = await opts.runReview(buildSpecVerifyPrompt(opts.criteria, coderReport));
+    // P1-4: the host runs the whitelisted commands BEFORE the reviewer, so the
+    // reviewer judges against real test output, and a failing/skipped command
+    // can force the round to a gap report regardless of the reviewer's answer.
+    let verification: VerificationReport | undefined;
+    if (opts.verify) {
+      verification = await opts.verify();
+      if (opts.signal?.aborted) return { kind: "cancelled", rounds: round };
+    }
+    const hostReport = verification
+      ? formatVerificationReport(verification.results)
+      : undefined;
+
+    const verdictText = await opts.runReview(buildSpecVerifyPrompt(opts.criteria, coderReport, opts.specMarkdown, hostReport));
     if (opts.signal?.aborted) return { kind: "cancelled", rounds: round };
 
     const parsed = parseJudgements(verdictText);
@@ -60,12 +92,29 @@ export async function runRequirementLoop(opts: LoopOptions): Promise<LoopResult>
 
     const decision = decideNextRound(judgements, round, maxRounds, opts.criteria);
     if (decision.kind === "done") {
+      // Deterministic gate: a reviewer "all passed" is only honoured when the
+      // host actually ran its required commands and every one passed. A
+      // read-only (plan) run executed nothing, so it neither passes nor blocks
+      // on test evidence — only a real failed/skipped run forces a gap report.
+      if (verification && verificationGateBlocked(verification)) {
+        const gaps = [
+          ...judgements.filter((judgement) => !judgement.passed),
+          verificationGap(verification.results),
+        ];
+        return { kind: "gap-report", rounds: round, gaps };
+      }
       return { kind: "done", rounds: round, judgements };
     }
     if (decision.kind === "gap-report") {
       return { kind: "gap-report", rounds: round, gaps: decision.gaps };
     }
-    prompt = buildGapRetryPrompt(opts.task, decision.gaps);
+    const baseRetry = buildGapRetryPrompt(opts.task, decision.gaps, opts.specMarkdown);
+    const verificationInstruction = verification
+      ? buildVerificationRetryInstruction(verification.results)
+      : "";
+    prompt = verificationInstruction
+      ? `${baseRetry}\n\n${verificationInstruction}`
+      : baseRetry;
     round = decision.round;
   }
 }
@@ -82,6 +131,10 @@ export function judgeReviewRound(input: {
   criteria: string[];
   round: number;
   maxRounds?: number;
+  /** P1-4 host verification report for this round. When present and it executed
+   *  commands, a reviewer "all passed" verdict is only accepted if every
+   *  required command passed; a real failed/skipped run forces a gap report. */
+  verification?: VerificationReport;
 }): { judgements: CriterionJudgement[]; result: LoopResult } {
   const { verdictText, criteria, round } = input;
   const maxRounds = input.maxRounds ?? DEFAULT_MAX_ROUNDS;
@@ -91,6 +144,15 @@ export function judgeReviewRound(input: {
     : normalizeJudgements(parsed, criteria);
   const decision = decideNextRound(judgements, round, maxRounds, criteria);
   if (decision.kind === "done") {
+    // Deterministic gate: a reviewer "all passed" is only honoured when the host
+    // actually ran its required commands and every one of them passed.
+    if (input.verification && verificationGateBlocked(input.verification)) {
+      const gaps = [
+        ...judgements.filter((judgement) => !judgement.passed),
+        verificationGap(input.verification.results),
+      ];
+      return { judgements, result: { kind: "gap-report", rounds: round, gaps } };
+    }
     return { judgements, result: { kind: "done", rounds: round, judgements } };
   }
   // Both a retry and an exhausted budget mean the criteria still fail. A

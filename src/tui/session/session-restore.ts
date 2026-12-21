@@ -164,6 +164,7 @@ export async function resumeSessionInTui(
       currentPlan: session.currentPlan,
       todos: restored.todos,
       todoRevision: restored.todoRevision,
+      ...(restored.todoViewMode ? { todoViewMode: restored.todoViewMode } : {}),
       ...(session.pendingModeRequest ? { pendingModeRequest: session.pendingModeRequest } : {}),
       ...(session.pendingQuestion ? { pendingQuestion: session.pendingQuestion } : {}),
     });
@@ -233,6 +234,7 @@ export async function importForeignSessionInTui(
       currentPlan: imported.session.currentPlan,
       todos: restored.todos,
       todoRevision: restored.todoRevision,
+      ...(restored.todoViewMode ? { todoViewMode: restored.todoViewMode } : {}),
     });
     dispatch({
       type: "ADD_NOTICE",

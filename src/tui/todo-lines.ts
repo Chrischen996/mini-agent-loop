@@ -8,6 +8,11 @@ export function todoPanelRenderLines(options: { plan?: PlanDocument; todos?: rea
   const { plan, todos, viewMode = "expanded", maxVisibleItems = TODO_PANEL_MAX_VISIBLE_ITEMS } = options;
   if (viewMode === "hidden" || (!plan && !todos)) return [];
   const items = resolveTodoItems({ plan, todos });
+  // A plan that parses to zero steps paints nothing in the Ink panel
+  // (`TodoPanelStatic` returns null), so the headless projection must agree:
+  // `getTodoPanelRows` reserves 0 rows for the same input, and a header +
+  // "No todos" row here would desync every height budget by two rows.
+  if (items.length === 0) return [];
   const summary = todoSummary(items);
   const skippedCount = items.filter((item) => item.status === "skipped").length;
   const status = plan ? ` [${TODO_PLAN_STATUS_LABELS[plan.status]}]` : "";
@@ -53,14 +58,12 @@ export function todoPanelRenderLines(options: { plan?: PlanDocument; todos?: rea
   if (!visible.length) {
     lines.push({ key: "todo-empty", text: "No todos", style: "muted", dim: true });
   } else {
-    let sepIndex = 0;
-    let added = 0;
-
     const addGroup = (group: TodoItem[]) => {
       if (group.length === 0) return;
-      if (added > 0) {
-    lines.push({ key: `todo-sep-${sepIndex++}`, text: "", style: "muted", dim: true });
-      }
+      // No separator row between groups: Ink's `SeparatorRow` is an empty
+      // fragment, so a group boundary owns zero rows in the panel. Painting a
+      // blank line here would make this projection one row taller per boundary
+      // than the frame, desyncing `getTodoPanelRows` from what actually paints.
       for (const item of group) {
         const originalIndex = items.indexOf(item);
         // For in_progress, prefer activeForm if different from content
@@ -76,7 +79,6 @@ export function todoPanelRenderLines(options: { plan?: PlanDocument; todos?: rea
           strikethrough: item.status === "completed",
           dim: item.status === "skipped",
         });
-        added++;
       }
     };
 

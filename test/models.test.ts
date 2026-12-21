@@ -44,6 +44,18 @@ describe("model selection", () => {
     assert.equal(model?.maxTokens, 99);
   });
 
+  it("finds custom models by their friendly display name", () => {
+    const models = [{
+      ...getAllModels().find((model) => model.provider === "openai" && model.id === "gpt-4o-mini")!,
+      provider: "team-gateway",
+      id: "reasoner-v2",
+      name: "Reasoner V2",
+      displayName: "My Private Gateway",
+    }];
+    assert.equal(searchModels("private", models).length, 1);
+    assert.equal(searchModels("my gateway", models).length, 1);
+  });
+
   it("covers the generated multi-provider catalog", () => {
     setPersistedCustomProviderModels([]);
     try {

@@ -149,4 +149,22 @@ describe("TUI session serialization", () => {
     ]);
     assert.equal(restored.todoRevision, 7);
   });
+
+  it("carries the saved Todo panel view mode through a restore", () => {
+    const session = { id: "s", createdAt: 1, messages: [] as AgentMessage[], todoViewMode: "hidden" as const };
+    const restored = restoreTuiSession(session, "system");
+    assert.equal(restored.todoViewMode, "hidden");
+  });
+
+  it("leaves the view mode undefined when the record predates the field", () => {
+    // An older snapshot has no `todoViewMode`; the reducer then keeps the fresh
+    // default, so resuming behaves exactly as before the field existed.
+    const restored = restoreTuiSession({ id: "s", createdAt: 1, messages: [] }, "system");
+    assert.equal(restored.todoViewMode, undefined);
+  });
+
+  it("ignores a persisted view mode that is not a known mode", () => {
+    const session = { id: "s", createdAt: 1, messages: [], todoViewMode: "bogus" as never };
+    assert.equal(restoreTuiSession(session, "system").todoViewMode, undefined);
+  });
 });

@@ -87,6 +87,7 @@ export function useAutocomplete({
   const modelPickerLoadRef = useRef(0);
   const modelQueryRef = useRef("");
   const modelPickerSectionPinnedRef = useRef(false);
+  const explicitModelPickerOpenRef = useRef(false);
   const dismissedInputRef = useRef<string | null>(null);
   const dismissedTriggerRef = useRef<string | null>(null);
 
@@ -136,6 +137,7 @@ export function useAutocomplete({
     modelPickerLoadRef.current += 1;
     configuredModelsRef.current = [];
     modelPickerSectionPinnedRef.current = false;
+    explicitModelPickerOpenRef.current = false;
     setModelSetup(undefined);
     setFileFragment("");
     fileTriggerRef.current = null;
@@ -205,6 +207,7 @@ export function useAutocomplete({
     const resolution = resolveAutocompleteInput(effectiveInput, acMode);
 
     if (resolution.kind === "model-picker") {
+      explicitModelPickerOpenRef.current = false;
       const choices = modelChoices(resolution.query);
       const configuredModels = filterConfiguredModelProfiles(configuredModelsRef.current, resolution.query);
       setModelQuery(resolution.query);
@@ -293,6 +296,10 @@ export function useAutocomplete({
       };
     }
 
+    // An external input-store update can commit a render with the previous
+    // autocomplete mode before the mode update from openModelPicker lands.
+    // Do not let that stale `none` effect clear the picker being opened.
+    if (explicitModelPickerOpenRef.current) return;
     clearAc();
 
     return () => {
@@ -384,10 +391,14 @@ export function useAutocomplete({
       // save path persists a new profile) pins the picker there; a bare open
       // keeps the catalog default.
       modelPickerSectionPinnedRef.current = section !== undefined;
+      explicitModelPickerOpenRef.current = true;
       setModelPickerSection(section ?? "catalog");
       setAcIndex(0);
-      setInput(query);
       setAcMode("model-picker");
+      // The prompt lives in an external store. Switch the owning mode before
+      // changing its value so its synchronous subscription cannot render an
+      // empty input with the old `null` mode and clear the picker we are opening.
+      setInput(query);
       const requestId = ++modelPickerLoadRef.current;
       void loadConfiguredModelProfiles().then((profiles) => {
         if (requestId !== modelPickerLoadRef.current) return;

@@ -5,7 +5,7 @@ import { getTodoPanelRows, planToTodoItems, todoProgressMeter } from "../src/tui
 import { todoPanelRenderLines } from "../src/tui/todo-lines.ts";
 import { createInitialState, tuiReducer } from "../src/tui/state.ts";
 import { getMessageFeedHeight, getPickerLayout } from "../src/tui/layout.ts";
-import type { TodoItem } from "../src/todo.ts";
+import type { TodoItem, TodoViewMode } from "../src/todo.ts";
 import { TodoEditor } from "../src/tui/components/TodoEditor.tsx";
 import { TodoPanelStatic } from "../src/tui/components/TodoPanel.tsx";
 import { todoEditorRenderLines } from "../src/tui/terminal-overlay-lines.ts";
@@ -13,6 +13,16 @@ import { TUI_COLORS as C } from "../src/tui/theme.ts";
 import { CLAUDE_SPINNER_FRAMES } from "../src/tui/loading.ts";
 import { terminalStringWidth } from "../src/tui/terminal-width.ts";
 import { confirmTodoEditor, createTodoEditorState, reduceTodoEditor } from "../src/tui/todo-editor.ts";
+
+// The optional dependency mirrors the other Ink-backed tests: when the testing
+// library is not installed the render-parity case is skipped instead of
+// failing the whole file.
+let render: typeof import("ink-testing-library").render | undefined;
+try {
+  ({ render } = await import("ink-testing-library"));
+} catch (error: unknown) {
+  if (!(error instanceof Error) || !("code" in error) || error.code !== "MODULE_NOT_FOUND") throw error;
+}
 
 describe("TUI todo state", () => {
   const editableTodos: TodoItem[] = [
@@ -279,9 +289,24 @@ describe("TodoPanel formatting", () => {
   });
 
   it("uses no rows when both sources are absent or hidden", () => {
+    const one: TodoItem[] = [{ id: "x", content: "x", activeForm: "x", status: "pending", source: "model" }];
     assert.equal(getTodoPanelRows({}, "expanded"), 0);
-    assert.equal(getTodoPanelRows({ todos: [{ id: "x", content: "x", activeForm: "x", status: "pending", source: "model" as const }] }, "hidden"), 0);
-    assert.equal(getTodoPanelRows({ todos: [{ id: "x", content: "x", activeForm: "x", status: "pending", source: "model" as const }] }, "compact"), 2);
+    assert.equal(getTodoPanelRows({ todos: one }, "hidden"), 0);
+    // Compact is a single `truncate-end` row in both renderers.
+    assert.equal(getTodoPanelRows({ todos: one }, "compact"), 1);
+  });
+
+  it("reserves no rows for a plan that parses to zero steps", () => {
+    // `TodoPanelStatic` returns null for an empty item list, so a header-shaped
+    // reservation here would paint a blank band above the prompt.
+    const emptyPlan = {
+      version: 2 as const, id: "p", prompt: "prose", rawMarkdown: "no steps", files: [],
+      status: "approved" as const, createdAt: "", updatedAt: "", cwd: "/tmp", steps: [],
+    };
+    assert.equal(getTodoPanelRows({ plan: emptyPlan }), 0);
+    assert.equal(getTodoPanelRows({ plan: emptyPlan }, "compact"), 0);
+    assert.deepEqual(todoPanelRenderLines({ plan: emptyPlan }), []);
+    assert.deepEqual(todoPanelRenderLines({ todos: [], viewMode: "compact" }), []);
   });
 
   it("derives items from a plan document", () => {
@@ -368,7 +393,7 @@ describe("TodoPanel formatting", () => {
     assert.match(header!.text, /▾/);
   });
 
-  it("expanded mode renders group separators between status groups", () => {
+  it("orders expanded groups without painting separator rows", () => {
     const lines = todoPanelRenderLines({
       todos: [
         { id: "a", content: "Done", activeForm: "Done", status: "completed", source: "model" as const },
@@ -377,12 +402,63 @@ describe("TodoPanel formatting", () => {
       ],
       viewMode: "expanded",
     });
+    // Ink's `SeparatorRow` is an empty fragment, so the group boundaries own no
+    // rows there; the headless projection must agree or the frame budget drifts.
     const sepLines = lines.filter((l) => l.key?.startsWith("todo-sep-"));
-    assert.equal(sepLines.length, 2);
+    assert.equal(sepLines.length, 0);
     const activeIdx = lines.findIndex((l) => l.key === "todo-b");
     const pendingIdx = lines.findIndex((l) => l.key === "todo-c");
     const doneIdx = lines.findIndex((l) => l.key === "todo-a");
     assert.ok(activeIdx < pendingIdx, "in_progress before pending");
     assert.ok(pendingIdx < doneIdx, "pending before done");
+    // Groups follow each other directly: no blank row stands in for a boundary
+    // the Ink panel never paints.
+    assert.deepEqual(lines.map((l) => l.key), ["todo-header", "todo-b", "todo-c", "todo-a"]);
+  });
+
+  it("keeps every height budget equal to the rows the panel actually paints", async () => {
+    // `useSessionLayout` subtracts `getTodoPanelRows` from the feed height
+    // while Ink lays the panel out at its natural content height. When the two
+    // drift apart, the surplus turns into a blank band above the prompt — that
+    // is exactly what a hard-coded `2` for a one-row compact panel looked like.
+    assert.ok(render, "ink-testing-library missing");
+    // Contextually typed so the object literals keep `TodoStatus` instead of
+    // widening to `string` through the array-literal union.
+    const cases: Array<{ name: string; viewMode: TodoViewMode; todos: TodoItem[] }> = [
+      { name: "compact with an active step", viewMode: "compact" as const, todos: [
+        { id: "a", content: "Read config", activeForm: "Reading config", status: "in_progress", source: "model" as const },
+      ] },
+      { name: "compact with no active step", viewMode: "compact" as const, todos: [
+        { id: "b", content: "Read config", activeForm: "Reading config", status: "pending", source: "model" as const },
+      ] },
+      { name: "expanded with one step", viewMode: "expanded" as const, todos: [
+        { id: "c", content: "Task", activeForm: "Task", status: "pending", source: "model" as const },
+      ] },
+      { name: "expanded across status groups", viewMode: "expanded" as const, todos: [
+        { id: "d", content: "Done", activeForm: "Done", status: "completed", source: "model" as const },
+        { id: "e", content: "Active", activeForm: "Active", status: "in_progress", source: "model" as const },
+        { id: "f", content: "Next", activeForm: "Next", status: "pending", source: "model" as const },
+      ] },
+      { name: "expanded past the visible cap", viewMode: "expanded" as const, todos: Array.from({ length: 9 }, (_, index) => ({
+        id: `g${index}`, content: `Task ${index}`, activeForm: `Task ${index}`, status: "pending" as const, source: "model" as const,
+      })) },
+      { name: "no items", viewMode: "expanded" as const, todos: [] as TodoItem[] },
+    ];
+
+    for (const testCase of cases) {
+      const budget = getTodoPanelRows({ todos: testCase.todos }, testCase.viewMode);
+      const view = render(React.createElement(TodoPanelStatic, {
+        todos: testCase.todos, viewMode: testCase.viewMode, width: 100, now: 0,
+      }));
+      try {
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+        const lines = (view.lastFrame() ?? "").split("\n");
+        if (lines.at(-1) === "") lines.pop();
+        assert.equal(lines.length, budget, `${testCase.name}: budget must equal painted rows`);
+      } finally {
+        view.unmount();
+        view.cleanup();
+      }
+    }
   });
 });

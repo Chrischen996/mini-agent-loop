@@ -488,6 +488,30 @@ describe("completeChat errors", () => {
     }
   });
 
+  it("reports model-not-found errors with the requested model and no retry hint", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => jsonResponse({
+      error: {
+        code: "model_not_found",
+        message: "No available channel for model deepseek-v4.1-flash-1214",
+      },
+    }, 503)) as typeof fetch;
+    try {
+      await assert.rejects(
+        () => completeChat({ ...llm, model: "deepseek-v4.1-flash-1214" }, [{ role: "user", content: "hello" }]),
+        (error: unknown) => {
+          assert(error instanceof Error);
+          assert.equal(error.name, "LlmModelNotFoundError");
+          assert.match(error.message, /deepseek-v4\.1-flash-1214/);
+          assert.match(error.message, /check the gateway's \/models list/i);
+          return true;
+        },
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("reports network errors with a stable prefix", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => {

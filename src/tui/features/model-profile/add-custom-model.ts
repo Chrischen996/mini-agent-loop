@@ -1,5 +1,5 @@
 import { discoverCustomProviderModels } from "../../../custom-provider-discovery.ts";
-import { saveCustomProvider, type CustomProviderProtocol } from "../../../profile-store.ts";
+import { isValidCustomProviderId, saveCustomProvider, type CustomProviderProtocol } from "../../../profile-store.ts";
 import { ALL_THINKING_LEVELS, THINKING_EFFORT_LEVELS } from "../../../pi-ai/thinking-levels.ts";
 import type { ModelThinkingLevel, ThinkingLevel } from "../../../pi-ai/types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
@@ -10,6 +10,7 @@ export const INITIAL_CUSTOM_MODEL_SETUP: CustomModelSetupState = {
   baseUrl: "",
   apiKey: "",
   protocol: "openai-completions",
+  modelId: "",
   reasoning: false,
   reasoningLevels: [],
   thinkingLevel: "high",
@@ -87,17 +88,33 @@ export type CustomModelSaveResult = {
   levels: string[];
 };
 
+/** Accept the picker-style provider/model reference without duplicating its provider. */
+export function normalizeCustomModelId(provider: string, value: string): string {
+  const normalizedProvider = provider.trim().toLowerCase();
+  const trimmed = value.trim();
+  const prefix = `${normalizedProvider}/`;
+  return trimmed.toLowerCase().startsWith(prefix)
+    ? trimmed.slice(prefix.length)
+    : trimmed;
+}
+
 export async function saveDiscoveredCustomProvider(
   setup: CustomModelSetupState,
 ): Promise<CustomModelSaveResult> {
   const provider = setup.provider.trim().toLowerCase();
   const baseUrl = setup.baseUrl.trim().replace(/\/$/, "");
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(provider)) {
-    throw new Error("Provider id must contain only letters, numbers, '-' or '_'.");
+  if (!isValidCustomProviderId(provider)) {
+    throw new Error("Provider id must start with a letter and contain only lowercase letters, numbers, or '-'.");
   }
   if (!baseUrl) throw new Error("Base URL is required.");
 
-  const discovered = await discoverCustomProviderModels(baseUrl, setup.protocol, setup.apiKey.trim());
+  const manualModelId = normalizeCustomModelId(provider, setup.modelId);
+  if (manualModelId && /\s/.test(manualModelId)) {
+    throw new Error("Model id must not contain whitespace.");
+  }
+  const discovered = manualModelId
+    ? [{ id: manualModelId, name: manualModelId }]
+    : await discoverCustomProviderModels(baseUrl, setup.protocol, setup.apiKey.trim());
   if (discovered.length === 0) throw new Error("No models were discovered from the provider.");
   const levels = setup.reasoningLevels.length > 0 ? setup.reasoningLevels : [...THINKING_EFFORT_LEVELS];
   const defaultThinkingLevel = setup.thinkingLevel === "off" || levels.includes(setup.thinkingLevel as ThinkingLevel)

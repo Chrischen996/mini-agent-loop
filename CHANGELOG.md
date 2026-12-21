@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The reasoning step explains the `no` / `yes` / `all` / custom-list choices
   (e.g. `low,high,xhigh`), so the thinking levels a user enables are the ones
   the post-save Effort picker offers.
+- TUI model identity is now the qualified `provider/model` reference in the
+  status bar, header, model picker current marker, and `/context` lookup
+  (previously the bare model id, which never matched the picker's
+  `provider/id` keys). All `MODEL_CHANGED` dispatch sites and the initial
+  session state now carry the qualified reference.
 - Long-session TUI responsiveness fixes:
   - Opt-in worker-thread turn isolation (`MINI_AGENT_TUI_LOOP_WORKER=1`):
     the agent loop and provider streaming run off the Ink thread, while tools
@@ -147,6 +152,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record, so the card stayed `running`, `activeToolId` was never cleared, and
   the row kept showing `Running validate_workspace…` with an ever-growing
   elapsed time (for example `102m 55s`) after validation had finished.
+- `/specdev` clarification now guarantees the card contract even when the
+  planning model ignores the prompt: the card heading and recommended option
+  are normalized for spec questions, and one prose clarification response is
+  re-prompted once to emit the same question through `ask_user` instead of
+  falling back to a plain numbered list.
 - TUI supervisor: the packaged bin (`dist/tui-supervisor.js`) resolved its
   child entry with `dir.includes("/dist/")`, which never matches a directory
   that *is* `.../dist`. Every `mini-agent-loop` launch therefore spawned the

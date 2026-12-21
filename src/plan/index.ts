@@ -14,6 +14,7 @@ export type {
 export {
   createPlanDocument,
   documentToLegacyPlanFile,
+  isPlanInFlight,
   legacyPlanFileToDocument,
   planDocumentToSummary,
   statusToLegacyApproval,

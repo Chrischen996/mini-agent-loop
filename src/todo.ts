@@ -43,6 +43,17 @@ export type TodoItem = {
 
 export type TodoViewMode = "hidden" | "compact" | "expanded";
 
+/**
+ * Type guard for a persisted view mode.
+ *
+ * The value round-trips through a JSON session file, so a hand-edited or
+ * forward-written record can carry anything; anything unrecognized must fall
+ * back to the caller's default instead of throwing during a resume.
+ */
+export function isTodoViewMode(value: unknown): value is TodoViewMode {
+  return value === "hidden" || value === "compact" || value === "expanded";
+}
+
 export function normalizeTodoText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }

@@ -447,7 +447,7 @@ MINI_AGENT_MODELS='[{"provider":"company","id":"company-model-v1","baseUrl":"htt
 
 HTTP 服务器无需编辑环境变量即可持久化同样的设置：`POST/PUT /api/model-providers` 保存提供商 ID、base URL、API 密钥、协议以及模型列表，`POST /api/model-providers/discover` 读取提供商的 `/models` 端点。支持的协议有 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。配置存储在 `MINI_AGENT_MODEL_CONFIG`（或 `~/.mini-agent/models.json`）中，权限仅限所有者；服务器 API 从不返回 API 密钥。请使用服务的 API base URL，不带 `/chat/completions`、`/responses` 或 `/messages`。OpenAI 协议会保留配置的前缀（服务需要时包含 `/v1`）。Anthropic 接受带或不带尾部 `/v1` 的 base URL。
 
-在 Ink TUI 中，打开 `/model`，在 **All models** 顶部选择 **Add custom model**，依次输入 provider id、Base URL、API Key、协议（直接回车为 OpenAI Chat Completions，也可以输入 `responses` 或 `anthropic`）、reasoning 等级（`yes`/`all` 或自定义列表如 `low,high,xhigh`）、默认思考等级，以及可选的**显示名称**（直接回车保留 provider id）。TUI 会自动调用 `/models`，把发现到的模型保存到该 provider 下并开放所选的思考等级；配置后的模型会以 `provider/model` 限定引用显示在模型选择器中，若填写了显示名称，状态栏与头部会显示该自定义名称。保存成功的提示会指明用 **/effort** 或 `Ctrl+R` 切换当前思考等级（off + 已开放的等级）。
+在 Ink TUI 中，打开 `/model`，在 **All models** 顶部选择 **Add custom model**，依次输入 provider id、Base URL、API Key、协议（直接回车为 OpenAI Chat Completions，也可以输入 `responses` 或 `anthropic`）、可选的 model id（直接回车从 `/models` 自动发现）、reasoning 等级（`yes`/`all` 或自定义列表如 `low,high,xhigh`）、默认思考等级，以及可选的**显示名称**（直接回车保留 provider id）。不填写 model id 时 TUI 会调用 `/models` 并保存发现的全部模型；填写后会跳过发现接口，适用于没有 `/models` 的网关。模型会保存到该 provider 下并开放所选的思考等级，随后在 All models 中以 `provider/model` 限定引用显示；若填写了显示名称，状态栏与头部会显示该自定义名称。保存成功的提示会指明用 **/effort** 或 `Ctrl+R` 切换当前思考等级（off + 已开放的等级）。
 
 对于自定义推理模型，勾选 **Enable thinking** 并选择 **Default thinking level**。常见设置会自动填充；DeepSeek 的 URL 和模型 id 使用 DeepSeek 的思考格式。在对话的 **Effort** 菜单中更改当前级别。
 

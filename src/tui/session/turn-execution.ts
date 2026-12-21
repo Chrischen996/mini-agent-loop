@@ -48,6 +48,13 @@ import { defaultSkillRegistry } from "../../skills/index.ts";
 import { formatLlmTimeoutMessage } from "../turn-messages.ts";
 import type { TurnEventBuffer } from "../stream-buffer.ts";
 import type { ImageAttachment, TuiAction, TuiState } from "../state.ts";
+import { isAskUserToolName } from "../../communication/ask-user.ts";
+import { assistantContentAsString, lastAssistantMessage } from "../messages-utils.ts";
+import {
+  decorateSpecClarificationQuestion,
+  shouldRetrySpecClarification,
+  SPEC_CLARIFICATION_RETRY_PROMPT,
+} from "../../requirement/spec.ts";
 import type { RuntimeExecutionContext } from "../../runtime/policy-types.ts";
 import type { SessionManager } from "../../session-manager.ts";
 import type { SubagentTaskRegistry } from "../../subagent/task-registry.ts";
@@ -244,8 +251,10 @@ export async function runSessionTurn(
   });
 
   const streamBuffer = streamBufferRef.current!;
-  const runId = streamBuffer.start();
+  let runId = streamBuffer.start();
   let autoContinueCount = 0;
+  let specClarificationRetried = false;
+  let lastTerminalEvent: LoopEvent["type"] | undefined;
   let currentUserText = planTurnOverride
     ? prompt
     : prompt.replace(/@\S+/g, "").replace(/\s{2,}/g, " ").trim();
@@ -259,6 +268,15 @@ export async function runSessionTurn(
   let turnErrorMessage: string | undefined;
 
   const onLoopEvent = (event: LoopEvent) => {
+    if (
+      event.type === "done"
+      || event.type === "aborted"
+      || event.type === "error"
+      || event.type === "max_turns"
+      || event.type === "run_stopped"
+    ) {
+      lastTerminalEvent = event.type;
+    }
     if (event.type === "tool_start" && SEND_NOW_WAIT_TOOLS.has(event.call.name)) {
       sendNowWaitToolIdsRef.current.add(event.call.id);
       setSendableWaitWaiting(true);
@@ -291,7 +309,14 @@ export async function runSessionTurn(
       // user to run /bg-tasks first.
       void refreshBgTaskCount();
     }
-    streamBuffer.handle(runId, event);
+    // SPEC MODE requires clarification through the ask_user card. Make the
+    // heading and recommendation deterministic even when the model omits the
+    // optional metadata, so the TUI never falls back to a generic "Question"
+    // card or an unmarked option list.
+    const projectedEvent = event.type === "user_question" && planCaptureRef.current?.kind === "spec"
+      ? decorateSpecClarificationQuestion(event)
+      : event;
+    streamBuffer.handle(runId, projectedEvent);
   };
 
   // Checkpoint persistence queue (TUI perf fix): checkpoint writes used to
@@ -430,6 +455,7 @@ export async function runSessionTurn(
     // Auto-continue loop: re-invoke runAgentTurn when maxTurns is exceeded.
     while (true) {
       try {
+        lastTerminalEvent = undefined;
         const turnOptions = {
           llm: { ...turnLlm, sessionId: conversationId },
           tools: turnTools,
@@ -481,6 +507,28 @@ export async function runSessionTurn(
             getPendingUserMessages,
           })
           : await runAgentTurn(historyRef.current, currentUserText, turnOptions);
+        const lastAssistant = lastAssistantMessage(historyRef.current);
+        const askedWithCard = lastAssistant?.role === "assistant"
+          && lastAssistant.toolCalls?.some((call) => isAskUserToolName(call.name)) === true;
+        const assistantText = assistantContentAsString(lastAssistant);
+        if (
+          planCaptureRef.current?.kind === "spec"
+          && lastTerminalEvent === "done"
+          && shouldRetrySpecClarification(assistantText, askedWithCard, specClarificationRetried)
+        ) {
+          // The model ignored the card instruction and wrote a prose question.
+          // Re-prompt it once to emit the same clarification through ask_user;
+          // otherwise the user would be forced back to retyping the whole
+          // requirement. Start a fresh stream run because the loop already
+          // emitted `done` and finished the previous run.
+          specClarificationRetried = true;
+          currentUserText = SPEC_CLARIFICATION_RETRY_PROMPT;
+          currentUserContent = currentUserText;
+          runId = streamBuffer.start();
+          dispatch({ type: "AUTO_CONTINUE", count: autoContinueCount, max: MAX_AUTO_CONTINUES });
+          dispatch({ type: "SET_STATUS", status: "Formatting clarification as a card…" });
+          continue;
+        }
         streamBuffer.finish(runId);
         turnSucceeded = true;
         break;

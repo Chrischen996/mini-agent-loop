@@ -60,6 +60,7 @@ export type UseCommandCascadeContextOptions = {
   execCaptureRef: MutableRefObject<{ mode: "run" | "retry" } | null>;
   diffFilesRef: MutableRefObject<string[]>;
   foregroundCommandRunningRef: MutableRefObject<boolean>;
+  specdevSelectionRef: MutableRefObject<{ useSubagents?: boolean; modelConfirmed?: boolean; planId?: string; revision?: number } | undefined>;
   resizeRefreshRef: MutableRefObject<number>;
   sessionManagerRef: MutableRefObject<SessionManager | null>;
   acModeRef: MutableRefObject<AcMode>;
@@ -84,6 +85,15 @@ export type UseCommandCascadeContextOptions = {
   addPendingImageRef: (image: ImageAttachment) => boolean;
   handlePasteImageRef: () => Promise<boolean>;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  runSpecAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: import("../../permissions.ts").PermissionMode) => Promise<string>;
+  /** P1-4 host verification executor for /specdev (optional; preview/tests omit it). */
+  runSpecVerification?: (options: {
+    cwd: string;
+    permissionMode: import("../../permissions.ts").PermissionMode;
+    signal?: AbortSignal;
+  }) => Promise<import("../../requirement/verification.ts").VerificationReport>;
+  /** P1-4 session cancel signal, forwarded to the host verification process tree. */
+  getSpecAbortSignal?: () => AbortSignal;
   /** Live tool set for `/bg`, bound to the current model. */
   getToolsForModel: () => Tool[];
   getConversationId: () => string;
@@ -115,12 +125,12 @@ export function useCommandCascadeContext(
     llm, llmRef, historyRef, activeTodosRef, localRoleLlmConfigsRef,
     pendingImagesRef, skillNamesRef, thinkingPolicyModeRef, sessionProvenanceRef,
     workspaceSnapshotRef, planCaptureRef, execCaptureRef, diffFilesRef, foregroundCommandRunningRef,
-    resizeRefreshRef, sessionManagerRef, acModeRef, modelPickerSectionRef,
+    specdevSelectionRef, resizeRefreshRef, sessionManagerRef, acModeRef, modelPickerSectionRef,
     allToolsRef, mcpStatuses, mcpTools, setMcpDetails, setMcpDetailsScroll,
     modelContextWindows, systemPromptContext, getBgManager, getPermissionManager,
     getSessionManager, refreshBgTaskCount, persistSessionSnapshot, resumeSession,
     importForeign, copyResolvedText, addPendingImageRef, handlePasteImageRef,
-    runDirectToolRef, getToolsForModel, getConversationId, runTodosCommand,
+    runDirectToolRef, runSpecAgentTask, runSpecVerification, getSpecAbortSignal, getToolsForModel, getConversationId, runTodosCommand,
     selectModelRef, openProfileListRef, openModelPicker, openEffortPicker, startAddCustomModel,
     handleEffortConfirm, setSkillNames, setConversationId, setAcMode, setAcIndex,
     setBgPanelOpen, setTasksPaneOpen, setThemeDialogOpen, setDiffFileCandidates,
@@ -152,6 +162,7 @@ export function useCommandCascadeContext(
     execCaptureRef,
     diffFilesRef,
     foregroundCommandRunningRef,
+    specdevSelectionRef,
     resizeRefreshRef,
     sessionManagerRef,
     acModeRef,
@@ -177,6 +188,9 @@ export function useCommandCascadeContext(
     addPendingImageRef,
     handlePasteImageRef,
     runDirectToolRef,
+    ...(runSpecAgentTask ? { runSpecAgentTask } : {}),
+    ...(runSpecVerification ? { runSpecVerification } : {}),
+    ...(getSpecAbortSignal ? { getSpecAbortSignal } : {}),
     // /bg <task>: the launch logic lives in background-task-launch.ts; this
     // only binds the live model's tool set and the wake's session id.
     launchBackgroundTask: (task: string) => launchBackgroundResearchTask(task, {

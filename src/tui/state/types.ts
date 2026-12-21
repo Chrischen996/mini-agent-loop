@@ -270,6 +270,8 @@ export type TuiAction =
       currentPlan?: ExecutionPlan;
       todos?: TodoItem[];
       todoRevision?: number;
+      /** Saved panel view mode; absent when the record predates the field. */
+      todoViewMode?: TodoViewMode;
       /** Unanswered model mode request that survived the restart. */
       pendingModeRequest?: PendingModeRequestState;
       /** Unanswered model question that survived the restart (persisted shape). */
@@ -290,6 +292,7 @@ export type TuiAction =
   | { type: "APPROVE_PLAN"; planId: string }
   | { type: "REJECT_PLAN"; planId: string; reason?: string }
   | { type: "SET_TODO_PLAN"; plan?: PlanDocument }
+  | { type: "REFRESH_TODO_PLAN"; plan?: PlanDocument }
   | { type: "SET_TODO_ITEMS"; todos: TodoItem[]; revision: number }
   | { type: "CLEAR_TODO_ITEMS" }
   | { type: "SET_TODO_VIEW_MODE"; mode: TodoViewMode }

@@ -250,6 +250,7 @@ describe("TUI input utils", () => {
     assert.equal(shouldAcceptAutocompleteOnEnter("session-list" as AcMode), true);
     assert.equal(shouldAcceptAutocompleteOnEnter(null as unknown as AcMode), false);
     assert.equal(shouldAcceptAutocompleteOnEnter("model-setup" as AcMode), false);
+    assert.equal(shouldAcceptAutocompleteOnEnter("custom-model-setup" as AcMode), false);
     assert.equal(shouldAcceptAutocompleteOnEnter("profile-list" as AcMode), false);
     assert.equal(shouldAcceptAutocompleteOnEnter("profile-name" as AcMode), false);
   });

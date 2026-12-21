@@ -536,6 +536,10 @@ export async function handlePlanAndModelCommands(
     getPermissionManager,
     persistSessionSnapshot,
     runDirectToolRef,
+    runSpecAgentTask,
+    runSpecVerification,
+    getSpecAbortSignal,
+    specdevSelectionRef,
     openProfileListRef,
     openModelPicker,
     openEffortPicker,
@@ -574,7 +578,13 @@ export async function handlePlanAndModelCommands(
       },
     };
   }
-  const specdevConfirmed = /^\/specdev-confirm$/i.test(trimmed);
+  if (/^\/specdev-cancel$/i.test(trimmed)) {
+    ctx.specdevSelectionRef.current = undefined;
+    setInput("");
+    return { handled: { handled: true }, planTurnOverride: null };
+  }
+  const specdevConfirmMatch = trimmed.match(/^\/specdev-confirm(?:\s+(direct|subagent|model))?$/i);
+  const specdevConfirmed = specdevConfirmMatch !== null;
   if (requirementCommand?.kind === "execute" || specdevConfirmed) {
     if (ctx.foregroundCommandRunningRef.current) {
       setInput("");
@@ -584,17 +594,51 @@ export async function handlePlanAndModelCommands(
       };
     }
     setInput("");
-    // Fresh run or gap continuation is a property of the saved state.
+    let acquired = false;
     try {
-      let current = null;
-      try {
-        current = await loadPlanDocument(ctx.cwd);
-      } catch {
-        current = null;
+      const current = await loadPlanDocument(ctx.cwd).catch(() => null);
+      const selection = ctx.specdevSelectionRef.current;
+      const mode = specdevConfirmMatch?.[1]?.toLowerCase();
+
+      if (selection?.planId && current && (selection.planId !== current.id || selection.revision !== (current.revision ?? 0))) {
+        ctx.specdevSelectionRef.current = undefined;
+        dispatch({ type: "ADD_NOTICE", title: "Spec changed", text: "The saved spec changed while awaiting your choice. Review and approve it, then run /specdev again." });
+        return { handled: { handled: true }, planTurnOverride: null };
       }
-      const phase = current?.requirement?.phase;
-      if (!specdevConfirmed) {
-        ctx.foregroundCommandRunningRef.current = true;
+
+      if (mode === "direct" || mode === "subagent") {
+        ctx.specdevSelectionRef.current = {
+          useSubagents: mode === "subagent",
+          modelConfirmed: mode === "direct",
+          ...(current ? { planId: current.id, revision: current.revision ?? 0 } : {}),
+        };
+      } else if (mode === "model" && selection?.useSubagents) {
+        selection.modelConfirmed = true;
+      }
+
+      const activeSelection = ctx.specdevSelectionRef.current;
+      if (specdevConfirmed && !activeSelection && current) {
+        ctx.specdevSelectionRef.current = { planId: current.id, revision: current.revision ?? 0 };
+      }
+      const selectionAfterModel = ctx.specdevSelectionRef.current;
+      if (!specdevConfirmed || !selectionAfterModel || selectionAfterModel.useSubagents === undefined) {
+        ctx.specdevSelectionRef.current = {
+          ...(current ? { planId: current.id, revision: current.revision ?? 0 } : {}),
+        };
+        dispatch({
+          type: "LOOP_EVENT",
+          event: {
+            type: "user_question",
+            question: "How should /specdev run this approved spec?",
+            options: ["Run directly with the current session model", "Use coder and reviewer subagents", "Cancel /specdev"],
+            actions: ["/specdev-confirm direct\n/specdev-confirm", "/specdev-confirm subagent", "/specdev-cancel"],
+            reason: "Choose whether this run should delegate to subagents.",
+          },
+        });
+        return { handled: { handled: true }, planTurnOverride: null };
+      }
+
+      if (selectionAfterModel?.useSubagents && !selectionAfterModel.modelConfirmed) {
         let profileNames: string[] = [];
         try {
           const profiles = await loadProfileStore();
@@ -604,27 +648,33 @@ export async function handlePlanAndModelCommands(
         }
         const options = profileNames.map((name) => `Use saved model: ${name}`);
         options.push("Configure a new dedicated coder model (Base URL, API key, thinking level)");
-        if (localRoleLlmConfigsRef.current.coder) {
-          options.push("Continue with the already bound coder model");
-        }
+        if (localRoleLlmConfigsRef.current.coder) options.push(`Continue with bound coder: ${localRoleLlmConfigsRef.current.coder.provider}/${localRoleLlmConfigsRef.current.coder.model}`);
         options.push("Cancel /specdev");
-        const actions = profileNames.map((name) => `/model-role coder ${name}\n/specdev-confirm`);
+        const actions = profileNames.map((name) => `/model-role coder ${name}\n/specdev-confirm model`);
         actions.push("/specdev-model ");
-        if (localRoleLlmConfigsRef.current.coder) actions.push("/specdev-confirm");
-        actions.push("");
+        if (localRoleLlmConfigsRef.current.coder) actions.push("/specdev-confirm model");
+        actions.push("/specdev-cancel");
         dispatch({
           type: "LOOP_EVENT",
           event: {
             type: "user_question",
-            question: "Which development subagent model should /specdev use?",
+            question: "Which coder model should the /specdev subagents use?",
             options,
             actions,
-            reason: "Select a coder subagent model before executing the approved spec.",
+            reason: "Choose or configure the coder model before execution.",
           },
         });
         return { handled: { handled: true }, planTurnOverride: null };
       }
+
+      if (!specdevConfirmed || mode === "direct" || mode === "subagent") {
+        return { handled: { handled: true }, planTurnOverride: null };
+      }
+      if (ctx.foregroundCommandRunningRef.current) {
+        return { handled: { handled: true, ownsForegroundCommand: true }, planTurnOverride: null };
+      }
       ctx.foregroundCommandRunningRef.current = true;
+      acquired = true;
       const execDeps = {
         cwd: ctx.cwd,
         dispatch,
@@ -633,15 +683,25 @@ export async function handlePlanAndModelCommands(
         localRoleLlmConfigsRef,
         getPermissionManager,
         runDirectToolRef,
+        ...(runSpecAgentTask ? { runAgentTask: runSpecAgentTask } : {}),
+        currentModel: llmRef.current,
         persistSessionSnapshot,
+        ...(runSpecVerification
+          ? { runHostVerification: (opts: { cwd: string; permissionMode: import("../../permissions.ts").PermissionMode; signal?: AbortSignal }) => runSpecVerification(opts) }
+          : {}),
+        ...(getSpecAbortSignal ? { abortSignal: getSpecAbortSignal() } : {}),
       };
-      if (phase === "gap-report") {
-        await runSpecContinueCommand(execDeps);
+      const runOptions = { useSubagents: selectionAfterModel?.useSubagents === true };
+      if (current?.requirement?.phase === "gap-report") {
+        await runSpecContinueCommand(execDeps, runOptions);
       } else {
-        await runSpecCommand(execDeps);
+        await runSpecCommand(execDeps, runOptions);
       }
     } finally {
-      ctx.foregroundCommandRunningRef.current = false;
+      if (acquired) {
+        ctx.foregroundCommandRunningRef.current = false;
+        ctx.specdevSelectionRef.current = undefined;
+      }
     }
     return { handled: { handled: true }, planTurnOverride: null };
   }

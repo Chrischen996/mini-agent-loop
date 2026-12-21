@@ -10,7 +10,8 @@ import type { ModelThinkingLevel } from "./pi-ai/types.ts";
 import type { ThinkingMode } from "./thinking-policy.ts";
 import type { SessionPhase, ExecutionPlan } from "./plan/types.ts";
 import type { AskUserQuestion } from "./communication/ask-user.ts";
-import type { TodoItem, TodoStatus } from "./todo.ts";
+import { isTodoViewMode } from "./todo.ts";
+import type { TodoItem, TodoStatus, TodoViewMode } from "./todo.ts";
 import type { AgentRunPolicy } from "./loop.ts";
 import type { LlmConfig } from "./llm/config.ts";
 
@@ -80,6 +81,8 @@ type SessionCreatedEvent = {
   currentPlan?: ExecutionPlan;
   todos?: PersistedTodoItem[];
   todoVersion?: number;
+  /** Todo panel view mode chosen with `/tasks`; restored on resume. */
+  todoViewMode?: TodoViewMode;
   parentSessionId?: string;
   forkedFromMessage?: number;
   forkedFromMessageId?: string;
@@ -111,6 +114,8 @@ type SessionSnapshotEvent = {
   messages: AgentMessage[];
   todos?: PersistedTodoItem[];
   todoVersion?: number;
+  /** Todo panel view mode chosen with `/tasks`; restored on resume. */
+  todoViewMode?: TodoViewMode;
   runState?: WebRunState | null;
   parentSessionId?: string;
   forkedFromMessage?: number;
@@ -183,6 +188,8 @@ export type PersistedSession = {
   messages: AgentMessage[];
   todos?: PersistedTodoItem[];
   todoVersion?: number;
+  /** Todo panel view mode chosen with `/tasks`; restored on resume. */
+  todoViewMode?: TodoViewMode;
   runState?: WebRunState | null;
   parentSessionId?: string;
   forkedFromMessage?: number;
@@ -628,6 +635,7 @@ export class SessionStore {
       currentPlan: session.currentPlan,
       todos: session.todos,
       todoVersion: session.todoVersion,
+      todoViewMode: session.todoViewMode,
       parentSessionId: session.parentSessionId,
       forkedFromMessage: session.forkedFromMessage,
       forkedFromMessageId: session.forkedFromMessageId,
@@ -737,6 +745,7 @@ export class SessionStore {
       messages: session.messages,
       todos: session.todos,
       todoVersion: session.todoVersion,
+      todoViewMode: session.todoViewMode,
       runState: session.runState ?? null,
       parentSessionId: session.parentSessionId,
       forkedFromMessage: session.forkedFromMessage,
@@ -799,6 +808,11 @@ export class SessionStore {
       messages,
       todos: parsed.todos ?? current?.todos ?? [],
       todoVersion: parsed.todoVersion ?? current?.todoVersion ?? 0,
+      // Unknown/missing values keep the previous record instead of throwing,
+      // so restoring a session written before the field existed is a no-op.
+      todoViewMode: isTodoViewMode(parsed.todoViewMode)
+        ? parsed.todoViewMode
+        : isTodoViewMode(current?.todoViewMode) ? current.todoViewMode : undefined,
       runState: parsed.runState === null ? undefined : (parsed.runState ?? current?.runState),
       parentSessionId: parsed.parentSessionId ?? current?.parentSessionId,
       forkedFromMessage: parsed.forkedFromMessage ?? current?.forkedFromMessage,

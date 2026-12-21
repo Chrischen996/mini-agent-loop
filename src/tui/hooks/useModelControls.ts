@@ -72,7 +72,7 @@ export function useModelControls(options: UseModelControlsOptions) {
       localRoleLlmConfigsRef.current = { ...localRoleLlmConfigsRef.current, [role]: config };
     },
     submitSpecdev: () => {
-      void submitRef.current("/specdev-confirm").catch(() => undefined);
+      void submitRef.current("/specdev-confirm model").catch(() => undefined);
     },
     persistSession: persistSessionSnapshot,
   }), [
@@ -111,8 +111,11 @@ export function useModelControls(options: UseModelControlsOptions) {
   // Awaitable so callers (e.g. the add-custom-model save chain) can reopen
   // the picker in the Configured models section only after activation has
   // finished clearing the overlay state.
-  const activateConfiguredProfileRef = useCallback(async (profileName: string) => {
-    await activateSavedModelProfile(profileName, wiring).catch(reportActivationFailure);
+  const activateConfiguredProfileRef = useCallback(async (
+    profileName: string,
+    afterActivation?: () => void,
+  ) => {
+    await activateSavedModelProfile(profileName, wiring, afterActivation).catch(reportActivationFailure);
   }, [wiring, reportActivationFailure]);
 
   // Match Codex's direct effort controls: the active model stays fixed and

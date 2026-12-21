@@ -30,11 +30,11 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
   const options = question.options ?? [];
   const { start, end } = askUserOptionRows(options, question.cursor);
   return (
-    <CardFrame borderColor={C.assistant} width={width}>
+    <CardFrame borderColor={C.running} width={width}>
       <Box gap={1} minWidth={0}>
-        <Text color={C.assistant} bold wrap="truncate-end">{question.title ?? "? Question"}</Text>
+        <Text color={C.running} bold wrap="truncate-end">? {question.title ?? "Question"}</Text>
       </Box>
-      <Text color={C.assistant} wrap="truncate-end">{question.question}</Text>
+      <Text color={C.assistant} bold wrap="truncate-end">{question.question}</Text>
       {options.length > 0 ? (
         <Box flexDirection="column">
           {options.slice(start, end).map((option, offset) => {
@@ -43,7 +43,8 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
             return (
               <Text
                 key={`${index}-${option}`}
-                color={active ? C.running : C.assistant}
+                color={C.assistant}
+                backgroundColor={active ? C.selection : undefined}
                 bold={active}
                 wrap="truncate-end"
               >
@@ -59,7 +60,8 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
             );
           })}
           <Text
-            color={question.cursor === options.length ? C.running : C.assistant}
+            color={C.assistant}
+            backgroundColor={question.cursor === options.length ? C.selection : undefined}
             bold={question.cursor === options.length}
             wrap="truncate-end"
           >

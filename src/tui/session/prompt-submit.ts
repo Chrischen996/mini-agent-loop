@@ -58,6 +58,13 @@ export type PromptSubmitDecision =
 export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecision {
   const { value, acMode, acIndex, modelPickerSection } = state;
 
+  // The custom-model wizard owns Enter for every form field. Its previous
+  // model-picker candidates can still be present while React switches modes,
+  // so never let those stale rows turn a form submission into a model select.
+  if (acMode === "custom-model-setup") {
+    return { kind: "submit", value, recordHistory: false };
+  }
+
   if (acMode === "session-list") {
     // Enter resumes the highlighted saved session (same target as Tab). While
     // the list is still loading — or empty — Enter is a no-op so a stale
@@ -85,6 +92,14 @@ export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecis
       if (profile) return { kind: "activate-profile", name: profile.name };
       // Empty query on the configured side: stay in the picker.
       if (!value.trim()) return { kind: "ignore" };
+    }
+    // Treat the qualified sentinel as a wizard command before exact-model
+    // routing. This prevents `custom/add-custom-model` from opening the
+    // generic Configure model form when it arrives through a completed or
+    // persisted picker value.
+    const typedModelReference = value.trim().replace(/^\/model\s*/i, "");
+    if ((acMode === "model" || acMode === "model-picker") && isAddCustomModelRow(typedModelReference)) {
+      return { kind: "add-custom-model" };
     }
     if ((acMode === "model" || acMode === "model-picker") && shouldSubmitTypedModelCommand(value)) {
       // The picker holds the bare query; restore the command so Enter switches

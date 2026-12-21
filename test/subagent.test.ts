@@ -1003,6 +1003,65 @@ describe("createSubagentTool", () => {
       assert.equal(capturedConfig?.apiKey, "test-key");
     });
 
+    it("keeps a private parent gateway when an explicit model reference names the active model", async () => {
+      const parentLlm = makeLlmConfig({
+        apiKey: "profile-secret",
+        baseUrl: "https://private-gateway.example/v1",
+        model: "gpt-6.1-sol",
+        provider: "openai",
+      });
+      const captured: Array<{ provider: string; model: string; baseUrl: string; apiKey: string }> = [];
+      const tool = createSubagentTool({
+        parentLlm,
+        parentTools: [],
+        chat: async (config) => {
+          captured.push({
+            provider: config.provider,
+            model: config.model,
+            baseUrl: config.baseUrl,
+            apiKey: config.apiKey,
+          });
+          return { role: "assistant", content: "done" };
+        },
+      });
+
+      for (const model of ["gpt-6.1-sol", "openai/gpt-6.1-sol"]) {
+        const result = await tool.execute({ task: "same model", model });
+        assert.equal(result.isError, undefined);
+      }
+
+      assert.equal(captured.length, 2);
+      assert.ok(captured.every((config) => config.provider === "openai"));
+      assert.ok(captured.every((config) => config.model === "gpt-6.1-sol"));
+      assert.ok(captured.every((config) => config.baseUrl === "https://private-gateway.example/v1"));
+      assert.ok(captured.every((config) => config.apiKey === "profile-secret"));
+    });
+
+    it("still switches to the catalog endpoint when an explicit model selects another provider", async () => {
+      const parentLlm = makeLlmConfig({
+        apiKey: "profile-secret",
+        baseUrl: "https://private-gateway.example/v1",
+        model: "gpt-6.1-sol",
+        provider: "openai",
+      });
+      let capturedConfig: import("../src/llm/index.ts").LlmConfig | undefined;
+      const tool = createSubagentTool({
+        parentLlm,
+        parentTools: [],
+        chat: async (config) => {
+          capturedConfig = config;
+          return { role: "assistant", content: "done" };
+        },
+      });
+
+      const result = await tool.execute({ task: "switch provider", model: "anthropic/claude-sonnet-4-6" });
+
+      assert.equal(result.isError, undefined);
+      assert.equal(capturedConfig?.provider, "anthropic");
+      assert.equal(capturedConfig?.baseUrl, "https://api.anthropic.com");
+      assert.notEqual(capturedConfig?.apiKey, "profile-secret");
+    });
+
     it("prefers a session role LLM config over profile and global role bindings", async () => {
       const sessionLlm = makeLlmConfig({ apiKey: "session-role-key", baseUrl: "https://session.example/v1", model: "gpt-4o-mini" });
       const globalLlm = makeLlmConfig({ apiKey: "global-role-key", baseUrl: "https://global.example/v1", model: "gpt-4o-mini" });
@@ -1128,6 +1187,36 @@ describe("createSubagentTool", () => {
 
       assert.deepEqual(captured.map((entry) => entry.model), ["faux", "second-model"]);
       assert.deepEqual(events.filter((event) => event.type === "subagent_start").map((event) => event.runtime.thinkingMode), ["fixed", "adaptive"]);
+    });
+
+    it("keeps a custom gateway config when the qualified model id contains slashes", async () => {
+      const gatewayLlm = {
+        ...dummyLlm,
+        provider: "team",
+        model: "vendor/private-model",
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "gateway-key",
+      };
+      let capturedConfig: typeof gatewayLlm | undefined;
+      const tool = createSubagentTool({
+        parentLlm: gatewayLlm,
+        parentTools: [],
+        chat: async (config) => {
+          capturedConfig = config;
+          return { role: "assistant", content: "ok" };
+        },
+      });
+
+      const result = await tool.execute({
+        task: "repeat the current model",
+        model: "team/vendor/private-model",
+      });
+
+      assert.equal(result.isError, undefined);
+      assert.equal(capturedConfig?.provider, "team");
+      assert.equal(capturedConfig?.model, "vendor/private-model");
+      assert.equal(capturedConfig?.baseUrl, "https://gateway.example/v1");
+      assert.equal(capturedConfig?.apiKey, "gateway-key");
     });
 
     it("inherits parent skill names when the child does not override them", async () => {

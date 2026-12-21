@@ -26,10 +26,11 @@ model control:
   a single conversation with `/model-role`, with full connections persisted in
   session snapshots and restored on resume.
 - **Requirement spec loop** — `/specdev <requirement>` clarifies a requirement
-  into saved acceptance criteria, and a bare `/specdev` implements it with the
-  bound coder model, reviewing every criterion with a read-only reviewer before
-  reporting the verdict back into the session. `/specdev-model` configures a
-  dedicated coder with its Base URL, API key, and thinking level.
+  into saved acceptance criteria. A bare `/specdev` asks whether to use coder and
+  reviewer subagents or the current session model, then asks for the coder model
+  when delegation is selected. Every criterion is reviewed before the verdict is
+  reported back into the session. `/specdev-model` configures a dedicated coder
+  with its Base URL, API key, and thinking level.
 
 See [Persistent thread goals](#persistent-thread-goals),
 [Terminal TUI](#terminal-tui), and [Configuration](#configuration) for details.
@@ -672,12 +673,15 @@ trailing `/v1`.
 In the Ink TUI, choose **Add custom model** at the top of the **All models**
 section of `/model` and enter the provider id, base URL, API key, protocol
 (`Enter` for OpenAI Chat Completions, or type `responses` / `anthropic`),
+an optional model id (`Enter` discovers models from `/models`),
 the reasoning levels (a `yes`/`all` default or a custom list such as
 `low,high,xhigh`), its default thinking level, and an optional **display name**
 (`Enter` keeps the provider id). The TUI calls
-`/models` automatically, saves every discovered model under that provider with
-the enabled thinking-level range, and returns to the picker with the new entries
-selectable. The configured model then shows in the model picker as the qualified
+`/models` automatically when no model id is entered. A supplied model id skips
+discovery, which supports gateways that do not expose `/models`. The selected
+model or every discovered model is saved under that provider with the enabled
+thinking-level range, and the picker reopens with the new entries selectable.
+The configured model then shows in the model picker as the qualified
 `provider/model` reference; when a display name was entered, the status bar and
 header use that friendly name. After a reasoning model is saved,
 the success notice points to **/effort** or `Ctrl+R` to switch the active
@@ -1330,22 +1334,20 @@ text after `/specdev` is treated as the requirement. The old `/spec`,
    a card continues the same clarification instead of requiring the requirement
    to be retyped. If the model answers in prose with no acceptance criteria,
    nothing is saved and the notice explains what a spec still needs.
-2. **Bare `/specdev`** always opens a model-choice question first, before any
-   spec or approval check. The choices list saved profiles, configuring a new dedicated
-   coder, continuing with an already bound coder, and cancelling. Choosing a new
-   model opens `/specdev-model <provider/model> [base-url] [api-key]`: the TUI
-   asks for the Base URL, API key and thinking level, binds the result to the
-   `coder` role without switching the planning model, and resumes the confirmed
-   run automatically. It refuses to start a fresh run when the saved plan is
-   still pending or rejected, and it refuses to execute without a coder model;
-   the executor never falls back to the planning model. Each round runs the
-   `coder` sub-agent under `bypass`
-   permissions and the read-only `reviewer` sub-agent under `plan` permissions;
-   the previous permission mode is restored in a `finally`, on success, failure
-   and cancellation alike. With default `maxRounds = 2`, a failing round retries
-   with only the unmet criteria before reporting the remaining gap. A gap
-   continuation resumes automatically from the saved state, but never starts a
-   round beyond `maxRounds`.
+2. **Bare `/specdev`** first asks whether to run directly with the current session
+   model or to use coder and reviewer subagents; cancelling or dismissing the card
+   starts nothing. When subagents are selected, a second card asks for a saved
+   coder model, the already bound coder, or a new dedicated model. Choosing a new
+   model opens `/specdev-model <provider/model> [base-url] [api-key]`: the TUI asks
+   for the Base URL, API key and thinking level, binds the result to the `coder`
+   role without switching the planning model, and resumes the same run. Direct
+   mode uses the current session model for the coder phase and a read-only direct
+   reviewer phase without calling the `subagent` tool. Subagent mode refuses to
+   execute without a coder model and never falls back to the planning model. The
+   previous permission mode is restored in a `finally`, on success, failure and
+   cancellation alike. With default `maxRounds = 2`, a failing round retries with
+   only the unmet criteria before reporting the remaining gap. A gap continuation
+   uses the same execution choice and model confirmation flow.
 3. **Verdict write-back**: the per-criterion PASS/FAIL list (with the
    reviewer's evidence) is appended to the main session history as a
    model-visible event, so the planning model sees what was verified. Gap

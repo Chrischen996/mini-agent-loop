@@ -228,6 +228,7 @@ export async function commitModelSetup(
 export async function activateSavedModelProfile(
   profileName: string,
   deps: ProfileManagerDeps,
+  afterActivation?: () => void,
 ): Promise<void> {
   const { llm, setLlm, setModelSetup, setAcMode, setInput, dispatch, historyRef } = deps;
 
@@ -246,10 +247,11 @@ export async function activateSavedModelProfile(
       sourceCapabilities: llm.capabilities,
     });
   }
-  await deps.persistSession?.(historyRef.current, newLlm);
   setModelSetup(undefined);
   setAcMode(null);
   setInput("");
+  afterActivation?.();
+  await deps.persistSession?.(historyRef.current, newLlm);
 }
 
 /** Open all profiles or a filtered set in the profile picker. */

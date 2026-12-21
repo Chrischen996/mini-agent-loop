@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -9,10 +9,12 @@ import {
   missingCoderModelNotice,
   missingSpecNotice,
   parseRequirementCommand,
+  persistRequirementState,
+  persistRequirementStateStrict,
   runSpecCommand,
   specNotApprovedNotice,
   specContinueNotReadyNotice,
-  specRoundBudgetExhaustedNotice,
+  specRepairBudgetExhaustedNotice,
   specNotSavedNotice,
   specSavedNotice,
   specWithoutCriteriaNotice,
@@ -20,10 +22,16 @@ import {
 } from "../src/tui/requirement-commands.ts";
 import { runSpecContinueCommand } from "../src/tui/requirement-continue.ts";
 import { finalizePlanCapture } from "../src/tui/plan-commands.ts";
-import { createAndSavePlan, loadPlanDocument, updatePlanDocument } from "../src/plan/index.ts";
+import {
+  approveCurrentPlan,
+  createAndSavePlan,
+  editCurrentPlan,
+  loadPlanDocument,
+  updatePlanDocument,
+} from "../src/plan/index.ts";
 import { PermissionManager } from "../src/permissions.ts";
 import { makeLlmConfig } from "../src/llm/index.ts";
-import type { CriterionJudgementSnapshot } from "../src/plan/document.ts";
+import type { CriterionJudgementSnapshot, PlanRequirementState } from "../src/plan/document.ts";
 import type { TuiAction } from "../src/tui/state.ts";
 import type { AgentMessage } from "../src/types.ts";
 
@@ -181,7 +189,7 @@ describe("requirement notices", () => {
 
   it("explains approval and round-budget blockers", () => {
     assert.match(specNotApprovedNotice("pending"), /\/plan-approve/);
-    assert.match(specRoundBudgetExhaustedNotice(2, 2), /budget.*spent|2\/2/i);
+    assert.match(specRepairBudgetExhaustedNotice(), /repair/);
   });
 });
 
@@ -292,7 +300,7 @@ describe("runSpecCommand", () => {
       const criteria = ["writes src/a.ts", "adds a covering test"];
       await createAndSavePlan(cwd, "ship it", [
         "## 需求",
-        "- 实现 ship it",
+        "- 实现 ship it（排除项：不改动 src/legacy/，不做性能调优）",
         "",
         "## 验收标准",
         ...criteria.map((criterion) => `- [ ] ${criterion}`),
@@ -332,10 +340,15 @@ describe("runSpecCommand", () => {
       // The coder receives the saved requirement; the reviewer receives the
       // criteria plus the coder report and must answer with a JSON verdict.
       assert.match(coderCall!.task, /ship it/);
+      // P1-3: the round-1 coder prompt carries the full rawMarkdown spec —
+      // the 排除项 boundary text — not just the one-line document.prompt.
+      assert.match(coderCall!.task, /排除项/);
       assert.match(reviewerCall!.task, /```json/);
       for (const criterion of criteria) {
         assert.ok(reviewerCall!.task.includes(criterion), `review prompt lists ${criterion}`);
       }
+      // P1-3: the reviewer's verify prompt also carries the full spec markdown.
+      assert.match(reviewerCall!.task, /排除项/, "reviewer prompt carries the full spec markdown");
 
       // Permission modes: elevated once for the coder, read-only for the review,
       // and back to the original mode at the end.
@@ -717,6 +730,49 @@ describe("runSpecCommand plan persistence", () => {
     }
   });
 
+  it("runs host verification during the coder bypass phase when the session starts in plan", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-verify-mode-"));
+    try {
+      const criteria = ["writes src/a.ts"];
+      await saveSpecPlan(cwd, criteria);
+      const actions: TuiAction[] = [];
+      const permissionManager = new PermissionManager("plan");
+      const verificationModes: string[] = [];
+
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions,
+        getPermissionManager: () => permissionManager,
+        runDirectToolRef: subagentStub([], (call) =>
+          call.profile === "reviewer"
+            ? { content: passingVerdict(criteria), isError: false }
+            : { content: "implemented", isError: false }),
+        runHostVerification: async (options) => {
+          verificationModes.push(options.permissionMode);
+          return {
+            cwd,
+            permissionMode: options.permissionMode,
+            executed: true,
+            results: (["test", "typecheck", "build"] as const).map((command) => ({
+              command,
+              status: "passed" as const,
+              exitCode: 0,
+              stdout: "passed",
+              stderr: "",
+              durationMs: 1,
+            })),
+          };
+        },
+      }));
+
+      assert.deepEqual(verificationModes, ["bypass"]);
+      assert.equal(permissionManager.getMode(), "plan", "the original permission mode is restored after the run");
+      assert.equal((await loadPlanDocument(cwd))?.requirement?.phase, "done");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("persists phase 'gap-report' with only the failing criteria after the rounds run out", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-persist-gaps-"));
     try {
@@ -822,11 +878,135 @@ describe("runSpecCommand plan persistence", () => {
   });
 });
 
-describe("runSpecContinueCommand guards", () => {
-  async function saveGapState(cwd: string, round: number, maxRounds: number): Promise<void> {
+describe("runSpecCommand P1 state-machine adversarial", () => {
+  /** Save an approved spec plan, then overwrite its stored requirement state. */
+  async function saveSpecPlanWithRequirement(
+    cwd: string,
+    requirement: Partial<PlanRequirementState>,
+  ): Promise<void> {
+    await createAndSavePlan(
+      cwd,
+      "ship it",
+      [
+        "## 需求",
+        "- 实现 ship it",
+        "",
+        "## 验收标准",
+        "- [ ] writes src/a.ts",
+      ].join("\n"),
+      { autoApprove: true },
+    );
+    await updatePlanDocument(cwd, (doc) => {
+      doc.requirement = {
+        task: "ship it",
+        criteria: ["writes src/a.ts"],
+        round: 2,
+        maxRounds: 2,
+        phase: "gap-report",
+        judgements: [{ criterion: "writes src/a.ts", passed: false, evidence: "missing" }],
+        ...requirement,
+      };
+    });
+  }
+
+  /** Save an approved spec plan with the given acceptance criteria. */
+  async function saveApprovedSpec(cwd: string, criteria: string[]): Promise<void> {
     await createAndSavePlan(cwd, "ship it", [
       "## 需求",
       "- 实现 ship it",
+      "",
+      "## 验收标准",
+      ...criteria.map((criterion) => `- [ ] ${criterion}`),
+    ].join("\n"), { autoApprove: true });
+  }
+
+  it("P1-2: a fresh /specdev on a spec that already spent its repair round is refused", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-p1-repair-spent-"));
+    try {
+      await saveSpecPlanWithRequirement(cwd, { repairUsed: true });
+      let coderLaunches = 0;
+      const actions: TuiAction[] = [];
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: async () => {
+          coderLaunches += 1;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+      assert.equal(coderLaunches, 0, "the exhausted repair budget must not be re-granted by the fresh path");
+      assert.match(noticeTexts(actions).join("\n"), /repair round has already been used/i);
+      // The stored state is untouched: the guard stops before any run bookkeeping.
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.phase, "gap-report");
+      assert.equal(state?.repairUsed, true);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("P1-6: an in-flight spec edit makes the run discard its outcome instead of polluting the new spec", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-p1-stale-"));
+    try {
+      const criteria = ["writes src/a.ts"];
+      await saveApprovedSpec(cwd, criteria);
+      const revisionBefore = (await loadPlanDocument(cwd))?.revision ?? 0;
+
+      // Custom async runDirectToolRef so the edit is awaited inside the
+      // coder branch before the loop continues — this is the in-flight race
+      // that P1-6 guards against.
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions: [],
+        runDirectToolRef: async (toolName, args) => {
+          if (args.profile === "coder") {
+            // The edit bumps the spec revision WHILE the run is in flight;
+            // the run must detect the revision mismatch and discard its
+            // outcome instead of writing it back onto the new document.
+            await editCurrentPlan(
+              cwd,
+              [
+                "## 需求",
+                "- edited requirement",
+                "",
+                "## 验收标准",
+                "- [ ] NEW criterion",
+              ].join("\n"),
+            );
+            return { result: { content: "revised", isError: false } };
+          }
+          return { result: { content: passingVerdict(criteria), isError: false } };
+        },
+      }));
+
+      const after = await loadPlanDocument(cwd);
+      assert.equal(after?.status, "pending", "the edited spec is back to needing approval");
+      assert.equal(after?.requirement, undefined, "the stale outcome must not resurrect requirement state");
+      assert.ok(
+        (after?.revision ?? 0) > revisionBefore,
+        "the edit bumped the spec revision",
+      );
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runSpecContinueCommand guards", () => {
+  /**
+   * Save a plan plus a stored gap-report requirement state. `repairUsed` is
+   * left absent by default so the state reads as "repair not yet reserved"
+   * (the legacy shape: an initial gap report still gets its one repair round).
+   */
+  async function saveGapState(
+    cwd: string,
+    round: number,
+    maxRounds: number,
+    extra?: Partial<PlanRequirementState>,
+  ): Promise<void> {
+    await createAndSavePlan(cwd, "ship it", [
+      "## 需求",
+      "- 实现 ship it（排除项：不改动 src/legacy/，不做性能调优）",
       "",
       "## 验收标准",
       "- [ ] writes src/a.ts",
@@ -839,14 +1019,103 @@ describe("runSpecContinueCommand guards", () => {
         maxRounds,
         phase: "gap-report",
         judgements: [{ criterion: "writes src/a.ts", passed: false, evidence: "missing" }],
+        ...extra,
       };
     });
   }
 
-  it("stops before launching subagents when the round budget is spent", async () => {
-    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-budget-"));
+  /** Coder+reviewer stub: the reviewer answers with the given verdict JSON. */
+  function verdictStub(
+    calls: SubagentCall[],
+    verdict: string,
+  ): (toolName: string, args: Record<string, unknown>) => Promise<unknown> {
+    return subagentStub(calls, (call) =>
+      call.profile === "reviewer"
+        ? { content: verdict, isError: false }
+        : { content: "repair done", isError: false });
+  }
+
+  it("grants exactly one repair round (round 3) for an initial gap report at round=maxRounds", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-repair-"));
     try {
+      // An initial gap report lives at round=maxRounds with repairUsed
+      // absent (false): the continuation must grant the single repair round.
       await saveGapState(cwd, 2, 2);
+      const calls: SubagentCall[] = [];
+      const actions: TuiAction[] = [];
+
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: verdictStub(calls, passingVerdict(["writes src/a.ts"])),
+      }));
+
+      // Both sub-agents ran in the repair round.
+      assert.equal(calls.filter((call) => call.profile === "coder").length, 1);
+      assert.equal(calls.filter((call) => call.profile === "reviewer").length, 1);
+
+      // P1-3: the repair coder prompt carries the full spec markdown — the
+      // 排除项 boundary text from rawMarkdown, not just the one-line prompt.
+      const coderCall = calls.find((call) => call.profile === "coder")!;
+      assert.match(coderCall.task, /排除项/);
+      assert.match(coderCall.task, /writes src\/a\.ts/);
+      const reviewerCall = calls.find((call) => call.profile === "reviewer")!;
+      assert.match(reviewerCall.task, /排除项/);
+
+      // The reservation was persisted before the coder launched: the post-run
+      // state records round 3 with repairUsed=true.
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.round, 3, "the repair round is maxRounds + 1");
+      assert.equal(state?.repairUsed, true, "the repair budget is consumed");
+      assert.equal(state?.phase, "done");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a second gap report with repairUsed=true (repair not replayable)", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-repair-used-"));
+    try {
+      // A second gap report at round=maxRounds+1 with the reservation already
+      // consumed: the budget is spent, nothing may launch.
+      await saveGapState(cwd, 3, 2, { repairUsed: true });
+      const actions: TuiAction[] = [];
+      let toolCalls = 0;
+
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+
+      assert.equal(toolCalls, 0, "no sub-agent may run once the repair round is spent");
+      const dump = noticeTexts(actions).join("\n");
+      assert.equal(dump, specRepairBudgetExhaustedNotice());
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.phase, "gap-report", "the state is left untouched");
+      assert.equal(state?.repairUsed, true);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a continuation when the stored phase is 'done'", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-done-"));
+    try {
+      await createAndSavePlan(cwd, "ship it", "## 验收标准\n- [ ] writes src/a.ts", { autoApprove: true });
+      await updatePlanDocument(cwd, (doc) => {
+        doc.requirement = {
+          task: "ship it",
+          criteria: ["writes src/a.ts"],
+          round: 1,
+          maxRounds: 2,
+          phase: "done",
+          judgements: [{ criterion: "writes src/a.ts", passed: true, evidence: "ok" }],
+        };
+      });
       const actions: TuiAction[] = [];
       let toolCalls = 0;
 
@@ -860,8 +1129,7 @@ describe("runSpecContinueCommand guards", () => {
       }));
 
       assert.equal(toolCalls, 0);
-      assert.match(noticeTexts(actions).join("\n"), /budget.*spent/i);
-      assert.equal((await loadPlanDocument(cwd))?.requirement?.phase, "gap-report");
+      assert.equal(noticeTexts(actions).join("\n"), specContinueNotReadyNotice());
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -872,7 +1140,7 @@ describe("runSpecContinueCommand guards", () => {
     const previousStore = process.env.MINI_AGENT_MODEL_CONFIG;
     process.env.MINI_AGENT_MODEL_CONFIG = path.join(cwd, "models.json");
     try {
-      await saveGapState(cwd, 1, 2);
+      await saveGapState(cwd, 2, 2);
       const actions: TuiAction[] = [];
       await runSpecContinueCommand(specRunDeps({
         cwd,
@@ -886,6 +1154,224 @@ describe("runSpecContinueCommand guards", () => {
     } finally {
       if (previousStore === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
       else process.env.MINI_AGENT_MODEL_CONFIG = previousStore;
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("requires the unified approval gate: a pending plan rejects the continuation", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-continue-unapproved-"));
+    try {
+      await saveGapState(cwd, 2, 2);
+      // Even with a surviving gap report, a pending plan must be rejected by
+      // the unified approval gate — the continuation no longer bypasses it.
+      await updatePlanDocument(cwd, (doc) => {
+        doc.status = "pending";
+        doc.approvedBy = undefined;
+      });
+      const actions: TuiAction[] = [];
+      let toolCalls = 0;
+
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+
+      assert.equal(toolCalls, 0);
+      assert.equal(noticeTexts(actions).join("\n"), specNotApprovedNotice("pending"));
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("/plan-edit clears doc.requirement; the next /specdev takes the fresh path and re-requires approval", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-plannedit-"));
+    try {
+      await saveGapState(cwd, 2, 2);
+      assert.ok((await loadPlanDocument(cwd))?.requirement, "a gap report is stored");
+
+      await editCurrentPlan(cwd, "## 需求\n- 实现 ship it v2\n\n## 验收标准\n- [ ] writes src/b.ts");
+      const edited = await loadPlanDocument(cwd);
+      assert.equal(edited?.status, "pending");
+      assert.equal(edited?.requirement, undefined, "the edit cleared the requirement state");
+
+      // A bare /specdev on the edited, pending plan must not execute at all
+      // until the plan is approved again.
+      const actions: TuiAction[] = [];
+      let toolCalls = 0;
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+
+      assert.equal(toolCalls, 0, "the fresh path stops at the approval gate");
+      assert.equal(noticeTexts(actions).join("\n"), specNotApprovedNotice("pending"));
+
+      // Approving again lets the fresh run proceed from round 1.
+      await approveCurrentPlan(cwd, "user");
+      const calls: SubagentCall[] = [];
+      await runSpecCommand(specRunDeps({
+        cwd,
+        actions: [],
+        runDirectToolRef: verdictStub(calls, passingVerdict(["writes src/b.ts"])),
+      }));
+      assert.equal(calls.filter((call) => call.profile === "coder").length, 1);
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.phase, "done");
+      assert.equal(state?.round, 1, "a fresh lifecycle starts at round 1");
+      assert.equal(state?.repairUsed, undefined, "no repair round was needed");
+
+      // P1-3 fresh-path assertion: the round-1 coder prompt carries the
+      // EDITED full spec markdown (实现 ship it v2), not just document.prompt
+      // ("ship it").
+      const freshCoderCall = calls.find((call) => call.profile === "coder")!;
+      assert.match(freshCoderCall.task, /实现 ship it v2/);
+      assert.match(freshCoderCall.task, /writes src\/b\.ts/);
+      const freshReviewerCall = calls.find((call) => call.profile === "reviewer")!;
+      assert.match(freshReviewerCall.task, /实现 ship it v2/, "the reviewer verify prompt also carries the full spec");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("persistRequirementStateStrict throws when no plan exists (all-or-nothing reservation)", async () => {
+    const empty = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-strict-noplan-"));
+    try {
+      await assert.rejects(
+        persistRequirementStateStrict(empty, (state) => state),
+        /No plan found/,
+      );
+    } finally {
+      await rm(empty, { recursive: true, force: true });
+    }
+  });
+
+  it("persistRequirementStateStrict persists the reservation and the best-effort variant does not throw", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-strict-ok-"));
+    try {
+      await createAndSavePlan(cwd, "ship it", "## 验收标准\n- [ ] writes src/a.ts", { autoApprove: true });
+      await persistRequirementStateStrict(cwd, (state) => ({
+        ...state,
+        phase: "running",
+        round: 3,
+        repairUsed: true,
+      }));
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.phase, "running");
+      assert.equal(state?.round, 3);
+      assert.equal(state?.repairUsed, true);
+
+      // The strict variant wrote; the best-effort one must not throw here.
+      await persistRequirementState(cwd, (s) => ({ ...s, phase: "running" }));
+      assert.equal((await loadPlanDocument(cwd))?.requirement?.phase, "running");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("an interrupted repair round is not replayable (repairUsed stays true)", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-repair-interrupt-"));
+    try {
+      await saveGapState(cwd, 2, 2);
+      // First repair attempt: the strict reservation lands, then the coder
+      // call throws — the run is cancelled and repairUsed stays true.
+      const actions1: TuiAction[] = [];
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions: actions1,
+        runDirectToolRef: async (_toolName: string, args: Record<string, unknown>) => {
+          if (args.profile === "coder") throw new Error("repair crashed");
+          throw new Error("reviewer must not run");
+        },
+      }));
+      const afterCrash = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(afterCrash?.repairUsed, true, "a crash after reservation still consumes the budget");
+      assert.equal(afterCrash?.phase, "cancelled");
+      assert.match(noticeDump(actions1), /Spec failed/, "the interrupted repair is reported as a run failure");
+
+      // The phase moved away from gap-report, so nothing can continue.
+      const actions2: TuiAction[] = [];
+      let toolCalls = 0;
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions: actions2,
+        runDirectToolRef: async () => {
+          toolCalls++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+      assert.equal(toolCalls, 0);
+      assert.equal(noticeTexts(actions2).join("\n"), specContinueNotReadyNotice());
+
+      // Even if a new gap report appears in the same lifecycle (round 3), the
+      // already-reserved repair round cannot be replayed.
+      await updatePlanDocument(cwd, (doc) => {
+        if (doc.requirement) doc.requirement.phase = "gap-report";
+      });
+      const actions3: TuiAction[] = [];
+      let toolCalls3 = 0;
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions: actions3,
+        runDirectToolRef: async () => {
+          toolCalls3++;
+          return { result: { content: "should not run", isError: false } };
+        },
+      }));
+      assert.equal(toolCalls3, 0, "the repair round cannot be replayed");
+      assert.equal(noticeTexts(actions3).join("\n"), specRepairBudgetExhaustedNotice());
+      const finalState = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(finalState?.repairUsed, true);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("strict-persist failure stops the repair round before the Coder launches", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-strict-fail-"));
+    try {
+      await saveGapState(cwd, 2, 2);
+      // Make the strict reservation write fail deterministically: the store
+      // dual-writes to current.json and the legacy .mini-agent-plan.json
+      // sidecar. Turn the legacy sidecar into a directory of the same name,
+      // so its write throws (EISDIR) — root-safe and deterministic. The
+      // repair round must stop BEFORE launching the coder: when the
+      // reservation write fails, the Coder never runs.
+      const legacy = path.join(cwd, ".mini-agent-plan.json");
+      await rm(legacy);
+      await mkdir(legacy, { recursive: true });
+
+      const calls: SubagentCall[] = [];
+      const actions: TuiAction[] = [];
+      await runSpecContinueCommand(specRunDeps({
+        cwd,
+        actions,
+        runDirectToolRef: subagentStub(calls, (call) =>
+          call.profile === "reviewer"
+            ? { content: passingVerdict(["writes src/a.ts"]), isError: false }
+            : { content: "should not run", isError: false }),
+      }));
+
+      assert.equal(calls.length, 0, "the coder never launches when the reservation write fails");
+      const dump = noticeDump(actions);
+      assert.match(dump, /Spec failed/, "the reservation failure is reported as a run failure");
+      assert.doesNotMatch(dump, /repair round has already been used/);
+      // The store dual-writes: the reservation's primary write (current.json)
+      // succeeded before the legacy sidecar threw, so the budget IS consumed
+      // and the crashed round is recorded as cancelled in the primary store.
+      // (The fail-safe direction: an uncertain reservation counts as spent,
+      // so the repair round cannot be replayed.)
+      const state = (await loadPlanDocument(cwd))?.requirement;
+      assert.equal(state?.repairUsed, true, "the partial reservation consumed the budget");
+      assert.equal(state?.phase, "cancelled", "the failed repair round is recorded as cancelled, not as a verdict");
+    } finally {
       await rm(cwd, { recursive: true, force: true });
     }
   });

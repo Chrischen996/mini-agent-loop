@@ -106,14 +106,22 @@ export function normalizeJudgements(
   );
 }
 
-/** Prompt for a retry round: the coder sees only the failing criteria. */
-export function buildGapRetryPrompt(task: string, gaps: CriterionJudgement[]): string {
+ /** Prompt for a retry round: the coder sees only the failing criteria. */
+export function buildGapRetryPrompt(
+  task: string,
+  gaps: CriterionJudgement[],
+  specMarkdown?: string,
+): string {
+  const specBlock = specMarkdown?.trim()
+    ? ["完整规格（范围/边界/排除项/验收标准，以此为修复依据）：", specMarkdown.trim(), ""]
+    : [];
   const lines = gaps.map((g, i) => `${i + 1}. ${g.criterion}\n   Reviewer evidence: ${g.evidence || "(none)"}`);
   return [
     "Fix ONLY the following unmet acceptance criteria. Do not redo or change passing work.",
     "",
     `Original task: ${task}`,
     "",
+    ...specBlock,
     "Unmet criteria:",
     ...lines,
     "",

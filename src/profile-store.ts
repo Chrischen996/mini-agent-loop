@@ -175,6 +175,15 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
 
 const CUSTOM_PROVIDER_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
+/**
+ * Return whether a custom provider id can be persisted in the profile store.
+ * Keep this check exported so interactive setup flows use the same rule as
+ * the store validator instead of accepting values that fail only at save time.
+ */
+export function isValidCustomProviderId(providerName: string): boolean {
+  return CUSTOM_PROVIDER_ID.test(providerName.trim().toLowerCase());
+}
+
 function positiveInteger(value: unknown, fallback: number, maximum = 2_000_000_000): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
   return Math.min(Math.floor(value), maximum);
@@ -251,7 +260,7 @@ export function validateCustomProvider(
   raw: unknown,
 ): CustomProviderProfile {
   const provider = providerName.trim().toLowerCase();
-  if (!CUSTOM_PROVIDER_ID.test(provider)) {
+  if (!isValidCustomProviderId(provider)) {
     throw new ProfileStoreValidationError(
       `Custom provider id must match ${CUSTOM_PROVIDER_ID.source}`,
     );

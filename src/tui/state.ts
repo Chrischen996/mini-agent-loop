@@ -11,6 +11,7 @@ import type { SessionPhase, ExecutionPlan, PlanActEvent } from "../plan/types.ts
 import type { PlanDocument } from "../plan/document.ts";
 import {
   isTodoRevisionNewer,
+  isTodoViewMode,
   nextTodoRevision,
   type TodoItem,
   type TodoViewMode
@@ -170,6 +171,9 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
         todos: action.todos ?? [],
         todoItems: action.todos && action.todos.length > 0 ? action.todos : undefined,
         todoRevision: action.todoRevision ?? nextTodoRevision(),
+        // A record written before the field existed keeps the fresh default,
+        // so resuming an older session is byte-for-byte today's behaviour.
+        todoViewMode: isTodoViewMode(action.todoViewMode) ? action.todoViewMode : state.todoViewMode,
         status: "Session resumed",
       };
     }
@@ -185,12 +189,22 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
         taskStartedAt: undefined,
         taskDurationMs: undefined,
         taskTokens: 0,
-        todoPlan: state.todoPlan,
+        todoPlan: undefined,
         todoViewMode: state.todoViewMode,
         todoRevision: nextTodoRevision(),
       };
 
+    case "REFRESH_TODO_PLAN":
+      // Re-reading the same saved plan for display (`/plan-show`,
+      // `/plan-approve`, an execution-status update). The document is not a new
+      // task list, so the live TodoWrite checklist — and the revision guarding
+      // it — must survive; clearing them dropped the running step list out of
+      // the panel whenever a plan was merely re-read.
+      return { ...state, todoPlan: action.plan };
+
     case "SET_TODO_PLAN":
+      // Replace semantics: a genuinely new plan (or a cleared one) owns the
+      // panel, so the previous session checklist and spinner tip are dropped.
       return {
         ...state,
         todoPlan: action.plan,

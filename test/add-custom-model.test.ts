@@ -7,10 +7,12 @@ import {
   INITIAL_CUSTOM_MODEL_SETUP,
   parseReasoningChoice,
   parseThinkingLevel,
+  normalizeCustomModelId,
   saveDiscoveredCustomProvider,
 } from "../src/tui/features/model-profile/add-custom-model.ts";
-import { activateProfile, saveProfile } from "../src/profile-store.ts";
+import { activateProfile, saveProfile, type ModelProfile } from "../src/profile-store.ts";
 import { loadLlmConfigFromEnv } from "../src/llm/index.ts";
+import { resolveAutoProfileName } from "../src/tui/features/model-profile/index.ts";
 
 describe("add custom model wizard", () => {
   const originalFetch = globalThis.fetch;
@@ -32,6 +34,11 @@ describe("add custom model wizard", () => {
     assert.equal(parseThinkingLevel("xhigh"), "xhigh");
     assert.equal(parseThinkingLevel("ultra"), "ultra");
     assert.equal(parseThinkingLevel("nope"), null);
+  });
+
+  it("normalizes provider-qualified manual model ids", () => {
+    assert.equal(normalizeCustomModelId("deepseek", "deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-1214");
+    assert.equal(normalizeCustomModelId("deepseek", "deepseek/deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-1214");
   });
 
   it("persists full thinking levels on discovered models", async () => {
@@ -80,6 +87,70 @@ describe("add custom model wizard", () => {
       max: "max",
       ultra: "ultra",
     });
+  });
+
+  it("persists a manually entered model id without calling /models", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-manual-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error("manual model ids must not require discovery");
+    }) as typeof fetch;
+
+    const result = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "team",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      protocol: "openai-completions",
+      modelId: "vendor/private-model",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+
+    assert.equal(fetchCalls, 0);
+    assert.deepEqual(result.models, ["team/vendor/private-model"]);
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as {
+      customProviders: Record<string, { models: Array<{ id: string }> }>;
+    };
+    assert.deepEqual(stored.customProviders.team.models.map((model) => model.id), ["vendor/private-model"]);
+  });
+
+  it("stores a provider-qualified manual model id only once", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-qualified-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    const result = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "deepseek",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      modelId: "deepseek/deepseek-v4.1-flash-1214",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+    assert.deepEqual(result.models, ["deepseek/deepseek-v4.1-flash-1214"]);
+  });
+
+  it("rejects whitespace in a manually entered model id", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-manual-invalid-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    await assert.rejects(
+      saveDiscoveredCustomProvider({
+        ...INITIAL_CUSTOM_MODEL_SETUP,
+        provider: "team",
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "secret",
+        modelId: "private model",
+      }),
+      /Model id must not contain whitespace/,
+    );
   });
 
   it("persists the display name and omits levels when reasoning is off", async () => {
@@ -165,5 +236,96 @@ describe("add custom model wizard", () => {
     assert.equal(llm.provider, "team");
     assert.equal(llm.model, "reasoner");
     assert.equal(llm.displayName, "Team Gateway");
+  });
+
+  it("does not silently replace a different profile with the same display name", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-profile-conflict-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      activeProfile: "deepseek",
+      profiles: {
+        deepseek: {
+          model: "deepseek/old-model",
+          baseUrl: "https://old.example/v1",
+          apiKey: "old-key",
+        },
+      },
+    }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    assert.equal(
+      await resolveAutoProfileName("deepseek", {
+        model: "deepseek/deepseek-v4.1-flash-1214",
+        baseUrl: "https://new.example/v1",
+        apiKey: "new-key",
+      }),
+      "deepseek (deepseek/deepseek-v4.1-flash-1214)",
+    );
+  });
+
+  it("does not reuse a name when profile fields differ", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-profile-fields-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      activeProfile: null,
+      profiles: {
+        deepseek: {
+          model: "deepseek/deepseek-v4.1-flash-1214",
+          baseUrl: "https://gateway.example/v1/",
+          apiKey: "old-key",
+          protocol: "openai-completions",
+          thinkingLevel: "high",
+          timeoutMs: 120000,
+        },
+      },
+    }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    const base: ModelProfile = {
+      model: "deepseek/deepseek-v4.1-flash-1214",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "old-key",
+      protocol: "openai-completions",
+      thinkingLevel: "high",
+      timeoutMs: 120000,
+    };
+    assert.equal(await resolveAutoProfileName("deepseek", base), "deepseek");
+    for (const changed of [
+      { apiKey: "new-key" },
+      { protocol: "anthropic-messages" as const },
+      { thinkingLevel: "max" as const },
+      { timeoutMs: 240000 },
+    ]) {
+      assert.equal(
+        await resolveAutoProfileName("deepseek", { ...base, ...changed }),
+        "deepseek (deepseek/deepseek-v4.1-flash-1214)",
+      );
+    }
+  });
+
+  it("keeps adding a suffix when the conflict name already exists", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-profile-suffix-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      activeProfile: null,
+      profiles: {
+        deepseek: { model: "old", baseUrl: "https://old.example/v1", apiKey: "old" },
+        "deepseek (deepseek/deepseek-v4.1-flash-1214)": {
+          model: "other",
+          baseUrl: "https://other.example/v1",
+          apiKey: "other",
+        },
+      },
+    }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    assert.equal(
+      await resolveAutoProfileName("deepseek", {
+        model: "deepseek/deepseek-v4.1-flash-1214",
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "new-key",
+      }),
+      "deepseek (deepseek/deepseek-v4.1-flash-1214) 2",
+    );
   });
 });

@@ -129,6 +129,7 @@ export class LlmTimeoutError extends Error {
 
 export function isContextOverflowError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
+
   // Policy rejections are never context overflow, even if message contains token references.
   if (/\b(sensitive_words_detected|content_filter|content_policy_violation)\b/i.test(message)) {
     return false;
@@ -165,6 +166,8 @@ export function classifyError(error: unknown): RetryableErrorType | null {
   if (error instanceof StreamTruncatedError) return "network";
 
   const message = error instanceof Error ? error.message : String(error);
+
+  if (error instanceof Error && error.name === "LlmModelNotFoundError") return null;
 
   // Legacy/untyped truncation message (defensive; chat.ts now throws the
   // typed error above).

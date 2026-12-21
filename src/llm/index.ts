@@ -52,6 +52,7 @@ export {
   StreamTruncatedError,
 } from "./retry.ts";
 export { LlmRetryCoordinator, waitForRetry, type RetryDecision } from "./recovery.ts";
+export { LlmContentPolicyError, LlmModelNotFoundError, createLlmHttpError } from "./http-error.ts";
 
 // ── vision ───────────────────────────────────────────────────────────────────
 export { prepareMessagesForModel } from "./vision.ts";

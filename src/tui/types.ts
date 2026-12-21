@@ -36,11 +36,13 @@ export type ProfileListState = {
 
 /** `/model` → Add custom model wizard state. */
 export type CustomModelSetupState = {
-  field: "provider" | "baseUrl" | "apiKey" | "protocol" | "reasoning" | "thinkingLevel" | "displayName";
+  field: "provider" | "baseUrl" | "apiKey" | "protocol" | "modelId" | "reasoning" | "thinkingLevel" | "displayName";
   provider: string;
   baseUrl: string;
   apiKey: string;
   protocol: CustomProviderProtocol;
+  /** Optional model id. Empty means discover all models from the provider. */
+  modelId: string;
   reasoning: boolean;
   /** Effort levels the provider accepts when reasoning is enabled (ascending). */
   reasoningLevels: Array<"minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra">;

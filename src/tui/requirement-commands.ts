@@ -31,6 +31,7 @@ import { loadPlanDocument, updatePlanDocument } from "../plan/index.ts";
 import { buildSpecExecutionPrompt, parseAcceptanceCriteria, SPEC_CLARIFY_SUFFIX } from "../requirement/spec.ts";
 import { DEFAULT_MAX_ROUNDS, type CriterionJudgement } from "../requirement/loop.ts";
 import { runRequirementLoop, type LoopResult } from "../requirement/session.ts";
+import { runHostVerification, type VerificationReport } from "../requirement/verification.ts";
 import { loadProfileStore, resolveProfileStorePath } from "../profile-store.ts";
 import type { TuiAction } from "./state.ts";
 
@@ -120,10 +121,11 @@ export function specNotApprovedNotice(status: PlanDocument["status"]): string {
   ].join("\n");
 }
 
-/** Notice shown when the original round budget has already been spent. */
-export function specRoundBudgetExhaustedNotice(round: number, maxRounds: number): string {
+/** Notice shown when the one post-budget repair round has already been consumed. */
+export function specRepairBudgetExhaustedNotice(): string {
   return [
-    `The spec round budget is already spent (${round}/${maxRounds}).`,
+    "The one post-budget repair round has already been used; it cannot be replayed.",
+    "A crash or cancel after the repair round started still consumes the budget.",
     "Re-run /specdev <requirement> to start a new run with a fresh budget.",
   ].join("\n");
 }
@@ -159,7 +161,24 @@ export type SpecRunDeps = {
   localRoleLlmConfigsRef: MutableRefObject<Record<string, LlmConfig>>;
   getPermissionManager: () => PermissionManager;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  runAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: PermissionMode) => Promise<string>;
+  currentModel?: LlmConfig;
   persistSessionSnapshot: (messages: AgentMessage[], config?: LlmConfig) => Promise<void>;
+  /**
+   * P1-4: the host's real verification executor (runs the whitelisted test /
+   * typecheck / build scripts, captures structured results). When omitted the
+   * run performs no host verification and the reviewer verdict alone drives the
+   * outcome (the pre-P1-4 / preview behaviour, which keeps the test harnesses
+   * that never wire it green). The permission mode and cancel signal come from
+   * the caller so the host never inherits the coder's temporary bypass.
+   */
+  runHostVerification?: (options: {
+    cwd: string;
+    permissionMode: PermissionMode;
+    signal?: AbortSignal;
+  }) => Promise<VerificationReport>;
+  /** Session cancel signal, forwarded to the host verification process tree. */
+  abortSignal?: AbortSignal;
 };
 
 /** Extract the text (and error flag) of a direct `subagent` tool call. */
@@ -184,17 +203,28 @@ export function formatVerdict(criteria: string[], judgements: CriterionJudgement
     .join("\n");
 }
 
-/** Verdict lines for gap reports: list only the criteria that still fail. */
+/**
+ * Verdict lines for gap reports: list only the criteria that still fail.
+ * Gaps whose criterion is not in the original criteria list (e.g. the
+ * synthetic `host verification` gap) are appended after the numbered
+ * criteria so the user can see WHAT failed, not just that something did.
+ */
 export function formatGaps(criteria: string[], gaps: CriterionJudgement[]): string {
   const lines: string[] = [];
+  const extras: string[] = [];
   for (const gap of gaps) {
     if (gap.passed) continue;
     const index = criteria.findIndex((criterion) => criterion.trim() === gap.criterion.trim());
-    if (index < 0) continue;
     const evidence = gap.evidence?.trim();
+    if (index < 0) {
+      // A synthetic / out-of-list gap (host verification): keep its concrete
+      // evidence so the failure is visible and actionable.
+      extras.push(`[FAIL] ${gap.criterion}${evidence ? ` — ${evidence}` : ""}`);
+      continue;
+    }
     lines.push(`${index + 1}. [FAIL] ${gap.criterion}${evidence ? ` — ${evidence}` : ""}`);
   }
-  return lines.join("\n");
+  return [...lines, ...extras].join("\n");
 }
 
 /** Result shape reported back into the session. */
@@ -305,6 +335,25 @@ export async function persistRequirementState(
   }
 }
 
+/**
+ * Strict counterpart of `persistRequirementState`: it throws on any failure
+ * (including "No plan found") instead of swallowing it. Use it when a state
+ * transition must be all-or-nothing — the repair-round reservation in
+ * particular: if the write fails, the caller must not launch the coder, and
+ * a crash or cancel after a successful write still consumes the budget.
+ */
+export async function persistRequirementStateStrict(
+  cwd: string,
+  update: (state: PlanRequirementState) => PlanRequirementState,
+): Promise<void> {
+  await updatePlanDocument(cwd, (doc) => {
+    doc.requirement = update(
+      doc.requirement ??
+        { task: "", criteria: [], round: 0, maxRounds: DEFAULT_MAX_ROUNDS, phase: "needs-approval" },
+    );
+  });
+}
+
 /** Resolved inputs of a spec execution, after the shared guards passed. */
 export type SpecRunContext = {
   deps: SpecRunDeps;
@@ -316,11 +365,24 @@ export type SpecRunContext = {
   maxRounds: number;
   /** Name of the coder model, for the start notice. */
   coderModel: string;
+  /** Whether this run delegates coder and reviewer stages to subagents. */
+  useSubagents: boolean;
   notify: (title: string, text: string) => void;
   /** Switch the session permission mode, keeping the UI in sync. */
   useMode: (mode: PermissionMode) => void;
   /** Run one sub-agent turn and return its report, throwing on error. */
   callSubagent: (profile: "coder" | "reviewer", task: string) => Promise<string>;
+  /** Run a coder/reviewer turn directly in the host session without delegation. */
+  runAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: PermissionMode) => Promise<string>;
+  /**
+   * P1-4: run the host's whitelisted verification commands for this round and
+   * return their structured report. The deterministic gate in the loop only
+   * honours a reviewer "all passed" verdict when this report's required
+   * commands actually passed; the permission mode is the one captured before
+   * the run began (never the coder's temporary bypass), and cancellation is
+   * wired in so the process tree is killed on abort.
+   */
+  verify: () => Promise<VerificationReport>;
 };
 
 /** Guards that run after the plan loaded; `stop` aborts with a notice. */
@@ -329,8 +391,8 @@ export type SpecRunPreparation =
   | { stop: string };
 
 export type SpecRunOptions = {
-  /** Skip the approved-plan gate (used only by an already-approved continuation). */
-  requireApproval?: boolean;
+  /** Whether coder and reviewer should run as subagents for this invocation. */
+  useSubagents?: boolean;
   /** Extra guard after loading the plan (used by the gap continuation). */
   prepare?: (document: PlanDocument) => SpecRunPreparation;
   /** Title of the start notice. */
@@ -351,6 +413,9 @@ export type SpecRunOptions = {
  *
  * `done` keeps the judgements, a gap report keeps the failing criteria, and a
  * cancellation keeps only the round count — a crash is not a verdict.
+ * The repair-round reservation (`repairUsed`) is never cleared by an outcome:
+ * a repair round that ended in `done`, a new gap report or `cancelled` still
+ * consumed the budget.
  */
 export function persistLoopOutcome(cwd: string, result: LoopResult): Promise<void> {
   return persistRequirementState(cwd, (state) => {
@@ -396,22 +461,26 @@ export async function runSpecExecution(
     return;
   }
 
-  const approvalGate = options.requireApproval === false
+  // P1-6: the approval gate is unconditional — a continuation may only resume
+  // a spec whose plan is still approved. After /plan-edit the plan is
+  // pending and the requirement state is cleared, so a bare /specdev takes
+  // the fresh path and re-enters this gate instead of bypassing it.
+  const approvalGate = document.status === "approved"
     ? undefined
-    : document.status === "approved"
-      ? undefined
-      : specNotApprovedNotice(document.status);
+    : specNotApprovedNotice(document.status);
   if (approvalGate) {
     deps.setInput("");
     notify("Spec", approvalGate);
     return;
   }
 
-  const coderConfig = deps.localRoleLlmConfigsRef.current.coder;
-  if (!coderConfig) {
+  const useSubagents = options.useSubagents !== false;
+  const coderConfig = useSubagents ? deps.localRoleLlmConfigsRef.current.coder : undefined;
+  if (useSubagents && !coderConfig) {
     await checkCoderModelBinding(deps);
     return;
   }
+  const coderModel = coderConfig?.model ?? deps.currentModel?.model ?? "current session model";
 
   const prepared: SpecRunPreparation = options.prepare
     ? options.prepare(document)
@@ -425,6 +494,16 @@ export async function runSpecExecution(
     notify("Spec", prepared.stop);
     return;
   }
+  // P1-2: the repair budget is per spec *lifecycle*. If the stored state
+  // already consumed its one post-budget repair round (repairUsed=true), a
+  // bare /specdev must not silently re-grant rounds by re-entering the fresh
+  // path on the same unchanged spec. The user re-saves the spec (/specdev
+  // <requirement>) to start a new lifecycle with a fresh budget.
+  if (!options.prepare && document.requirement?.repairUsed === true) {
+    deps.setInput("");
+    notify("Spec", specRepairBudgetExhaustedNotice());
+    return;
+  }
   const { criteria, startRound, maxRounds } = prepared;
   if (criteria.length === 0) {
     deps.setInput("");
@@ -434,6 +513,21 @@ export async function runSpecExecution(
 
   deps.setInput("");
   const requirement = document.prompt;
+  // P1-6: the run is bound to THIS document identity (id + revision). If the
+  // spec is edited or replaced mid-run, the outcome belongs to the old spec
+  // and must not be written back onto the new one.
+  const specDocumentId = document.id;
+  const specRevision = document.revision ?? 0;
+  const specStale = async (): Promise<boolean> => {
+    try {
+      const current = await loadPlanDocument(cwd);
+      return current === null
+        || current.id !== specDocumentId
+        || (current.revision ?? 0) !== specRevision;
+    } catch {
+      return true; // unreadable: treat as stale rather than writing a verdict
+    }
+  };
   // Record that the run started, so /plan-show shows progress if the session
   // dies mid-run. Best-effort: a failed write must not stop the spec.
   await persistRequirementState(cwd, (state) => ({
@@ -465,9 +559,24 @@ export async function runSpecExecution(
     return text;
   };
 
+  // P1-4: host verification runs after the coder and before the reviewer.
+  // Use the caller's pre-run mode for direct/manual verification invocations;
+  // the normal spec loop has deliberately switched to bypass before calling
+  // this function, so its fixed, host-owned npm script whitelist can run.
+  // Reviewer execution switches back to plan immediately after verification.
+  // When no executor is wired the round simply has no host evidence.
+  const verify = async (): Promise<VerificationReport> => {
+    if (!deps.runHostVerification) {
+      // No host executor wired (preview/test path): no host evidence at all,
+      // so the deterministic gate is inactive for this run.
+      return { cwd, results: [], permissionMode: previousMode, executed: false };
+    }
+    return deps.runHostVerification({ cwd, permissionMode: permissionManager.getMode(), signal: deps.abortSignal });
+  };
+
   notify(
     options.startTitle,
-    options.startSummary({ criteria, startRound, coderModel: coderConfig.model, document }),
+    options.startSummary({ criteria, startRound, coderModel, document }),
   );
 
   try {
@@ -478,12 +587,28 @@ export async function runSpecExecution(
       criteria,
       startRound,
       maxRounds,
-      coderModel: coderConfig.model,
+      coderModel,
+      useSubagents,
       notify,
       useMode,
       callSubagent,
+      ...(deps.runAgentTask ? { runAgentTask: deps.runAgentTask } : {}),
+      verify,
     });
     const described = describeResult(result, criteria);
+    // P1-6: if the spec was edited or replaced while the run was in flight,
+    // this verdict belongs to the old document. Discard it instead of
+    // resurrecting a stale requirement state onto the newer spec.
+    if (await specStale()) {
+      notify(
+        "Spec",
+        [
+          "The spec was changed while this run was in progress, so its result was discarded.",
+          "Re-approve the edited spec, then run a bare /specdev again.",
+        ].join("\n"),
+      );
+      return;
+    }
     await persistLoopOutcome(cwd, result);
     appendVerdictToHistory(deps, requirement, criteria, described);
     notify(described.title, `${described.summary}\n\n${described.detail}`);
@@ -496,6 +621,19 @@ export async function runSpecExecution(
       detail: formatVerdict(criteria, undefined),
     };
     // A crash is not a verdict: record it as not-passing, never as success.
+    // But a mid-run spec edit makes even the crash state stale, so only
+    // persist (and report) when the document the run started from is intact.
+    if (await specStale()) {
+      notify(
+        "Spec",
+        [
+          `The spec run stopped with an error: ${message}`,
+          "The spec changed mid-run, so no state was written back to it.",
+          "Re-approve the edited spec, then run a bare /specdev again.",
+        ].join("\n"),
+      );
+      return;
+    }
     appendVerdictToHistory(deps, requirement, criteria, described);
     await persistRequirementState(cwd, (state) => ({
       ...state,
@@ -524,12 +662,16 @@ export async function runSpecExecution(
  * Permission mode is switched per call and always restored in `finally`, so a
  * failed, aborted or partially-completed run cannot leave the session elevated.
  */
-export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
+export async function runSpecCommand(
+  deps: SpecRunDeps,
+  options: Pick<SpecRunOptions, "useSubagents"> = {},
+): Promise<void> {
   await runSpecExecution(deps, {
+    ...options,
     startTitle: "Spec run",
     startSummary: ({ criteria, coderModel }) =>
       `Running ${criteria.length} acceptance criterion/criteria with the coder model ${coderModel}.`,
-    run: async ({ requirement, criteria, useMode, callSubagent }) => {
+    run: async ({ requirement, criteria, document, useMode, callSubagent, runAgentTask, useSubagents, verify }) => {
       // Round 1 hands the coder the requirement together with every criterion,
       // so it knows what will be judged. Later rounds receive the gap-retry
       // prompt, which already names only the unmet criteria.
@@ -537,21 +679,42 @@ export async function runSpecCommand(deps: SpecRunDeps): Promise<void> {
       return runRequirementLoop({
         task: requirement,
         criteria,
+        // P1-3: the full clarified spec (scope / boundary / exclusions /
+        // criteria) rides the retry prompts and the reviewer's verify prompt
+        // as well, so the scope boundary never drops out of the loop.
+        specMarkdown: document.rawMarkdown,
+        // P1-4: host verification between coder and reviewer, plus the
+        // deterministic gate that only a reviewer "all passed" is honoured.
+        verify,
+        // P1-4 (quality): the session cancel signal is checked between every
+        // coder / host-verification / reviewer step, so an aborted run stops
+        // before spawning the next sub-agent instead of continuing in the
+        // background. The host verification executor also receives the same
+        // signal, so an in-flight command is killed on cancel.
+        ...(deps.abortSignal ? { signal: deps.abortSignal } : {}),
         runCoder: async (prompt) => {
           // The executor needs write permissions; the plan-mode default would
           // reject every edit.
           useMode("bypass");
           coderRound += 1;
-          return callSubagent(
-            "coder",
-            coderRound === 1 ? buildSpecExecutionPrompt(requirement, criteria) : prompt,
-          );
+          const coderPrompt = coderRound === 1
+            ? buildSpecExecutionPrompt(document.rawMarkdown, criteria, requirement)
+            : prompt;
+          return useSubagents
+            ? callSubagent("coder", coderPrompt)
+            : runAgentTask
+              ? runAgentTask("coder", coderPrompt, "bypass")
+              : Promise.reject(new Error("Direct SpecDev execution is unavailable."));
         },
         runReview: async (prompt) => {
           // The reviewer must never be able to modify the workspace, even
           // though its profile is already read-only.
           useMode("plan");
-          return callSubagent("reviewer", prompt);
+          return useSubagents
+            ? callSubagent("reviewer", prompt)
+            : runAgentTask
+              ? runAgentTask("reviewer", prompt, "plan")
+              : Promise.reject(new Error("Direct SpecDev review is unavailable."));
         },
       });
     },

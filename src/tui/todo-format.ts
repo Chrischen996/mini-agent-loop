@@ -118,14 +118,23 @@ export function todoProgressMeter(completed: number, total: number, width = 6): 
   return `${filledCell.repeat(filled)}${emptyCell.repeat(slots - filled)}`;
 }
 
+/**
+ * Rows `TodoPanel` paints, matching the component's own early returns.
+ *
+ * Both view modes disappear entirely when no items resolve (the component
+ * returns `null`), so a plan that parses to zero steps must not reserve the
+ * header row. Compact mode is a single `truncate-end` row — no wrapping, no
+ * padding — so it costs exactly one row, not two.
+ */
 export function getTodoPanelRows(
   source: TodoSource,
   viewMode: TodoViewMode = "expanded",
   maxVisibleItems = TODO_PANEL_MAX_VISIBLE_ITEMS,
 ): number {
-  const items = resolveTodoItems(source);
   if (viewMode === "hidden" || (!source.plan && !source.todos)) return 0;
-  if (viewMode === "compact") return 2;
+  const items = resolveTodoItems(source);
+  if (items.length === 0) return 0;
+  if (viewMode === "compact") return 1;
   const visible = Math.min(items.length, maxVisibleItems);
-  return 1 + Math.max(1, visible) + (items.length > visible ? 1 : 0);
+  return 1 + visible + (items.length > visible ? 1 : 0);
 }

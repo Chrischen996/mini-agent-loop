@@ -257,11 +257,12 @@ export function Overlays({
         <Text dimColor wrap="truncate-end">Base URL: {customModelSetup.field === "baseUrl" ? "editing" : customModelSetup.baseUrl}</Text>
         <Text dimColor wrap="truncate-end">API key: {customModelSetup.field === "apiKey" ? "editing" : "set"}</Text>
         <Text dimColor wrap="truncate-end">Protocol: {customModelSetup.field === "protocol" ? "editing" : customModelSetup.protocol}</Text>
+        <Text dimColor wrap="truncate-end">Model id: {customModelSetup.field === "modelId" ? "editing (optional)" : (customModelSetup.modelId || "discover from /models")}</Text>
         <Text dimColor wrap="truncate-end">Reasoning: {customModelSetup.field === "reasoning" ? "editing" : customModelSetup.reasoning ? (customModelSetup.reasoningLevels?.join(", ") || "yes") : "no"}</Text>
         <Text dimColor wrap="truncate-end">Thinking level: {customModelSetup.field === "thinkingLevel" ? "editing" : customModelSetup.thinkingLevel}</Text>
         <Text dimColor wrap="truncate-end">Display name: {customModelSetup.field === "displayName" ? "editing" : (customModelSetup.displayName || customModelSetup.provider)}</Text>
         {customModelSetup.error && <Text color={C.error} wrap="truncate-end">{customModelSetup.error}</Text>}
-        <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level  ·  name: Enter keeps the id</Text>
+        <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level</Text>
       </Box>
     );
   }

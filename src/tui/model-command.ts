@@ -7,7 +7,7 @@ import {
 } from "../models.ts";
 import type { ModelSwitchOverrides } from "../llm/index.ts";
 import type { AcMode } from "./input-utils.ts";
-import { ADD_CUSTOM_MODEL_ROW, type ModelPickerSection } from "./model-picker.ts";
+import { ADD_CUSTOM_MODEL_ROW, isAddCustomModelRow, type ModelPickerSection } from "./model-picker.ts";
 
 function parseGatewayProtocol(value: string | undefined): LlmGatewayProtocol | undefined {
   if (value === "openai-compatible" || value === "openai" || value === "chat") return "openai-compatible";
@@ -156,7 +156,8 @@ export function modelChoices(query = "", models = getAllModels()): {
   const contextWindows = Object.fromEntries(
     filtered.map((model) => [`${model.provider}/${model.id}`, model.contextWindow]),
   );
-  if (!query.trim() || ADD_CUSTOM_MODEL_ROW.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery || isAddCustomModelRow(normalizedQuery) || ADD_CUSTOM_MODEL_ROW.includes(normalizedQuery)) {
     references.unshift(ADD_CUSTOM_MODEL_ROW);
   }
   return { references, contextWindows };

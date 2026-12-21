@@ -15,7 +15,7 @@ import type { Tool, ToolProvider } from "../../tools/types.ts";
 import type { AgentMessage } from "../../types.ts";
 import type { McpServerStatus } from "../../mcp/types.ts";
 import type { BgTaskManager } from "../../bg-tasks/manager.js";
-import type { PermissionManager } from "../../permissions.ts";
+import type { PermissionManager, PermissionMode } from "../../permissions.ts";
 import type { SessionManager } from "../../session-manager.ts";
 import type { Dispatch, MutableRefObject } from "react";
 import type { ImageAttachment, TuiAction, TuiState } from "../state.ts";
@@ -26,6 +26,7 @@ import type { CopyTarget } from "../copy-text.ts";
 import type { ModelSelectOptions } from "../model-switcher.ts";
 import type { PlanOverrideResult } from "../plan-commands.ts";
 import type { PlanCapture } from "../requirement-commands.ts";
+import type { VerificationReport } from "../../requirement/verification.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import type { ThinkingMode } from "../../thinking-policy.ts";
 import type { MessageHeightCache } from "../message-viewport.ts";
@@ -86,6 +87,7 @@ export type CommandCascadeContext = {
   diffFilesRef: MutableRefObject<string[]>;
   /** Serialises long-running foreground commands such as bare `/specdev`. */
   foregroundCommandRunningRef: MutableRefObject<boolean>;
+  specdevSelectionRef: MutableRefObject<{ useSubagents?: boolean; modelConfirmed?: boolean; planId?: string; revision?: number } | undefined>;
   resizeRefreshRef: MutableRefObject<number>;
   sessionManagerRef: MutableRefObject<SessionManager | null>;
   acModeRef: MutableRefObject<AcMode>;
@@ -107,6 +109,21 @@ export type CommandCascadeContext = {
   addPendingImageRef: (image: ImageAttachment) => boolean;
   handlePasteImageRef: () => Promise<boolean>;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  runSpecAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: PermissionMode) => Promise<string>;
+  /**
+   * P1-4: host-driven verification for /specdev. Runs the whitelisted
+   * test/typecheck/build scripts between the spec coder and reviewer and
+   * returns their structured report, so the deterministic gate can block a
+   * reviewer "all passed" verdict on a real failed/skipped command. Omitted
+   * (e.g. in preview/test harnesses) means the run has no host evidence.
+   */
+  runSpecVerification?: (options: {
+    cwd: string;
+    permissionMode: PermissionMode;
+    signal?: AbortSignal;
+  }) => Promise<VerificationReport>;
+  /** Session cancel signal, forwarded to the host verification process tree. */
+  getSpecAbortSignal?: () => AbortSignal;
   /** Launch a read-only background research sub-agent from `/bg <task>`. */
   launchBackgroundTask?: (task: string) => Promise<{ taskId?: string; error?: string }>;
   runTodosCommand: (input: string, parsed: SlashCommand, confirmed?: boolean) => Promise<void>;

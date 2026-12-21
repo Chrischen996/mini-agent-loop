@@ -766,7 +766,7 @@ function scoreTerm(term: string, field: string): number {
 }
 
 /**
- * Search models by a free-text query, matching across `id`, `name`, and `provider`.
+ * Search models by a free-text query, matching across `id`, `name`, `displayName`, and `provider`.
  * All whitespace-separated terms must match (AND logic).
  * Results are sorted by descending match score (best first).
  */
@@ -779,6 +779,7 @@ export function searchModels(query: string, models: ModelRef[] = getAllModels())
     const qualifiedId = `${model.provider}/${model.id}`.toLowerCase();
     const modelId = model.id.toLowerCase();
     const modelName = model.name.toLowerCase();
+    const displayName = model.displayName?.toLowerCase() ?? "";
     const provider = model.provider.toLowerCase();
 
     let totalScore = 0;
@@ -788,6 +789,7 @@ export function searchModels(query: string, models: ModelRef[] = getAllModels())
         scoreTerm(term, qualifiedId),
         scoreTerm(term, modelId),
         scoreTerm(term, modelName),
+        scoreTerm(term, displayName),
         scoreTerm(term, provider),
         // Users type dotted versions (`sonnet-4.6`) while catalog ids use hyphens.
         scoreTerm(term, modelId.replaceAll("-", ".")),
