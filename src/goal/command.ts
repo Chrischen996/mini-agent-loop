@@ -3,7 +3,7 @@ import type { GoalStatus } from "./types.ts";
 export type GoalCommand =
   | { kind: "status" }
   | { kind: "clear" }
-  | { kind: "set"; objective: string; tokenBudget?: number; background?: boolean }
+  | { kind: "set"; objective: string; tokenBudget?: number; completionCriteria?: string[]; background?: boolean }
   | { kind: "status-change"; status: GoalStatus }
   | { kind: "invalid"; message: string };
 
@@ -26,14 +26,23 @@ export function parseGoalCommand(input: string): GoalCommand | undefined {
   if (/^complete$/i.test(rest)) return { kind: "status-change", status: "complete" };
 
   const budgetMatch = rest.match(/--token-budget\s+(\d+)/i);
+  const criteriaMatch = rest.match(/--criteria\s+"([^"]+)"/i);
   let objective = rest;
   let tokenBudget: number | undefined;
+  let completionCriteria: string[] | undefined;
   if (budgetMatch) {
     tokenBudget = Number(budgetMatch[1]);
     if (!Number.isSafeInteger(tokenBudget) || tokenBudget <= 0) {
       return { kind: "invalid", message: "Goal token budget must be a positive integer." };
     }
     objective = rest.replace(budgetMatch[0], "").trim();
+  }
+  if (criteriaMatch) {
+    completionCriteria = criteriaMatch[1]!.split(/\s*\|\|\s*/).map((criterion) => criterion.trim()).filter(Boolean);
+    if (completionCriteria.length === 0 || completionCriteria.some((criterion) => criterion.length > 500) || completionCriteria.length > 20) {
+      return { kind: "invalid", message: "Goal criteria must contain 1–20 non-empty items, each at most 500 characters, separated by ||." };
+    }
+    objective = objective.replace(criteriaMatch[0], "").trim();
   }
   // `--bg` / `--background` anywhere in the objective opts into the detached
   // background runner. Strip the flag so it never reaches the model prompt.
@@ -45,6 +54,7 @@ export function parseGoalCommand(input: string): GoalCommand | undefined {
     kind: "set",
     objective,
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+    ...(completionCriteria !== undefined ? { completionCriteria } : {}),
     ...(background ? { background: true } : {}),
   };
 }

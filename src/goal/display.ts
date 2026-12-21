@@ -1,6 +1,6 @@
 import type { GoalState, GoalStatus } from "./types.ts";
 
-export const GOAL_USAGE = "Usage: /goal [<objective> | status | clear | pause | resume | complete] [--token-budget N]";
+export const GOAL_USAGE = 'Usage: /goal [<objective> | status | clear | pause | resume | complete] [--token-budget N] [--criteria "check 1 || check 2"]';
 
 export function formatTokens(value: number): string {
   const safe = Math.max(0, Math.round(Number.isFinite(value) ? value : 0));
@@ -73,7 +73,8 @@ export function goalStatusSegmentElapsed(
 }
 
 export function goalUsageSummary(goal: GoalState): string {
-  const parts = [`Objective: ${goal.objective}`];
+  const criteria = goal.completionCriteria?.length ? goal.completionCriteria : [goal.objective];
+  const parts = [`Objective: ${goal.objective}`, `Completion criteria: ${criteria.join("; ")}.`];
   if (goal.timeUsedSeconds > 0) parts.push(`Time: ${formatElapsed(goal.timeUsedSeconds)}.`);
   if (goal.tokenBudget !== undefined) {
     parts.push(`Tokens: ${formatTokens(goal.tokensUsed)}/${formatTokens(goal.tokenBudget)}.`);

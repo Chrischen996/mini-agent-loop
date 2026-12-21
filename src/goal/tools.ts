@@ -6,6 +6,7 @@ import { goalSnapshot, type GoalSnapshot } from "./types.ts";
 export const GET_GOAL_TOOL_NAME = "get_goal";
 export const CREATE_GOAL_TOOL_NAME = "create_goal";
 export const UPDATE_GOAL_TOOL_NAME = "update_goal";
+export const VERIFY_GOAL_TOOL_NAME = "verify_goal";
 
 function result(value: unknown, isError = false): ToolResult {
   return { content: JSON.stringify(value), ...(isError ? { isError: true } : {}) };
@@ -70,6 +71,13 @@ export function createGoalTools(
           minimum: 1,
           description: "Positive token budget for the new goal. Omit unless explicitly requested.",
         },
+        completion_criteria: {
+          type: "array",
+          description: "Concrete, independently checkable conditions that must all pass before the goal can be completed. Defaults to the objective as one criterion.",
+          items: { type: "string", minLength: 1, maxLength: 500 },
+          minItems: 1,
+          maxItems: 20,
+        },
         background: {
           type: "boolean",
           description: "Run the goal as a detached background worker in an isolated git worktree with bypass permissions. Use when the user asked for background execution or the objective is a long autonomous job; the conversation stays free. Requires a clean git repository.",
@@ -81,7 +89,8 @@ export function createGoalTools(
       try {
         const objective = args.objective as string;
         const tokenBudget = args.token_budget as number | undefined;
-        const goal = await manager.createFromModel(objective, tokenBudget);
+        const completionCriteria = args.completion_criteria as string[] | undefined;
+        const goal = await manager.createFromModel(objective, tokenBudget, completionCriteria);
         // Model-initiated background handoff: the goal is registered first
         // (so the worker binds to it), then the host launcher forks the
         // detached worktree worker. On launch failure the goal is marked
@@ -119,7 +128,7 @@ export function createGoalTools(
 
   const updateTool: Tool = {
     name: UPDATE_GOAL_TOOL_NAME,
-    description: "Update the existing goal.\nSet status to `paused` only at the user's explicit request to pause this goal, never on your own initiative. Ask if unclear; a later resume revokes that request. Report the returned status and stop goal work. Budget limits take precedence over pausing.\nSet status to `complete` only when the objective has actually been achieved and no required work remains.\nSet status to `blocked` only when the same blocking condition has repeated for at least three consecutive goal turns, counting the original/user-triggered turn and any automatic continuations, and the agent cannot make meaningful progress without user input or an external-state change.\nIf the user resumes a goal that was previously marked `blocked`, treat the resumed run as a fresh blocked audit. If the same blocking condition then repeats for at least three consecutive resumed goal turns, set status to `blocked` again.\nOnce the blocked threshold is satisfied, do not keep reporting that you are still blocked while leaving the goal active; set status to `blocked`.\nDo not use `blocked` merely because the work is hard, slow, uncertain, incomplete, or would benefit from clarification.\nDo not mark a goal complete merely because its budget is nearly exhausted or because you are stopping work.\nYou cannot use this tool to resume, budget-limit, or usage-limit a goal; those status changes are controlled by the user or system.\nWhen marking a budgeted goal achieved with status `complete`, report the final token usage from the tool result to the user.",
+    description: "Update the existing goal. A goal can be marked complete only after verify_goal passes every stored completion criterion with concrete evidence. Set status to `paused` only at the user's explicit request. Set status to `blocked` only after the same blocker recurs for at least three consecutive goal turns and prevents meaningful progress. Do not use blocked for difficulty or uncertainty. Budget limits take precedence. Report final usage when completing a budgeted goal.",
     source: { kind: "local" },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     capabilities: {
@@ -152,5 +161,48 @@ export function createGoalTools(
     },
   };
 
-  return [getTool, createTool, updateTool];
+  const verifyTool: Tool = {
+    name: VERIFY_GOAL_TOOL_NAME,
+    description: "Audit the current goal against every completion criterion returned by get_goal. Submit each exact criterion, whether it passed, and concrete evidence from current files, command output, tests, or observed behavior. Missing criteria or empty evidence fail. A failed audit leaves the goal active so you can continue work. Call this before update_goal(status=complete).",
+    source: { kind: "local" },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    capabilities: {
+      readWorkspace: false, writeWorkspace: false, executeProcess: false,
+      network: false, externalData: false, destructive: false, requiresApproval: false,
+    },
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        criteria: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              criterion: { type: "string" },
+              passed: { type: "boolean" },
+              evidence: { type: "string" },
+            },
+            required: ["criterion", "passed", "evidence"],
+          },
+        },
+      },
+      required: ["criteria"],
+    },
+    async execute(args): Promise<ToolResult> {
+      try {
+        const outcome = await manager.verifyCompletion(args.criteria);
+        return result({
+          passed: outcome.passed,
+          message: outcome.message,
+          goal: outcome.goal ? goalSnapshot(outcome.goal) : null,
+        });
+      } catch (error) {
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  };
+
+  return [getTool, createTool, updateTool, verifyTool];
 }

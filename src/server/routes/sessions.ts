@@ -142,6 +142,8 @@ export function registerSessionRoutes(app: Express, context: SessionRoutesContex
       const updated = await goalSessionFor(session.id)!.manager.setFromUser({
         ...(body.clear === true ? { clear: true } : {}),
         ...(typeof body.objective === "string" ? { objective: body.objective } : {}),
+        ...(Array.isArray(body.completionCriteria) && body.completionCriteria.every((item) => typeof item === "string")
+          ? { completionCriteria: body.completionCriteria as string[] } : {}),
         ...(isGoalStatus(body.status) ? { status: body.status } : {}),
         ...(body.tokenBudget === null || typeof body.tokenBudget === "number"
           ? { tokenBudget: body.tokenBudget as number | null } : {}),

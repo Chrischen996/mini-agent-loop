@@ -15,6 +15,14 @@ export type GoalState = {
   sessionId: string;
   goalId: string;
   objective: string;
+  /** Explicit checks used to gate completion. Defaults to the objective when omitted. */
+  completionCriteria?: string[];
+  /** Last evidence-based completion audit submitted through verify_goal. */
+  completionVerification?: {
+    passed: boolean;
+    criteria: Array<{ criterion: string; passed: boolean; evidence: string }>;
+    verifiedAt: number;
+  };
   status: GoalStatus;
   tokenBudget?: number;
   tokensUsed: number;
@@ -69,6 +77,20 @@ export function validateObjective(objective: unknown): string {
     throw new Error(`goal objective must be at most ${GOAL_OBJECTIVE_MAX_CHARS} characters`);
   }
   return trimmed;
+}
+
+export function validateCompletionCriteria(value: unknown, fallbackObjective: string): string[] {
+  if (value === undefined || value === null) return [validateObjective(fallbackObjective)];
+  if (!Array.isArray(value) || value.length === 0 || value.length > 20) {
+    throw new Error("completion_criteria must contain between 1 and 20 strings");
+  }
+  const criteria = value.map((item) => {
+    if (typeof item !== "string" || !item.trim()) throw new Error("completion criteria must be non-empty strings");
+    if (item.trim().length > 500) throw new Error("each completion criterion must be at most 500 characters");
+    return item.trim();
+  });
+  if (new Set(criteria).size !== criteria.length) throw new Error("completion criteria must be unique");
+  return criteria;
 }
 
 export function validateTokenBudget(value: unknown, max?: number): number | undefined {

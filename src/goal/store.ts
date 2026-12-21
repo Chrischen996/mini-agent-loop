@@ -37,6 +37,12 @@ function parseGoal(value: unknown): GoalState | undefined {
     sessionId: record.sessionId,
     goalId: record.goalId,
     objective: record.objective,
+    completionCriteria: Array.isArray(record.completionCriteria)
+      ? record.completionCriteria.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+      : [record.objective],
+    ...(record.completionVerification && typeof record.completionVerification === "object" && !Array.isArray(record.completionVerification)
+      ? { completionVerification: record.completionVerification as GoalState["completionVerification"] }
+      : {}),
     status: record.status as GoalStatus,
     ...(record.tokenBudget === undefined || record.tokenBudget === null
       ? {}

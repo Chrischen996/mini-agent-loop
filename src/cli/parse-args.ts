@@ -37,7 +37,7 @@ export type ParsedCliArgs = {
   planArchive: boolean;
   sandboxEnabled: boolean;
   /** Explicit goal intent for this CLI invocation. */
-  goal?: { objective?: string; clear?: boolean; status?: "pause" | "resume" | "complete"; tokenBudget?: number; background?: boolean };
+  goal?: { objective?: string; clear?: boolean; status?: "pause" | "resume" | "complete"; tokenBudget?: number; completionCriteria?: string[]; background?: boolean };
   /** Resume the most recent session (Claude Code `--continue`). */
   continueSession: boolean;
   /** Resume a specific session id, or list sessions when no id is given. */
@@ -117,7 +117,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
         // worktree worker; strip it so it never reaches the model prompt.
         const bgMatch = value.match(/(?:^|\s)--(?:bg|background)(?=\s|$)/i);
         const objective = bgMatch ? value.replace(bgMatch[0], " ").trim() : value;
-        goal = { ...(objective ? { objective } : {}), ...(bgMatch ? { background: true } : {}) };
+        goal = { ...(goal ?? {}), ...(objective ? { objective } : {}), ...(bgMatch ? { background: true } : {}) };
       }
       else goal = {};
       continue;
@@ -130,6 +130,17 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       const value = Number(argv[i + 1]);
       if (!Number.isSafeInteger(value) || value <= 0) throw new Error("--goal-token-budget must be a positive integer");
       goal = { ...(goal ?? {}), tokenBudget: value };
+      i += 1;
+      continue;
+    }
+    if (arg === "--goal-criteria") {
+      const value = argv[i + 1];
+      if (!value || value.startsWith("--")) throw new Error("--goal-criteria requires criteria separated by ||");
+      const completionCriteria = value.split(/\s*\|\|\s*/).map((criterion) => criterion.trim()).filter(Boolean);
+      if (completionCriteria.length === 0 || completionCriteria.length > 20 || completionCriteria.some((criterion) => criterion.length > 500)) {
+        throw new Error("--goal-criteria requires 1–20 non-empty criteria, each at most 500 characters");
+      }
+      goal = { ...(goal ?? {}), completionCriteria };
       i += 1;
       continue;
     }

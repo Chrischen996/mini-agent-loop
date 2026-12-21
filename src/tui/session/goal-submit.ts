@@ -104,6 +104,7 @@ export async function handleGoalSubmit(
         ? await goalSession.manager.setFromUser({
             objective: setCommand.objective,
             ...(setCommand.tokenBudget !== undefined ? { tokenBudget: setCommand.tokenBudget } : {}),
+            ...(setCommand.completionCriteria !== undefined ? { completionCriteria: setCommand.completionCriteria } : {}),
           })
         : await goalSession.manager.setFromUser({ status: setCommand.status });
     notice(deps, "Goal", goalNotice(updated));

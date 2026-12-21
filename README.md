@@ -316,9 +316,13 @@ token/time usage. Goals persist in the shared `AGENT_DATA_DIR` under
 ![Persistent thread goal lifecycle](docs/images/persistent-goals.svg)
 
 - **Model tools**: `get_goal` reads status and remaining budget;
-  `create_goal` starts a goal (failing while an unfinished goal exists);
-  `update_goal` may only move the goal to `complete`, `blocked`, or
-  `paused` at the user's explicit request.
+  `create_goal` starts a goal (failing while an unfinished goal exists) and
+  accepts optional `completion_criteria`; `verify_goal` records evidence for
+  every criterion; `update_goal` rejects model completion until that audit
+  passes. Goals created without explicit criteria use the objective as one
+  criterion. `/goal <objective> --criteria "check 1 || check 2"` sets explicit
+  criteria in the TUI. CLI users can pair `--goal "<objective>"` with
+  `--goal-criteria "check 1 || check 2"`.
 - **Automatic continuation**: while the goal stays active and the loop would
   otherwise stop, the runtime re-enters the agent loop with a bounded number
   of goal-continuation turns. Each continuation injects a continuation

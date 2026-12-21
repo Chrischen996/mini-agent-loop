@@ -37,6 +37,7 @@ describe("GoalStore", () => {
         sessionId: "s1",
         goalId: "g1",
         objective: "fix the build",
+        completionCriteria: ["fix the build"],
         status: "active" as const,
         tokensUsed: 0,
         timeUsedSeconds: 0,
@@ -86,6 +87,16 @@ describe("GoalManager", () => {
 
       assert.equal((await manager.updateFromModel("paused")).rejected, false);
       assert.equal((await manager.updateFromModel("active")).rejected, true);
+      assert.equal((await manager.updateFromModel("complete")).rejected, true);
+      const failedAudit = await manager.verifyCompletion([
+        { criterion: "ship it", passed: true, evidence: "" },
+      ]);
+      assert.equal(failedAudit.passed, false);
+      assert.equal((await manager.updateFromModel("complete")).rejected, true);
+      const passedAudit = await manager.verifyCompletion([
+        { criterion: "ship it", passed: true, evidence: "release tag v1.2.3 exists" },
+      ]);
+      assert.equal(passedAudit.passed, true);
       assert.equal((await manager.updateFromModel("complete")).rejected, false);
 
       await manager.setFromUser({ status: "active" });
@@ -111,10 +122,12 @@ describe("GoalManager", () => {
       });
       await manager.createFromModel("objective");
       assert.deepEqual(events, ["created"]);
+      assert.equal((await manager.updateFromModel("complete")).rejected, true);
+      await manager.verifyCompletion([{ criterion: "objective", passed: true, evidence: "checked" }]);
       await manager.updateFromModel("complete");
-      assert.deepEqual(events, ["created", "status_changed"]);
-      await manager.setFromUser({ objective: "revised", status: "active" });
       assert.deepEqual(events, ["created", "status_changed", "status_changed"]);
+      await manager.setFromUser({ objective: "revised", status: "active" });
+      assert.deepEqual(events, ["created", "status_changed", "status_changed", "status_changed"]);
       assert.equal(manager.takeSteeringIntent(), "created");
     });
   });
@@ -125,6 +138,24 @@ describe("GoalManager", () => {
       await assert.rejects(manager.createFromModel("objective", 11), /exceeds the maximum/);
       const created = await manager.createFromModel("objective", 10);
       assert.equal(created.tokenBudget, 10);
+    });
+  });
+
+  it("requires every explicit criterion to pass with evidence", async () => {
+    await withTempStore(async (store) => {
+      const manager = managerWith(store);
+      await manager.createFromModel("ship the feature", undefined, ["tests pass", "docs updated"]);
+      const partial = await manager.verifyCompletion([
+        { criterion: "tests pass", passed: true, evidence: "test output: 12 passed" },
+      ]);
+      assert.equal(partial.passed, false);
+      assert.equal((await manager.updateFromModel("complete")).rejected, true);
+      const complete = await manager.verifyCompletion([
+        { criterion: "tests pass", passed: true, evidence: "test output: 12 passed" },
+        { criterion: "docs updated", passed: true, evidence: "README includes the new workflow" },
+      ]);
+      assert.equal(complete.passed, true);
+      assert.equal((await manager.updateFromModel("complete")).rejected, false);
     });
   });
 });
@@ -145,6 +176,7 @@ describe("goal tools", () => {
       const created = await createTool.execute({ objective: "  do the thing " });
       assert.equal(created.isError, undefined);
       assert.equal(JSON.parse(created.content as string).goal?.objective, "do the thing");
+      assert.deepEqual(JSON.parse(created.content as string).goal?.completionCriteria, ["do the thing"]);
 
       const badObjective = await createTool.execute({ objective: "   " });
       assert.equal(badObjective.isError, true);
@@ -153,6 +185,11 @@ describe("goal tools", () => {
       assert.equal(badStatus.isError, true);
       assert.match(badStatus.content as string, /complete, blocked, or paused/);
 
+      const unverified = await updateTool.execute({ status: "complete" } as never);
+      assert.equal(unverified.isError, true);
+      const verifyTool = createGoalTools(manager).find((tool) => tool.name === "verify_goal")!;
+      const verified = await verifyTool.execute({ criteria: [{ criterion: "do the thing", passed: true, evidence: "confirmed in current workspace" }] });
+      assert.equal(JSON.parse(verified.content as string).passed, true);
       const completed = await updateTool.execute({ status: "complete" } as never);
       assert.equal(completed.isError, undefined);
       assert.equal(JSON.parse(completed.content as string).goal?.status, "complete");
@@ -187,6 +224,10 @@ describe("goal command parsing", () => {
       parseGoalCommand("/goal fix the flaky test --token-budget 9000"),
       { kind: "set", objective: "fix the flaky test", tokenBudget: 9000 },
     );
+    assert.deepEqual(
+      parseGoalCommand('/goal ship feature --criteria "tests pass || docs updated" --token-budget 9000'),
+      { kind: "set", objective: "ship feature", tokenBudget: 9000, completionCriteria: ["tests pass", "docs updated"] },
+    );
     assert.equal(parseGoalCommand("/read x"), undefined);
   });
 });
@@ -211,6 +252,7 @@ describe("goal runtime steering", () => {
       const third = await runtime.prepareMessages([{ role: "user", content: "hi" }]);
       assert.match(third.at(-1)!.content as string, /Continue working toward the active thread goal/);
 
+      await session.manager.verifyCompletion([{ criterion: "ship the release", passed: true, evidence: "release artifacts verified" }]);
       await session.manager.updateFromModel("complete");
       assert.equal(await runtime.shouldContinue(), undefined);
       assert.equal(await runtime.isActive(), false);

@@ -105,6 +105,18 @@ describe("parseCliArgs", () => {
     assert.equal(result.mode, "plan"); // default mode
   });
 
+  it("parses explicit goal completion criteria", () => {
+    const result = parseCliArgs([
+      "--goal", "ship feature",
+      "--goal-criteria", "tests pass || docs updated",
+    ]);
+    assert.deepEqual(result.goal, {
+      objective: "ship feature",
+      completionCriteria: ["tests pass", "docs updated"],
+    });
+    assert.throws(() => parseCliArgs(["--goal-criteria", " || "]), /1–20 non-empty criteria/);
+  });
+
   it("parses --mode flag", () => {
     const result = parseCliArgs(["--mode", "plan", "do something"]);
     assert.equal(result.mode, "plan");

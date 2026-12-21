@@ -4,6 +4,7 @@ import {
   goalSnapshot,
   isUnfinished,
   validateObjective,
+  validateCompletionCriteria,
   validateTokenBudget,
   type GoalSnapshot,
   type GoalState,
@@ -75,14 +76,15 @@ export class GoalManager {
   }
 
   /** Model-initiated creation. Fails when an unfinished goal already exists. */
-  async createFromModel(objective: unknown, tokenBudget?: unknown): Promise<GoalState> {
+  async createFromModel(objective: unknown, tokenBudget?: unknown, completionCriteria?: unknown): Promise<GoalState> {
     const text = validateObjective(objective);
     const budget = validateTokenBudget(tokenBudget, this.maxGoalTokenBudget);
+    const criteria = validateCompletionCriteria(completionCriteria, text);
     const created = await this.store.update(this.sessionId, (current) => {
       if (isUnfinished(current)) {
         throw new Error("cannot create a new goal because this thread has an unfinished goal; complete the existing goal first");
       }
-      return this.newGoal(text, budget);
+      return this.newGoal(text, budget, criteria);
     });
     if (!created) throw new Error("failed to persist the new goal");
     this.pendingGoalCreated = true;
@@ -98,6 +100,7 @@ export class GoalManager {
     objective?: string;
     status?: GoalStatus;
     tokenBudget?: number | null;
+    completionCriteria?: string[];
     clear?: boolean;
   }): Promise<GoalState | undefined> {
     if (input.clear) {
@@ -113,12 +116,20 @@ export class GoalManager {
     const status = input.status;
     const updated = await this.store.update(this.sessionId, (current) => {
       const now = Date.now();
-      if (objective !== undefined) {
+      if (objective !== undefined || input.completionCriteria !== undefined) {
         const objectiveEdited = current !== undefined && current.goalId !== undefined;
+        const nextObjective = objective ?? current?.objective;
+        if (!nextObjective) throw new Error("goal objective is required");
+        const criteria = input.completionCriteria !== undefined
+          ? validateCompletionCriteria(input.completionCriteria, nextObjective)
+          : objective !== undefined
+            ? validateCompletionCriteria(undefined, nextObjective)
+            : current?.completionCriteria ?? [nextObjective];
         const next: GoalState = {
           sessionId: this.sessionId,
           goalId: current?.goalId ?? randomUUID(),
-          objective,
+          objective: nextObjective,
+          completionCriteria: criteria,
           status: status ?? "active",
           ...(budget !== undefined ? { tokenBudget: budget } : current?.tokenBudget !== undefined ? { tokenBudget: current.tokenBudget } : {}),
           tokensUsed: current?.tokensUsed ?? 0,
@@ -136,6 +147,9 @@ export class GoalManager {
         return next;
       }
       if (!current) throw new Error("no goal exists for this thread");
+      if (status === "complete" && current.completionVerification?.passed !== true) {
+        throw new Error("cannot complete goal until verify_goal passes every completion criterion with evidence");
+      }
       return {
         ...current,
         status: status ?? current.status,
@@ -174,13 +188,49 @@ export class GoalManager {
         message: "update_goal can only mark the existing goal complete, blocked, or paused at the user's explicit request; resume, budget-limited, and usage-limited status changes are controlled by the user or system",
       };
     }
+    let completionRejected = false;
     const updated = await this.store.update(this.sessionId, (current) => {
       if (!current) return undefined;
+      if (status === "complete" && current.completionVerification?.passed !== true) {
+        completionRejected = true;
+        return undefined;
+      }
       return { ...current, status: status as GoalStatus, updatedAt: Date.now() };
     });
+    if (completionRejected) {
+      return { rejected: true, message: "cannot complete goal until verify_goal passes every completion criterion with evidence" };
+    }
     if (!updated) return { rejected: true, message: "cannot update goal because this thread has no goal" };
     this.emit(updated, "status_changed");
     return { goal: updated, rejected: false, message: `Goal status: ${updated.status}` };
+  }
+
+  async verifyCompletion(input: unknown): Promise<{ goal?: GoalState; passed: boolean; message: string }> {
+    const goal = await this.store.get(this.sessionId);
+    if (!goal) return { passed: false, message: "cannot verify goal because this thread has no goal" };
+    if (!Array.isArray(input)) return { passed: false, message: "criteria must be an array" };
+    const byCriterion = new Map<string, { passed: boolean; evidence: string }>();
+    for (const item of input) {
+      if (typeof item !== "object" || item === null) return { passed: false, message: "each criterion needs passed and evidence fields" };
+      const entry = item as Record<string, unknown>;
+      if (typeof entry.criterion !== "string" || typeof entry.passed !== "boolean" || typeof entry.evidence !== "string") {
+        return { passed: false, message: "each criterion needs a string criterion, boolean passed, and string evidence" };
+      }
+      byCriterion.set(entry.criterion.trim(), { passed: entry.passed, evidence: entry.evidence.trim() });
+    }
+    const criteria = (goal.completionCriteria?.length ? goal.completionCriteria : [goal.objective]).map((criterion) => {
+      const result = byCriterion.get(criterion);
+      return { criterion, passed: result?.passed === true && Boolean(result.evidence), evidence: result?.evidence ?? "missing verification evidence" };
+    });
+    const passed = criteria.length > 0 && criteria.every((criterion) => criterion.passed);
+    let updated: GoalState | undefined;
+    await this.store.update(this.sessionId, (current) => {
+      if (!current || current.goalId !== goal.goalId) return undefined;
+      updated = { ...current, completionVerification: { passed, criteria, verifiedAt: Date.now() }, updatedAt: Date.now() };
+      return updated;
+    });
+    if (updated) this.emit(updated, "status_changed");
+    return { ...(updated ? { goal: updated } : {}), passed, message: passed ? "All completion criteria passed with evidence." : "Completion verification failed or is incomplete. Continue working on the unmet criteria." };
   }
 
   /** Add token and elapsed-time usage to the current active goal. */
@@ -213,12 +263,13 @@ export class GoalManager {
     return updated;
   }
 
-  private newGoal(objective: string, tokenBudget?: number): GoalState {
+  private newGoal(objective: string, tokenBudget?: number, completionCriteria: string[] = [objective]): GoalState {
     const now = Date.now();
     return {
       sessionId: this.sessionId,
       goalId: randomUUID(),
       objective,
+      completionCriteria,
       status: "active",
       ...(tokenBudget !== undefined ? { tokenBudget } : {}),
       tokensUsed: 0,

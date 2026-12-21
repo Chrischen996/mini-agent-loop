@@ -707,6 +707,7 @@ async function main(): Promise<void> {
           : {}),
         ...(status ? { status } : {}),
         ...(goalIntent.tokenBudget !== undefined ? { tokenBudget: goalIntent.tokenBudget } : {}),
+        ...(goalIntent.completionCriteria !== undefined ? { completionCriteria: goalIntent.completionCriteria } : {}),
       });
       console.error(goalNotice(updated));
       // `--goal "... --bg"`: hand the goal to a detached worktree worker and
