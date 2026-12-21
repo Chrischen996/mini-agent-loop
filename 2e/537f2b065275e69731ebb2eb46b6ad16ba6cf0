@@ -1,0 +1,82 @@
+src/cli.ts
+  s_1f670d72cfd073::t_f60b8b045bc88c 710
+README.md
+  s_1f670d72cfd073::t_962ceb79ae9600 319-323
+  s_1f670d72cfd073::t_f0bbf7ca82b457 324-325
+src/goal/tools.ts
+  s_1f670d72cfd073::t_ede8e38a76807d 9,74-80,92-93,131,164-200,204
+  s_1f670d72cfd073::t_eb6bbb24ee40e7 207
+  s_1f670d72cfd073::t_bb05ca3a1ea50b 201-203
+  s_1f670d72cfd073::t_1804ca0509a86d 205-206
+src/goal/command.ts
+  s_1f670d72cfd073::t_f60b8b045bc88c 6,29,32,40-46,57
+src/goal/store.ts
+  s_1f670d72cfd073::t_d0cc97bb389dbf 40-45
+src/goal/manager.ts
+  s_1f670d72cfd073::t_aa7b8ae7412d9c 191,195-196,200-202
+  s_1f670d72cfd073::t_eb6bbb24ee40e7 150-152,221
+  s_1f670d72cfd073::t_a8031be1a5e48d 7,79,82,87,103,194,197,208-220,222-235,266,272
+  s_1f670d72cfd073::t_24abf2b089f9c2 119,121-127,131-132
+src/cli/parse-args.ts
+  s_1f670d72cfd073::t_4cda900fc9a9e4 120
+  s_1f670d72cfd073::t_f0bbf7ca82b457 40,134-143
+  s_1f670d72cfd073::t_1df5d0d48e4221 144
+src/goal/display.ts
+  s_1f670d72cfd073::t_f60b8b045bc88c 3,76-77
+src/goal/steering.ts
+  s_1f670d72cfd073::t_eb6bbb24ee40e7 31-33,56-57,66,80-83,103-106
+  s_1f670d72cfd073::t_7b045b5f10db89 128
+  s_1f670d72cfd073::t_ede8e38a76807d 127,129-134
+src/tui/session/goal-submit.ts
+  s_1f670d72cfd073::t_f60b8b045bc88c 107
+test/goal.test.ts
+  s_1f670d72cfd073::t_bd1f2fa2be2754 143-160
+  s_1f670d72cfd073::t_d0cc97bb389dbf 190
+  s_1f670d72cfd073::t_962ceb79ae9600 125-126,255
+  s_1f670d72cfd073::t_f8f9c2139a9c08 90-99,179,188-189,191-192,227-229
+  s_1f670d72cfd073::t_1b30c8f69ebd86 129-130
+  s_1f670d72cfd073::t_38711b32ffc0c9 40
+  s_1f670d72cfd073::t_89290792956644 230
+src/goal/types.ts
+  s_1f670d72cfd073::t_a8031be1a5e48d 18,20-25,82-93
+  s_1f670d72cfd073::t_eb6bbb24ee40e7 19
+  s_1f670d72cfd073::t_de8cc7fa82869b 94-95
+test/cli.test.ts
+  s_1f670d72cfd073::t_4cda900fc9a9e4 108-119
+src/server/routes/sessions.ts
+  s_1f670d72cfd073::t_f60b8b045bc88c 145-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "2e537f2b065275e69731ebb2eb46b6ad16ba6cf0",
+  "prompts": {},
+  "sessions": {
+    "s_1f670d72cfd073": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2963f-b970-7183-9034-7a169844e8db",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1b30c8f69ebd86": 16,
+    "t_24abf2b089f9c2": 16,
+    "t_38711b32ffc0c9": 16,
+    "t_4cda900fc9a9e4": 16,
+    "t_7b045b5f10db89": 16,
+    "t_962ceb79ae9600": 16,
+    "t_a8031be1a5e48d": 16,
+    "t_aa7b8ae7412d9c": 16,
+    "t_bc1888aa04cfac": 16,
+    "t_bd1f2fa2be2754": 16,
+    "t_d0cc97bb389dbf": 16,
+    "t_eb6bbb24ee40e7": 16,
+    "t_ede8e38a76807d": 16,
+    "t_f0bbf7ca82b457": 16,
+    "t_f60b8b045bc88c": 16,
+    "t_f8f9c2139a9c08": 16
+  }
+}
