@@ -1,0 +1,395 @@
+src/tui/session/command-domains.ts
+  s_4358e81c5d395d::t_23d302f499105c 633
+  s_4358e81c5d395d::t_67f20a559b487f 542
+  s_4358e81c5d395d::t_bb76b191f6a17a 581-585
+  s_4358e81c5d395d::t_7d0540a59f70dd 586-587,597,599-619,625-632,635-638,640,651,653,655,661,664,669-675,677,686-687,695-696,698
+  s_4358e81c5d395d::t_0287acb260cdd0 620-624
+  s_4358e81c5d395d::t_b77d3754bfc1c4 656
+  s_4358e81c5d395d::t_b9a5f4d182d8ab 694
+  s_4358e81c5d395d::t_98e949b2363c34 634
+  s_4358e81c5d395d::t_71cf3fb907aee3 641
+  s_4358e81c5d395d::t_d65c89a86a194f 539
+  s_4358e81c5d395d::t_b6b73eff3f7ac4 701-704
+  s_4358e81c5d395d::t_3b69e2e7a10337 540-541
+src/tui/input-utils.ts
+  s_c254eb8f2695e2::t_c3921db524d2d3 111
+src/llm/index.ts
+  s_c254eb8f2695e2::t_003b114e87c342 55
+test/plan-tui-commands.test.ts
+  s_c254eb8f2695e2::t_39206ce7c62c18 94-95,100-101
+src/tui/types.ts
+  s_c254eb8f2695e2::t_34a32119360efe 39,44-45
+test/tui-consistency.test.ts
+  s_c254eb8f2695e2::t_83051fcceb9f1d 267,280
+src/tui/components/Overlays.tsx
+  s_c254eb8f2695e2::t_025740c9a301e2 260,265
+src/tui/components/AskUserPanel.tsx
+  s_18ec81e416ec57::t_ae517d44b19cce 33,35,37,46-47
+  s_18ec81e416ec57::t_64c31f5af92a69 63-64
+src/tui/model-picker.ts
+  s_c254eb8f2695e2::t_066188adf3ea74 48
+  s_c254eb8f2695e2::t_c86383c9a3baad 47
+src/tui/profile-manager.ts
+  s_7928f4606e6ff9::t_1880e3f58d613c 231,253-254
+src/models.ts
+  s_c254eb8f2695e2::t_4559be386da2c3 769
+  s_c254eb8f2695e2::t_c86383c9a3baad 782,792
+src/llm/http-error.ts
+  s_c254eb8f2695e2::t_5c5a85a0509c62 54-55
+  s_c254eb8f2695e2::t_7310236b31fecf 21-36,38-43,45-46,53,65-69
+test/models.test.ts
+  s_c254eb8f2695e2::t_4a24cbb7682a92 47-58
+src/tui/session/turn-execution.ts
+  s_537d3e4a563a28::t_2cba60e168cd67 510-515,517-531
+  s_537d3e4a563a28::t_06ea07e6f11cc1 257,271-279,312-319,458,516
+  s_537d3e4a563a28::t_d56c4dd8d23e61 51-57
+  s_537d3e4a563a28::t_42b8416a85053e 254,256
+src/tui/features/model-profile/add-custom-model.ts
+  s_c254eb8f2695e2::t_9d5b665c085d11 91-100,111
+  s_c254eb8f2695e2::t_59fafd2826bb71 13,115-117
+  s_c254eb8f2695e2::t_742f1014b3cf12 112-114
+  s_c254eb8f2695e2::t_e89705d67ad2b2 2,106-107
+src/tui/hooks/useSessionLayout.ts
+  s_c254eb8f2695e2::t_bd70f15d4b57d9 92
+src/requirement/spec.ts
+  s_537d3e4a563a28::t_a959baddfc7261 65-67
+  s_537d3e4a563a28::t_0d321e4b476e00 8-9,22-23,25,34-64,68-93
+  s_537d3e4a563a28::t_bcfbda042a4ffd 94
+src/tui/model-command.ts
+  s_c254eb8f2695e2::t_c7146d4b891cec 10,159-160
+test/tui-ask-user-card-metrics.test.ts
+  s_18ec81e416ec57::t_26dfffbee34669 119
+  s_18ec81e416ec57::t_1e794fb225a835 127
+  s_18ec81e416ec57::t_edce25d63698f2 111-112,124-126
+src/tui/hooks/useAutocomplete.ts
+  s_7928f4606e6ff9::t_1f77a163aaaaf3 140
+  s_7928f4606e6ff9::t_ca6b9ae860e5cd 398-401
+  s_7928f4606e6ff9::t_a1b57b4d932189 90,210,299-302,394
+README.zh-CN.md
+  s_c254eb8f2695e2::t_d284d341ee932e 450
+src/llm/retry.ts
+  s_c254eb8f2695e2::t_7310236b31fecf 132
+  s_c254eb8f2695e2::t_17e8d2ceb79975 170
+  s_c254eb8f2695e2::t_d6c84fe21803dc 171
+test/tui-ink-app.test.ts
+  s_537d3e4a563a28::t_d54354e1747f86 1796,1801
+  s_4358e81c5d395d::t_482a8c9f95759f 193,195-197
+  s_537d3e4a563a28::t_7d35c010dc908f 34-41,173-174,176-178
+  s_c254eb8f2695e2::t_579511a7be9286 256-257,1994,1999,2002-2004,2007-2009
+  s_7928f4606e6ff9::t_06da44a74e66ad 2025-2031
+  s_537d3e4a563a28::t_7762026c282460 1122-1130
+  s_8d653b4caf9386::t_faba75f1a9f21e 2092-2095
+  s_537d3e4a563a28::t_b45c4054ac199b 20,204-255
+  s_8d653b4caf9386::t_0eddc96ff93a31 1980-1993
+  s_7928f4606e6ff9::t_6208ecd25a62f0 2010-2024,2032-2052
+  s_c254eb8f2695e2::t_066188adf3ea74 2123,2125
+  s_537d3e4a563a28::t_cf4a09549e8b9b 2224
+  s_c254eb8f2695e2::t_4a03d8ead90e76 258
+src/subagent/tool.ts
+  s_a829e8afd38458::t_42479895c39be7 64,71-72,664-666,669
+  s_7928f4606e6ff9::t_50d7ce6bf087a2 65-70
+  s_a829e8afd38458::t_39183fd00f9d70 667-668
+src/tui/hooks/useCommandCascadeContext.ts
+  s_4358e81c5d395d::t_e847665917ea96 63
+  s_4358e81c5d395d::t_ba4d36e9c0aa72 165
+  s_4358e81c5d395d::t_8a9385ba0ca548 88
+  s_4358e81c5d395d::t_c10b4de3eba711 191
+  s_4358e81c5d395d::t_c5e0e479356d46 133
+  s_4358e81c5d395d::t_2f3c812aca80ee 128
+  s_4358e81c5d395d::t_eefc588f7a7aa1 89-91
+  s_4358e81c5d395d::t_0ce2c303b37338 192-193
+src/plan-formatter.ts
+  s_c254eb8f2695e2::t_4951db6b69b70b 39,43,51,78-100,104,114,140
+  s_c254eb8f2695e2::t_d09627b3f865f6 40-42,44-50,52-77,101-103,105-113,115,141-144,152-154,158-169
+test/subagent.test.ts
+  s_7928f4606e6ff9::t_54c13d02c66779 1192-1221
+  s_a829e8afd38458::t_2f0accd7e8e161 1006-1064
+CHANGELOG.md
+  s_537d3e4a563a28::t_be7330b090305e 155-159
+src/profile-store.ts
+  s_c254eb8f2695e2::t_e89705d67ad2b2 178-186,263
+test/tui-input.test.ts
+  s_c254eb8f2695e2::t_d539a6f8dab36e 253
+test/requirement-spec.test.ts
+  s_537d3e4a563a28::t_683177b196f104 5,7-9,66-111
+  s_537d3e4a563a28::t_f820af6100f49d 112
+src/llm/chat.ts
+  s_c254eb8f2695e2::t_7310236b31fecf 319,472
+test/tui-state.test.ts
+  s_c254eb8f2695e2::t_39206ce7c62c18 22-23,25-27,34-62
+  s_c254eb8f2695e2::t_21e296358397a2 63-64
+test/retry.test.ts
+  s_c254eb8f2695e2::t_003b114e87c342 64-69
+src/tui/hooks/useModelControls.ts
+  s_7928f4606e6ff9::t_a663f5f5d93886 114-118
+  s_4358e81c5d395d::t_390ebb70d2bcba 75
+README.md
+  s_4358e81c5d395d::t_d516da8e321003 1337-1350
+  s_c254eb8f2695e2::t_d284d341ee932e 676,680-684
+  s_4358e81c5d395d::t_201091f5209a97 29-33
+src/tui/requirement-continue.ts
+  s_c254eb8f2695e2::t_b3a438176022aa 15-19,23,30,33,36,58-96,108-111,113-117,129-143,150-164,179-181
+  s_4358e81c5d395d::t_fafcdf0b8ed68c 144-149
+  s_4358e81c5d395d::t_4939aa23e7b509 168-173
+  s_4358e81c5d395d::t_b7f61a30c0a9e5 124
+  s_4358e81c5d395d::t_910d484e37026f 102-105,107
+src/tui/AgentSessionApp.tsx
+  s_7928f4606e6ff9::t_6ed9037702dba2 679
+  s_4358e81c5d395d::t_e1621aee10c4c0 592
+  s_4358e81c5d395d::t_8917f953ee06ff 60-62
+  s_7928f4606e6ff9::t_9b24540c26ca39 664-678,680-685
+  s_c254eb8f2695e2::t_c7146d4b891cec 96,1131-1140
+  s_4358e81c5d395d::t_450543c2ac7038 625,872-893,895-919
+  s_4358e81c5d395d::t_8e5cd3fe218613 825
+  s_4358e81c5d395d::t_2b23510471b907 38-39
+  s_4358e81c5d395d::t_720d5078be7ca2 849
+  s_4358e81c5d395d::t_3882ae0a60d207 894
+  s_4358e81c5d395d::t_f2cca0957a6b5e 622-624
+  s_4358e81c5d395d::t_051025a200c296 626-627
+  s_7928f4606e6ff9::t_631c8ec835986e 686
+  s_4358e81c5d395d::t_a6ad514a8ea79e 920-922
+src/tui/features/model-profile/index.ts
+  s_c254eb8f2695e2::t_c7d25907b9df89 5-12,24-39,42-43
+  s_7928f4606e6ff9::t_8e2cad1f85cbc1 222
+  s_c254eb8f2695e2::t_8bf6984ab1ca9c 264-268
+  s_c254eb8f2695e2::t_dc13d024cbab8a 40-41,45,48-49,196,218
+  s_c254eb8f2695e2::t_89db978527f925 198,204-209
+  s_c254eb8f2695e2::t_64ba1f29e95fb8 44,46-47
+  s_c254eb8f2695e2::t_87313bba8804f9 214
+  s_7928f4606e6ff9::t_bc6bb68087815e 225
+  s_c254eb8f2695e2::t_58f08f84ee4663 257-263,269
+test/add-custom-model.test.ts
+  s_c254eb8f2695e2::t_87313bba8804f9 139-155
+  s_c254eb8f2695e2::t_003b114e87c342 10,39-43,120-136
+  s_c254eb8f2695e2::t_3a1141a7afd0ed 92-119,137-138
+  s_c254eb8f2695e2::t_3d64e7d17ba79a 15,240-256,262,329
+  s_c254eb8f2695e2::t_485888dd6523e1 13,257-261,263-328,330
+src/tui/session/prompt-submit.ts
+  s_c254eb8f2695e2::t_d539a6f8dab36e 61-67
+  s_c254eb8f2695e2::t_d04f1c7819ee3d 96-103
+src/tui/session/command-cascade.ts
+  s_4358e81c5d395d::t_a1592c24484d0e 90
+  s_537d3e4a563a28::t_51be7bf25b297b 18,113-126
+  s_4358e81c5d395d::t_75e4244d8f60cd 112
+test/tui-prompt-submit.test.ts
+  s_c254eb8f2695e2::t_087d8eb52d496d 141-149
+  s_c254eb8f2695e2::t_d539a6f8dab36e 150-159
+test/profile-store.test.ts
+  s_c254eb8f2695e2::t_ffbfc4f8b8b6c8 17,66-72
+  s_c254eb8f2695e2::t_90f8cde3b0466e 73-75
+test/llm.test.ts
+  s_c254eb8f2695e2::t_003b114e87c342 491-514
+test/pipeline-orchestrator.test.ts
+  s_a829e8afd38458::t_4306af63620ba9 337-340,343-359,365,369,374,376-379
+  s_a829e8afd38458::t_9a1b69eb3d45ee 341-342
+  s_a829e8afd38458::t_09a1e90aaee3fd 360-364,366-368,370-373
+  s_a829e8afd38458::t_8aee54007db963 375
+test/tui-command-cascade.test.ts
+  s_4358e81c5d395d::t_a05c6a522b2233 358-360
+  s_4358e81c5d395d::t_a0a55248040294 616-621
+  s_4358e81c5d395d::t_33cf822d2746d1 483-490,492,497-498,503-510,560-563,574-578,583,589,598-602,607,613,622-628
+  s_4358e81c5d395d::t_bc689befc67f5c 334
+  s_4358e81c5d395d::t_265d02123d3c24 337-338
+  s_4358e81c5d395d::t_e609642208a22a 499-500
+  s_4358e81c5d395d::t_9a9476b9fc37ab 456-459
+  s_4358e81c5d395d::t_a07a8329b0e4f9 491
+  s_4358e81c5d395d::t_e4572e7e02fb7c 533-534,538
+  s_4358e81c5d395d::t_a2401fb5d91166 388-390
+  s_4358e81c5d395d::t_dc59a5655d912e 493-496,501-502
+  s_4358e81c5d395d::t_7b57c96bf657fe 67
+  s_4358e81c5d395d::t_0786aa858de8bb 463
+  s_4358e81c5d395d::t_6714c91e89ad17 450,453-455,460-462,464
+  s_4358e81c5d395d::t_b5c0c592d02b31 604
+  s_9e127a2ed702f8::t_08930ec6ab5002 553-559,564-573,579-582,584-588,590-597,603,605-606,608-612,614-615,629
+test/requirement-commands.test.ts
+  s_c254eb8f2695e2::t_1fd8977af37f8d 3,12-13,17,25-31,34,192,303,343-345,350-351,733-775,881-913,919-1011,1022,1027-1039,1041-1042,1044-1118,1132,1143,1160-1377
+src/tui/requirement-commands.ts
+  s_4358e81c5d395d::t_6a140f4e8ee5d7 595
+  s_4358e81c5d395d::t_4839e4c5f89b89 665-668,670
+  s_4358e81c5d395d::t_8ffe9cac0a58f3 579
+  s_4358e81c5d395d::t_cc30c73cbcd458 674
+  s_4358e81c5d395d::t_ad446a0b81d4c2 700-707
+  s_4358e81c5d395d::t_0c485f18d55a0f 713-717
+  s_4358e81c5d395d::t_ad41b4e78282ca 368-369
+  s_4358e81c5d395d::t_e3b789432ae128 477-479,483
+  s_4358e81c5d395d::t_d67bcc3ba60cf9 164-165
+  s_4358e81c5d395d::t_73ab3aee9ce23e 375-376
+  s_4358e81c5d395d::t_541563d59aa8f3 394-395
+  s_c254eb8f2695e2::t_adc7d824690bf7 574
+  s_c254eb8f2695e2::t_f063c18805643a 34,124-125,127-128,167-181,206-211,214,219-224,227,338-354,377-385,416-418,464-468,470,497-506,516-530,562-573,575-576,596,599-611,624-636,682-694
+  s_4358e81c5d395d::t_e3eaead6e275d8 590-591
+  s_c254eb8f2695e2::t_0e99492b296c5c 355-356
+src/tui/terminal-overlay-lines.ts
+  s_18ec81e416ec57::t_a8d42361a8bcb9 126-127,154
+  s_18ec81e416ec57::t_d0de21a3fdfa33 131
+  s_18ec81e416ec57::t_ed78b814b4253e 144
+  s_18ec81e416ec57::t_ff2d9f1aac2276 157
+  s_18ec81e416ec57::t_e6db4cdb29beea 162
+  s_c254eb8f2695e2::t_cb1e60b85d1ff9 500,505
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "9d1020ee920a99f59445360f87050bde4d839c2a",
+  "prompts": {},
+  "sessions": {
+    "s_18ec81e416ec57": {
+      "agent_id": {
+        "tool": "github-copilot-cli",
+        "id": "ea9bc3d4-c800-4827-be3c-9d1ace28e6e1",
+        "model": "unknown"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_4358e81c5d395d": {
+      "agent_id": {
+        "tool": "github-copilot-cli",
+        "id": "09c6a78e-b7d5-4b6f-8d28-882877e5e87d",
+        "model": "unknown"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_537d3e4a563a28": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27923-5339-7c61-9e40-915ef5131fd9",
+        "model": "auto/deepseek-v4.1-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_7928f4606e6ff9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29672-4c47-7911-af5c-0613d2cf38a7",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_8d653b4caf9386": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282f3-859c-73e2-81af-d4a4415c8271",
+        "model": "zhongkeyunx/deepseek-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_9e127a2ed702f8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26e1c-ede8-7562-8e99-2c2d68ee99d9",
+        "model": "workbuddy-ai/hy4flash-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_a829e8afd38458": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2828d-af3e-75c0-867e-4b56d5d245ef",
+        "model": "aizhongzhuan/gpt-6.1-sol"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_c254eb8f2695e2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a286db-70f3-7ec0-83d2-e8a21dbeaf7a",
+        "model": "aizhongzhuan/gpt-6-astra"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_003b114e87c342": 18,
+    "t_006c1b1530df95": 5,
+    "t_025740c9a301e2": 6,
+    "t_05d65d36834ada": 5,
+    "t_066188adf3ea74": 19,
+    "t_06da44a74e66ad": 8,
+    "t_087d8eb52d496d": 10,
+    "t_09a1e90aaee3fd": 13,
+    "t_0a12a3d12b188e": 9,
+    "t_0eddc96ff93a31": 9,
+    "t_14f844356cb0f8": 6,
+    "t_17e8d2ceb79975": 18,
+    "t_1880e3f58d613c": 8,
+    "t_1e97385a788eb4": 8,
+    "t_1f77a163aaaaf3": 8,
+    "t_1fd8977af37f8d": 19,
+    "t_2d1ebffa333005": 8,
+    "t_2f0accd7e8e161": 13,
+    "t_309fedfa7b1fcd": 8,
+    "t_3419c1559ed6f5": 13,
+    "t_34a32119360efe": 6,
+    "t_39183fd00f9d70": 13,
+    "t_39206ce7c62c18": 19,
+    "t_3a1141a7afd0ed": 6,
+    "t_3bb7f533189419": 8,
+    "t_3d64e7d17ba79a": 18,
+    "t_3fa2e59981e483": 5,
+    "t_42248366bd90b1": 8,
+    "t_42479895c39be7": 13,
+    "t_4306af63620ba9": 13,
+    "t_43cd648b13a6c9": 19,
+    "t_4559be386da2c3": 19,
+    "t_45f30dbdcee35e": 5,
+    "t_485888dd6523e1": 19,
+    "t_4951db6b69b70b": 18,
+    "t_4a24cbb7682a92": 19,
+    "t_4d98bc41638e8c": 5,
+    "t_50d7ce6bf087a2": 8,
+    "t_54c13d02c66779": 8,
+    "t_579511a7be9286": 13,
+    "t_583fa653f0ffb0": 19,
+    "t_58f08f84ee4663": 6,
+    "t_59fafd2826bb71": 6,
+    "t_5c5a85a0509c62": 18,
+    "t_6208ecd25a62f0": 8,
+    "t_64ba1f29e95fb8": 19,
+    "t_6916e52d60b952": 8,
+    "t_6ed9037702dba2": 8,
+    "t_7310236b31fecf": 18,
+    "t_73b5570a752c61": 7,
+    "t_742f1014b3cf12": 6,
+    "t_7969a21b8cb708": 8,
+    "t_7f10dd0463f0c9": 5,
+    "t_7fd9ac90d50143": 22,
+    "t_83051fcceb9f1d": 19,
+    "t_87313bba8804f9": 6,
+    "t_89db978527f925": 19,
+    "t_8aee54007db963": 13,
+    "t_8bf6984ab1ca9c": 6,
+    "t_8e2cad1f85cbc1": 8,
+    "t_8fb14513bdb322": 8,
+    "t_9a1b69eb3d45ee": 13,
+    "t_9b24540c26ca39": 8,
+    "t_9d5b665c085d11": 18,
+    "t_a1b57b4d932189": 8,
+    "t_a663f5f5d93886": 8,
+    "t_adc7d824690bf7": 19,
+    "t_add2331b226bdb": 8,
+    "t_b3a438176022aa": 19,
+    "t_b53c5d8949eca9": 8,
+    "t_bc6bb68087815e": 8,
+    "t_bd70f15d4b57d9": 6,
+    "t_bddce74a738437": 8,
+    "t_c0725eeda1212d": 2,
+    "t_c3921db524d2d3": 6,
+    "t_c4d8d55934f30f": 8,
+    "t_c7146d4b891cec": 10,
+    "t_c7d25907b9df89": 19,
+    "t_c86383c9a3baad": 19,
+    "t_ca6b9ae860e5cd": 8,
+    "t_cb1e60b85d1ff9": 6,
+    "t_cdbe3d24306539": 5,
+    "t_d04f1c7819ee3d": 10,
+    "t_d284d341ee932e": 6,
+    "t_d539a6f8dab36e": 13,
+    "t_dc13d024cbab8a": 18,
+    "t_e443a6fd90427f": 5,
+    "t_e89705d67ad2b2": 5,
+    "t_f063c18805643a": 19,
+    "t_f57b464bc823a2": 5,
+    "t_faba75f1a9f21e": 6,
+    "t_ffbfc4f8b8b6c8": 5
+  }
+}
