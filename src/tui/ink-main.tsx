@@ -16,6 +16,7 @@ import { createAllTools, createTools, createBgTaskSuite, createBgTaskTools } fro
 import { BgTaskManager, stableBgTaskInstanceId } from "../bg-tasks/manager.js";
 import { createSandboxRunner } from "../sandbox/index.ts";
 import { createMcpRuntimeFromEnv } from "../mcp/runtime.ts";
+import { createMcpApprovalGate, mcpAllowlistFromEnv, mcpAutoApproveFromEnv } from "../mcp/approval.ts";
 import { createCodebaseRuntimeFromEnv } from "../codebase/runtime.ts";
 import { runExitCleanup } from "./exit-cleanup.ts";
 import { createIncrementalStdoutHandle } from "./incremental-renderer.ts";
@@ -185,6 +186,11 @@ async function runMain(): Promise<void> {
   const systemPromptPromise = loadTuiSystemPromptContext(cwd);
 
   const mcpRuntime = await mcpRuntimePromise;
+  const mcpApproval = createMcpApprovalGate({
+    allow: mcpAutoApproveFromEnv(),
+    allowlist: mcpAllowlistFromEnv(),
+    approvalHint: "Set MINI_AGENT_MCP_AUTO_APPROVE=1 or MINI_AGENT_MCP_ALLOW=server[/tool].",
+  });
   const sandboxRunner = await sandboxRunnerPromise;
   const bgSuite = await bgSuitePromise;
   // Handshakes are already running (deferConnect); the frame below renders
@@ -244,6 +250,8 @@ async function runMain(): Promise<void> {
         codebaseProvider: codebaseRuntime.semanticProvider,
         sandboxRunner,
         backgroundTaskManager: bgManagerForCwd(workspaceCwd),
+        mcpTools: mcpRuntime.toolProvider(),
+        mcpApproval,
         modeRequest: true,
         askUser: true,
       }),

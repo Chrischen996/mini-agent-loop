@@ -28,8 +28,8 @@ import type { AgentMessage } from "./types.ts";
 import { MemoryStore } from "./orchestration/memory-store.ts";
 import { createAutoMemoryHook, isAutoMemoryEnabled } from "./memory/auto-memory.ts";
 import {
-  defaultSkillRegistry,
   discoverWorkspaceSkills,
+  getWorkspaceSkillRegistry,
   loadSkillNamesFromEnv,
 } from "./skills/index.ts";
 import {
@@ -426,7 +426,8 @@ async function main(): Promise<void> {
   // `workerRecord.task`, so their objectives expand too.
   const cwd = process.cwd();
   const prompt = await expandAtRefsText(thinking.prompt || parsed.goal?.objective || "", cwd);
-  const discoveredSkills = await discoverWorkspaceSkills(cwd);
+  const skillRegistry = getWorkspaceSkillRegistry(cwd);
+  const discoveredSkills = await discoverWorkspaceSkills(cwd, skillRegistry);
   let activeSkillNames = loadSkillNamesFromEnv();
   if (discoveredSkills.skills.length > 0) {
     console.error(`[skills] discovered=${discoveredSkills.skills.map((skill) => skill.name).join(",")}`);
@@ -763,6 +764,11 @@ async function main(): Promise<void> {
     };
   }
   try {
+    const mcpApproval = createMcpApprovalGate({
+      allow: allowMcpTools || mcpAutoApproveFromEnv(),
+      allowlist: [...mcpAllowlist, ...mcpAllowlistFromEnv()],
+      approvalHint: "Pass --allow-mcp-tools, --allow-mcp <server[/tool]>, or set MINI_AGENT_MCP_ALLOW.",
+    });
     // Optional background task suite (tmux-backed), controlled by env flag
     let bgTools: import("./tools/types.ts").Tool[] = [];
     let backgroundTaskManager: import("./bg-tasks/manager.js").BgTaskManager | undefined;
@@ -794,14 +800,11 @@ async function main(): Promise<void> {
       codebaseProvider: codebaseRuntime.semanticProvider,
       sandbox: sandboxConfig,
       backgroundTaskManager,
+      mcpTools: mcpRuntime.toolProvider(),
+      mcpApproval,
     });
     sandboxCleanup = cleanup;
 
-    const mcpApproval = createMcpApprovalGate({
-      allow: allowMcpTools || mcpAutoApproveFromEnv(),
-      allowlist: [...mcpAllowlist, ...mcpAllowlistFromEnv()],
-      approvalHint: "Pass --allow-mcp-tools, --allow-mcp <server[/tool]>, or set MINI_AGENT_MCP_ALLOW.",
-    });
     tools = () => {
       const available = resolveToolProvider(mcpRuntime.toolProvider(configuredTools));
       return [
@@ -1178,7 +1181,7 @@ async function main(): Promise<void> {
       agentsMd,
       memorySection,
       skillNames: activeSkillNames,
-      skillRegistry: defaultSkillRegistry,
+      skillRegistry,
       initialMessages: resumedMessages,
       workspaceSnapshot: initialWorkspaceSnapshot,
       sessionPhase: sessionMetadata.snapshot().phase,

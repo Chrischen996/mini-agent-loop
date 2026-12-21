@@ -115,6 +115,20 @@ const DANGEROUS_COMMANDS = new Set([
   "ln",
 ]);
 
+/** Commands whose normal invocation only reads or formats existing data. */
+const PLAN_SAFE_COMMANDS = new Set([
+  "basename", "cat", "cmp", "cut", "diff", "dirname", "echo", "file", "find",
+  "grep", "head", "id", "ls", "md5sum", "pwd", "printf", "realpath", "readlink",
+  "rg", "sha1sum", "sha256sum", "sort", "stat", "tail", "tr", "uniq", "uname",
+  "wc", "which",
+]);
+const PLAN_SAFE_GIT_COMMANDS = new Set([
+  "branch", "describe", "diff", "log", "ls-files", "remote", "rev-parse", "show", "status", "tag",
+]);
+const FIND_MUTATION_OPTIONS = new Set([
+  "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+]);
+
 const SHELL_WRAPPERS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh"]);
 const ENV_WRAPPERS = new Set(["env"]);
 const COMMAND_SEPARATOR_TOKENS = new Set([";", "&&", "||", "|", "|&", "&"]);
@@ -154,6 +168,19 @@ function tokenizeShellCommand(command: string): string[] {
         continue;
       }
       current += char;
+      continue;
+    }
+
+    if (char === "\\" && (command[index + 1] === "\n" || command[index + 1] === "\r")) {
+      if (command[index + 1] === "\r" && command[index + 2] === "\n") index += 2;
+      else index++;
+      continue;
+    }
+
+    if (char === "\n" || char === "\r") {
+      pushCurrent();
+      if (char === "\r" && command[index + 1] === "\n") index++;
+      tokens.push(";");
       continue;
     }
 
@@ -251,6 +278,10 @@ function analyzeShellCommand(command: string, depth = 0): boolean {
   if (!trimmed) return true;
   if (depth > 4) return true;
 
+  // Command substitutions and process substitutions can execute another
+  // command inside an otherwise read-only argument.
+  if (/`|\$\(|(?:^|\s)[<>]\s*\(/.test(trimmed)) return true;
+
   const tokens = tokenizeShellCommand(trimmed);
   if (tokens.length === 0) return true;
 
@@ -289,13 +320,41 @@ function analyzeShellCommand(command: string, depth = 0): boolean {
     }
 
     if (ENV_WRAPPERS.has(commandName)) {
-      const commandIndex = rest.findIndex((token) => !/^[A-Za-z_][A-Za-z0-9_]*=.*/.test(token));
-      if (commandIndex >= 0) {
-        const nested = rest.slice(commandIndex).join(" ");
-        if (analyzeShellCommand(nested, depth + 1)) return true;
+      // Environment overrides such as BASH_ENV and PATH can change what a
+      // nested command executes. Keep env wrappers out of Plan mode.
+      return true;
+    }
+
+    if (commandName === "git") {
+      const subcommand = rest[0]?.toLowerCase();
+      const arguments_ = rest.slice(1);
+      if (!subcommand || !PLAN_SAFE_GIT_COMMANDS.has(subcommand)) return true;
+      if (arguments_.some((token) =>
+        token === "--output" || token.startsWith("--output=") || token === "--ext-diff" || token === "--textconv")) {
+        return true;
       }
+      if (subcommand === "branch") {
+        if (arguments_.some((token) => /^-(?:d|D|m|M|c|C)$/.test(token)
+          || ["--delete", "--move", "--copy", "--edit-description", "--set-upstream-to", "--unset-upstream"].includes(token))) {
+          return true;
+        }
+        const hasListFlag = arguments_.some((token) => token === "-l" || token === "--list");
+        if (!hasListFlag && arguments_.some((token) => !token.startsWith("-"))) return true;
+      }
+      if (subcommand === "tag") {
+        if (arguments_.some((token) => token === "-d" || token === "--delete" || token === "-a" || token === "-s" || token === "-u")) {
+          return true;
+        }
+        const hasListFlag = arguments_.some((token) => token === "-l" || token === "--list");
+        if (!hasListFlag && arguments_.length > 0) return true;
+      }
+      if (subcommand === "remote" && arguments_.some((token) => token !== "-v" && token !== "--verbose")) return true;
       continue;
     }
+
+    if (!PLAN_SAFE_COMMANDS.has(commandName)) return true;
+    if (commandName === "find" && rest.some((token) => FIND_MUTATION_OPTIONS.has(token.toLowerCase()))) return true;
+    if (commandName === "rg" && rest.some((token) => token === "--pre" || token.startsWith("--pre="))) return true;
   }
 
   return false;

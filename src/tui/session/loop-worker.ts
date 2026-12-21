@@ -6,7 +6,7 @@
 
 import { parentPort } from "node:worker_threads";
 import { runAgentTurn, type CheckpointContext, type LoopEvent } from "../../loop.ts";
-import { defaultSkillRegistry } from "../../skills/index.ts";
+import { discoverWorkspaceSkills, getWorkspaceSkillRegistry } from "../../skills/index.ts";
 import type { Tool, ToolResult } from "../../tools/types.ts";
 import type {
   LoopWorkerRequest,
@@ -24,6 +24,7 @@ const pendingTools = new Map<string, { resolve: (result: ToolResult) => void; re
 const pendingQuestions = new Map<string, { resolve: (messages: string[]) => void; reject: (error: Error) => void }>();
 const pendingCheckpoints = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
 let abortController: AbortController | null = null;
+const discoveredSkillWorkspaces = new Set<string>();
 
 function post(message: LoopWorkerResponse): void {
   port.postMessage(message);
@@ -58,6 +59,12 @@ function remoteTools(specs: LoopWorkerToolSpec[]): Tool[] {
 async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promise<void> {
   abortController = new AbortController();
   try {
+    const skillWorkspace = request.options.validationWorkspace ?? request.options.runtimeContext?.cwd ?? process.cwd();
+    const skillRegistry = getWorkspaceSkillRegistry(skillWorkspace);
+    if (!discoveredSkillWorkspaces.has(skillWorkspace)) {
+      await discoverWorkspaceSkills(skillWorkspace, skillRegistry).catch(() => undefined);
+      discoveredSkillWorkspaces.add(skillWorkspace);
+    }
     const messages = await runAgentTurn(request.history, request.userText, {
       llm: request.llm,
       tools: remoteTools(request.tools),
@@ -71,7 +78,7 @@ async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promis
       autoCheckpoint: request.options.autoCheckpoint,
       thinkingMode: request.options.thinkingMode,
       skillNames: request.options.skillNames,
-      skillRegistry: defaultSkillRegistry,
+      skillRegistry,
       autoSubagent: request.options.autoSubagent,
       globalTokenBudget: request.options.globalTokenBudget,
       maxTurns: request.options.maxTurns,

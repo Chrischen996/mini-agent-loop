@@ -101,6 +101,8 @@ export function createWebWorkspaceToolProvider(config: WebWorkspaceToolsConfig):
     codebaseProvider: config.codebaseProvider,
     sandbox: config.sandbox,
     sandboxRunner: config.sandboxRunner,
+    mcpTools: config.mcpTools,
+    mcpApproval: config.mcpApproval,
     backgroundTaskManager: config.backgroundTaskManager,
     tools: config.toolSelection?.tools,
     excludeTools: config.toolSelection?.excludeTools,

@@ -44,7 +44,7 @@ import { completionMailbox, renderCompletionMessage } from "../../session/comple
 import { finalizeExecCapture, finalizePlanCapture, type PlanOverrideResult } from "../plan-commands.ts";
 import type { PlanCapture } from "../requirement-commands.ts";
 import { imageAttachmentToPart } from "../image-attachments.ts";
-import { defaultSkillRegistry } from "../../skills/index.ts";
+import { getWorkspaceSkillRegistry } from "../../skills/index.ts";
 import { formatLlmTimeoutMessage } from "../turn-messages.ts";
 import type { TurnEventBuffer } from "../stream-buffer.ts";
 import type { ImageAttachment, TuiAction, TuiState } from "../state.ts";
@@ -475,7 +475,7 @@ export async function runSessionTurn(
           thinkingMode,
           runtimeRef,
           skillNames: skillNamesRef.current,
-          skillRegistry: defaultSkillRegistry,
+          skillRegistry: getWorkspaceSkillRegistry(cwd),
           onEvent: onLoopEvent,
           onCheckpoint: persistCheckpoint,
         };

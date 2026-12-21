@@ -71,8 +71,8 @@ import {
 } from "./subagent/index.ts";
 import {
   activateSkillNames,
-  defaultSkillRegistry,
   discoverWorkspaceSkills,
+  InMemorySkillRegistry,
   loadSkillNamesFromEnv,
   uniqueSkillNames,
   type Skill,
@@ -423,7 +423,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
       void drainTriggerEvents(session.id).catch(() => undefined);
     }
   };
-  const skillRegistry = options.skillRegistry ?? defaultSkillRegistry;
+  const skillRegistry = options.skillRegistry ?? new InMemorySkillRegistry();
   if (options.skills) {
     for (const skill of options.skills) skillRegistry.register(skill);
   }

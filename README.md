@@ -171,6 +171,14 @@ tools, Git workflows, external repository analysis, vision preprocessing, and
 document handling. See the [SDK guide](docs/build-agent-guide.md) to build a
 specialized agent on top of the runtime.
 
+Skills are discovered from `skills/`, `.grok/skills/`, and `.claude/skills/`
+inside the workspace, plus `~/.grok/skills/` and `~/.claude/skills/` for the
+current user. Each workspace keeps its own registry. A skill's `SKILL.md` may
+use `name` and `description` frontmatter as plain, single-quoted, or
+double-quoted scalar values. Activate instructions with `MINI_AGENT_SKILLS`,
+`/skill`, or the session skills API; inactive skills contribute only their
+short catalog description.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md) — runtime flow, module map, and HTTP routes.
@@ -1098,6 +1106,9 @@ and MCP calls are hard-denied because plan mode is analysis-only (remote tool
 metadata cannot establish local read-only behavior). `/api/config` returns
 only sanitized server status metadata, never commands, arguments, or
 environment values.
+The `mcp` web search provider reuses the entry point's connected MCP runtime
+and passes each remote call through its MCP authorization gate, so it follows
+the same explicit allowlist or auto-approve setting as direct MCP tools.
 When a server advertises and sends `tools/list_changed`, the agent refreshes
 the complete paginated catalog. The next inner model turn receives the updated
 tool set without restarting the process. Changes to the MCP JSON configuration

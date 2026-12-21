@@ -15,6 +15,46 @@ const llm = makeLlmConfig({
 });
 
 describe("skill entry wiring", () => {
+  it("keeps concurrently created server skill registries scoped to their workspaces", async () => {
+    const firstRoot = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-server-first-"));
+    const secondRoot = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-server-second-"));
+    const firstData = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-server-data-first-"));
+    const secondData = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-server-data-second-"));
+    const home = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-server-home-"));
+    try {
+      await mkdir(path.join(firstRoot, "skills", "first-only"), { recursive: true });
+      await mkdir(path.join(secondRoot, "skills", "second-only"), { recursive: true });
+      await writeFile(path.join(firstRoot, "skills", "first-only", "SKILL.md"), "First workspace skill.");
+      await writeFile(path.join(secondRoot, "skills", "second-only", "SKILL.md"), "Second workspace skill.");
+      const options = {
+        llm,
+        tools: [],
+        skillHome: home,
+        chat: async () => ({ role: "assistant" as const, content: "ok" }),
+      };
+      const firstApp = createAgentServer({ ...options, workspace: firstRoot, dataDir: firstData });
+      const secondApp = createAgentServer({ ...options, workspace: secondRoot, dataDir: secondData });
+
+      const secondConfig = await request(secondApp).get("/api/config");
+      const firstConfig = await request(firstApp).get("/api/config");
+
+      assert.deepEqual(
+        (firstConfig.body as { skills: { available: Array<{ name: string }> } }).skills.available.map((skill) => skill.name),
+        ["first-only"],
+      );
+      assert.deepEqual(
+        (secondConfig.body as { skills: { available: Array<{ name: string }> } }).skills.available.map((skill) => skill.name),
+        ["second-only"],
+      );
+    } finally {
+      await rm(firstRoot, { recursive: true, force: true });
+      await rm(secondRoot, { recursive: true, force: true });
+      await rm(firstData, { recursive: true, force: true });
+      await rm(secondData, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("discovers workspace skills and lets a session activate them", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-entry-"));
     const dataDir = await mkdtemp(path.join(tmpdir(), "mini-agent-skill-data-"));

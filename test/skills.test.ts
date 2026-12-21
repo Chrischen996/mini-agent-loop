@@ -39,7 +39,7 @@ describe("skills", () => {
     const root = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-"));
     try {
       await mkdir(path.join(root, "research"));
-      await writeFile(path.join(root, "research", "SKILL.md"), "---\nname: repo-research\ndescription: Inspect repositories\n---\nRead the relevant source before answering.");
+      await writeFile(path.join(root, "research", "SKILL.md"), "---\nname: \"repo-research\"\ndescription: \"Inspect repositories\"\n---\nRead the relevant source before answering.");
       const skills = await loadSkillsFromDirectory(root);
       assert.equal(skills.length, 1);
       assert.equal(skills[0]?.name, "repo-research");
@@ -114,6 +114,71 @@ describe("skills", () => {
       assert.ok(pdf?.sourceDir?.endsWith(path.join("pdf-processing")));
       assert.deepEqual(pdf?.scripts, ["extract.py"]);
       assert.deepEqual(pdf?.references, ["FORMS.md"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps default skill discovery registries isolated by workspace", async () => {
+    const first = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-first-"));
+    const second = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-second-"));
+    const home = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-home-"));
+    try {
+      await mkdir(path.join(first, "skills", "first-only"), { recursive: true });
+      await mkdir(path.join(second, "skills", "second-only"), { recursive: true });
+      await writeFile(path.join(first, "skills", "first-only", "SKILL.md"), "First workspace skill.");
+      await writeFile(path.join(second, "skills", "second-only", "SKILL.md"), "Second workspace skill.");
+
+      const firstDiscovery = await discoverWorkspaceSkills(first, undefined, home);
+      const secondDiscovery = await discoverWorkspaceSkills(second, undefined, home);
+
+      assert.ok(firstDiscovery.registry);
+      assert.ok(secondDiscovery.registry);
+      assert.notEqual(firstDiscovery.registry, secondDiscovery.registry);
+      assert.deepEqual(firstDiscovery.registry.list().map((skill) => skill.name), ["first-only"]);
+      assert.deepEqual(secondDiscovery.registry.list().map((skill) => skill.name), ["second-only"]);
+    } finally {
+      await rm(first, { recursive: true, force: true });
+      await rm(second, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("continues discovering skills when an optional skill directory is unreadable", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-partial-"));
+    const home = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-home-"));
+    const registry = new InMemorySkillRegistry();
+    try {
+      await writeFile(path.join(root, "skills"), "this path is a file, not a directory");
+      await mkdir(path.join(root, ".grok", "skills", "available"), { recursive: true });
+      await writeFile(path.join(root, ".grok", "skills", "available", "SKILL.md"), "Available skill.");
+
+      const discovery = await discoverWorkspaceSkills(root, registry, home);
+
+      assert.deepEqual(registry.list().map((skill) => skill.name), ["available"]);
+      assert.equal(discovery.errors?.length, 1);
+      assert.match(discovery.errors?.[0]?.directory ?? "", /\/skills$/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("removes skills deleted from a directory during rediscovery", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-refresh-"));
+    const home = await mkdtemp(path.join(tmpdir(), "mini-agent-skills-home-"));
+    const registry = new InMemorySkillRegistry();
+    try {
+      await mkdir(path.join(root, "skills", "temporary"), { recursive: true });
+      await writeFile(path.join(root, "skills", "temporary", "SKILL.md"), "Temporary skill.");
+      await discoverWorkspaceSkills(root, registry, home);
+      assert.ok(registry.get("temporary"));
+
+      await rm(path.join(root, "skills", "temporary"), { recursive: true, force: true });
+      await discoverWorkspaceSkills(root, registry, home);
+
+      assert.equal(registry.get("temporary"), undefined);
     } finally {
       await rm(root, { recursive: true, force: true });
       await rm(home, { recursive: true, force: true });

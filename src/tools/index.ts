@@ -2,7 +2,7 @@ import { createBashTool } from "./bash.ts";
 import { createReadTool } from "./read.ts";
 import { createWriteTool } from "./write.ts";
 import { createEditTool, createFindTool, createGrepTool, createLsTool } from "./workspace-tools.ts";
-import type { Tool } from "./types.ts";
+import type { Tool, ToolProvider } from "./types.ts";
 import { createRepositoryStoreFromEnv, RepositoryStore } from "../codebase/repository-store.ts";
 import { createCodebaseTools } from "../codebase/tools.ts";
 import type { CodebaseSemanticProvider } from "../codebase/deepwiki-provider.ts";
@@ -140,6 +140,10 @@ export function createTools(
     codebaseStore?: RepositoryStore;
     codebaseProvider?: CodebaseSemanticProvider;
     webAccess?: boolean;
+    /** Existing runtime MCP tools available to the web search adapter. */
+    mcpTools?: ToolProvider;
+    /** Owning runtime's MCP authorization gate for web search calls. */
+    mcpApproval?: (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => Promise<void>;
     /** Enable desktop_screenshot / desktop_mouse / desktop_keyboard. Off by default; pass `desktop: true` to opt in. */
     desktop?: boolean;
     /** Pre-created sandbox runner. Pass `undefined` for no sandbox. */
@@ -218,7 +222,10 @@ export function createTools(
     const selectedWeb = explicitSelection
       ? explicitSelection.filter((name) => WEB_ACCESS_TOOL_NAMES.has(name))
       : [...WEB_ACCESS_TOOL_NAMES];
-    tools.push(...createWebAccessTools(cwd).filter((tool) =>
+    tools.push(...createWebAccessTools(cwd, {
+      ...(options.mcpTools ? { mcpTools: options.mcpTools } : {}),
+      ...(options.mcpApproval ? { mcpApproval: options.mcpApproval } : {}),
+    }).filter((tool) =>
       selectedWeb.includes(tool.name as ToolName) && !options.excludeTools?.includes(tool.name as ToolName)));
   }
   if (options.desktop === true) {
@@ -245,6 +252,8 @@ export async function createToolsWithSandbox(
     codebaseStore?: RepositoryStore;
     codebaseProvider?: CodebaseSemanticProvider;
     webAccess?: boolean;
+    mcpTools?: ToolProvider;
+    mcpApproval?: (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => Promise<void>;
     sandbox?: SandboxConfig;
     backgroundTaskManager?: BgTaskManager;
   } = {},

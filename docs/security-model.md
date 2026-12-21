@@ -90,6 +90,12 @@ Two rules matter more than the table:
    tools resolve and reject paths outside the workspace root; `bypass` only
    removes the *approval* step.
 
+Plan mode's shell analyzer allows a small set of explicitly classified
+read-only commands. It denies unknown executables, shell command and process
+substitutions, `env` wrappers, output redirection, and known mutating options
+such as `find -exec`, branch deletion, and tag creation. Commands outside this
+set require `bypass`.
+
 ## 3. Shell sandboxing
 
 `bash` can run through a sandbox runner (`src/sandbox/`). Defaults from
@@ -120,6 +126,11 @@ the core loop.
 | Web access tools | Search provider + fetched pages | Only when `createWebAccessTools` is registered. Per-call `domainFilter` narrows a search. |
 | Codebase tools | `github.com`, DeepWiki | `EXTERNAL_CODEBASE_ENABLED` (default on). `GET /api/config` reports `externalCodebase.allowedHosts`. |
 | MCP servers | Whatever the server contacts | `MINI_AGENT_MCP_CONFIG` declares servers; nothing runs unless configured. |
+
+When `web_search` selects the `mcp` provider, it reuses the CLI, TUI, or server
+runtime's MCP tools and authorization gate. It does not create another MCP
+connection. MCP search requires the same explicit allowlist or auto-approve
+setting as direct MCP calls.
 
 **Known gap:** there is currently no global outbound allowlist. `domainFilter`
 is per-call and advisory, and MCP servers are unconstrained subprocesses/URLs

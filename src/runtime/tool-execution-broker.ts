@@ -215,6 +215,7 @@ export class ToolExecutionBroker {
 function toolExecutionOptions(execution: ToolExecutionContext): ToolExecutionOptions {
   return {
     ...(execution.cwd !== undefined ? { cwd: execution.cwd } : {}),
+    ...(execution.permissionTurn ? { permissionMode: execution.permissionTurn.mode } : {}),
     ...(execution.sessionId !== undefined ? { sessionId: execution.sessionId } : {}),
   };
 }

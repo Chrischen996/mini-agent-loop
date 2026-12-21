@@ -27,8 +27,8 @@ import {
 } from "../../subagent/auto.ts";
 import type { SkillRegistry } from "../../skills/types.ts";
 import {
-  defaultSkillRegistry,
   discoverWorkspaceSkills,
+  getWorkspaceSkillRegistry,
   loadSkillNamesFromEnv,
 } from "../../skills/index.ts";
 import {
@@ -199,7 +199,8 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
   const vision = loadVisionConfigFromEnv();
   const autoSubagent = loadAutoSubagentOptionsFromEnv();
   const skillNames = loadSkillNamesFromEnv();
-  await discoverWorkspaceSkills(cwd).catch(() => undefined);
+  const skillRegistry = getWorkspaceSkillRegistry(cwd);
+  await discoverWorkspaceSkills(cwd, skillRegistry).catch(() => undefined);
 
   const roleLlmConfigs = options.llm ? buildRoleLlmConfigs(options.llm) : {};
   const globalTokenBudget = loadGlobalTokenBudgetFromEnv();
@@ -226,7 +227,7 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
     globalTokenBudget,
     globalConcurrencyLimit,
     skillNames,
-    skillRegistry: defaultSkillRegistry,
+    skillRegistry,
     vision,
     thinkingMode: activeThinkingMode,
     systemPromptContext,

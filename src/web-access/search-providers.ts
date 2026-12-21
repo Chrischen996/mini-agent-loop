@@ -12,7 +12,6 @@
  */
 
 import type { Tool } from "../tools/types.ts";
-import { createMcpRuntimeFromEnv, type McpRuntime } from "../mcp/runtime.ts";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -178,46 +177,56 @@ export async function createDuckDuckGoProvider(): Promise<SearchProviderConfig |
 
 // ─── MCP Search Provider ────────────────────────────────────────────────────
 
-let mcpRuntime: McpRuntime | undefined;
-
-async function getMcpRuntime(): Promise<McpRuntime | undefined> {
-  if (mcpRuntime) return mcpRuntime;
-  try {
-    mcpRuntime = await createMcpRuntimeFromEnv(process.cwd(), {});
-    return mcpRuntime;
-  } catch {
-    return undefined;
-  }
-}
-
-function findMcpSearchTools(runtime: McpRuntime): Tool[] {
-  const allTools = runtime.toolProvider()();
-  return allTools.filter((tool) => {
+function findMcpSearchTools(tools: Tool[]): Tool[] {
+  return tools.filter((tool) => {
     const name = tool.name.toLowerCase();
     return (
-      name.includes("search") ||
-      name.includes("web") ||
-      name.includes("google") ||
-      name.includes("brave") ||
-      name.includes("duckduckgo")
+      tool.source?.kind === "mcp" && (
+        name.includes("search") ||
+        name.includes("web") ||
+        name.includes("google") ||
+        name.includes("brave") ||
+        name.includes("duckduckgo")
+      )
     );
   });
 }
 
-export async function createMcpSearchProvider(): Promise<SearchProviderConfig | undefined> {
-  const runtime = await getMcpRuntime();
-  if (!runtime) return undefined;
+export type McpSearchAuthorization = (
+  tool: Tool,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+) => Promise<void>;
 
-  const searchTools = findMcpSearchTools(runtime);
+export function createMcpSearchProvider(
+  tools: Tool[],
+  authorize: McpSearchAuthorization | undefined,
+  permissionMode?: "plan" | "bypass",
+): SearchProviderConfig | undefined {
+  // MCP search is only available when the owning runtime supplies its normal
+  // authorization gate. This keeps a web tool from becoming a side door to a
+  // remote MCP tool.
+  if (!authorize) return undefined;
+  const searchTools = findMcpSearchTools(tools);
   if (searchTools.length === 0) return undefined;
 
   return {
     priority: 20,
     available: true,
     search: async (query, options) => {
+      if (permissionMode === "plan") {
+        throw new Error("MCP search is denied in plan mode");
+      }
       // Use the first available MCP search tool
       const tool = searchTools[0];
-      const result = await tool.execute({ query, ...options }, options.signal);
+      const args = {
+        query,
+        ...(options.numResults !== undefined ? { numResults: options.numResults } : {}),
+        ...(options.recencyFilter ? { recencyFilter: options.recencyFilter } : {}),
+        ...(options.domainFilter ? { domainFilter: options.domainFilter } : {}),
+      };
+      await authorize(tool, args, options.signal);
+      const result = await tool.execute(args, options.signal);
       const text = typeof result.content === "string" ? result.content : JSON.stringify(result.content);
 
       // Try to parse structured results
@@ -276,33 +285,36 @@ export function createBuiltinProvider(): SearchProviderConfig | undefined {
 
 let providerCache: SearchProviderConfig[] | undefined;
 
-export async function getSearchProviders(): Promise<SearchProviderConfig[]> {
-  if (providerCache) return providerCache;
+export async function getSearchProviders(mcp?: {
+  tools: Tool[];
+  authorize?: McpSearchAuthorization;
+  permissionMode?: "plan" | "bypass";
+}): Promise<SearchProviderConfig[]> {
+  if (!providerCache) {
+    const providers: SearchProviderConfig[] = [];
 
-  const providers: SearchProviderConfig[] = [];
+    // Layer 1: DuckDuckGo (SearXNG)
+    const ddg = await createDuckDuckGoProvider();
+    if (ddg) providers.push(ddg);
 
-  // Layer 1: DuckDuckGo (SearXNG)
-  const ddg = await createDuckDuckGoProvider();
-  if (ddg) providers.push(ddg);
+    // Layer 3: Built-in
+    const builtin = createBuiltinProvider();
+    if (builtin) providers.push(builtin);
 
-  // Layer 2: MCP
-  const mcp = await createMcpSearchProvider();
-  if (mcp) providers.push(mcp);
+    providerCache = providers.sort((a, b) => a.priority - b.priority);
+  }
 
-  // Layer 3: Built-in
-  const builtin = createBuiltinProvider();
-  if (builtin) providers.push(builtin);
-
-  // Sort by priority
-  providers.sort((a, b) => a.priority - b.priority);
-  providerCache = providers;
-  return providers;
+  const result = [...providerCache];
+  if (mcp) {
+    const mcpProvider = createMcpSearchProvider(mcp.tools, mcp.authorize, mcp.permissionMode);
+    if (mcpProvider) result.push(mcpProvider);
+  }
+  return result.sort((a, b) => a.priority - b.priority);
 }
 
 export function clearSearchProviderCache(): void {
   providerCache = undefined;
   searxngInstance = undefined;
-  mcpRuntime = undefined;
 }
 
 /**
@@ -314,8 +326,15 @@ export function clearSearchProviderCache(): void {
 export async function searchWithFallback(
   query: string,
   options: SearchOptions & { provider?: SearchProviderName },
+  mcp?: { tools: Tool[]; authorize?: McpSearchAuthorization; permissionMode?: "plan" | "bypass" },
 ): Promise<SearchResponse> {
-  const providers = await getSearchProviders();
+  if (options.provider === "mcp") {
+    const provider = mcp ? createMcpSearchProvider(mcp.tools, mcp.authorize, mcp.permissionMode) : undefined;
+    if (!provider) throw new Error('Provider "mcp" not available');
+    return provider.search(query, options);
+  }
+
+  const providers = await getSearchProviders(mcp);
 
   // If specific provider requested, use only that one
   if (options.provider && options.provider !== "auto") {

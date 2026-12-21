@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { imagePart, textPart } from "../content.ts";
 import { resolveWorkspacePath } from "../workspace.ts";
 import type { ContentPart, ImageMimeType } from "../types.ts";
-import type { Tool, ToolResult, ToolExecutionOptions } from "../tools/types.ts";
+import { resolveToolProvider, type Tool, type ToolProvider, type ToolResult, type ToolExecutionOptions } from "../tools/types.ts";
 import {
   searchWithFallback,
   setBuiltinSearchProvider,
@@ -11,6 +11,7 @@ import {
 import type {
   SearchOptions as ProviderSearchOptions,
   SearchResponse as ProviderSearchResponse,
+  McpSearchAuthorization,
 } from "./search-providers.ts";
 
 const MAX_RESULT_CHARS = 30_000;
@@ -124,6 +125,8 @@ export type WebAccessModuleLoader = () => Promise<WebAccessModules>;
 
 export type WebAccessToolOptions = {
   moduleLoader?: WebAccessModuleLoader;
+  mcpTools?: ToolProvider;
+  mcpApproval?: McpSearchAuthorization;
 };
 
 type WebAccessStorageModules = Pick<WebAccessModules, "generateId" | "storeResult" | "getResult">;
@@ -556,6 +559,10 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
                 ? { provider: provider as import("./search-providers.ts").SearchProviderName }
                 : {}),
               signal,
+            }, {
+              tools: resolveToolProvider(options.mcpTools ?? []),
+              authorize: options.mcpApproval,
+              permissionMode: execution?.permissionMode,
             });
             queryResults.push({
               query,
