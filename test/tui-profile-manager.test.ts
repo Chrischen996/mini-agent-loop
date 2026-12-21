@@ -49,7 +49,7 @@ describe("model setup reuses configured provider credentials", () => {
     const base = makeLlmConfig({ apiKey: "sk-old", baseUrl: "https://old.example/v1", model: "gpt-4o-mini" });
     let applied = base;
     let setupOpened = false;
-    let openedField: "baseUrl" | "apiKey" | "effort" | "deleteConfirm" | undefined;
+    let openedField: "baseUrl" | "apiKey" | "protocol" | "effort" | "deleteConfirm" | undefined;
     let openedApiKey = "";
     const deps: ProfileManagerDeps = {
       llm: base,
@@ -87,7 +87,7 @@ describe("model setup reuses configured provider credentials", () => {
 
     const base = makeLlmConfig({ apiKey: "sk-old", baseUrl: "https://old.example/v1", model: "gpt-4o-mini" });
     let applied = base;
-    let openedField: "baseUrl" | "apiKey" | "effort" | "deleteConfirm" | undefined;
+    let openedField: "baseUrl" | "apiKey" | "protocol" | "effort" | "deleteConfirm" | undefined;
     let openedApiKey = "";
     const deps: ProfileManagerDeps = {
       llm: base,
@@ -247,7 +247,7 @@ describe("commitModelSetup profile persistence", () => {
       let persistedConfig: typeof llm | undefined;
 
       await commitModelSetup(
-        { model, baseUrl: "", apiKey: "", field: "apiKey" },
+        { model, baseUrl: model.baseUrl, apiKey: "", field: "apiKey", protocol: "openai-responses" },
         "selected-key",
         {
           llm,
@@ -267,12 +267,14 @@ describe("commitModelSetup profile persistence", () => {
       assert.equal(persistedConfig, selectedConfig);
       assert.equal(persistedConfig.apiKey, "selected-key");
       assert.equal(persistedConfig.baseUrl, model.baseUrl);
+      assert.equal(persistedConfig.piModel?.api, "openai-responses");
 
       const store = await loadProfileStore(storePath);
       const saved = store.profiles["openai-gpt-4o-mini"];
       assert.ok(saved, `saved profiles: ${Object.keys(store.profiles).join(", ")}`);
       assert.equal(saved.apiKey, persistedConfig.apiKey);
       assert.equal(saved.baseUrl, persistedConfig.baseUrl);
+      assert.equal(saved.protocol, "openai-responses");
     } finally {
       if (originalStorePath === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
       else process.env.MINI_AGENT_MODEL_CONFIG = originalStorePath;

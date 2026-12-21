@@ -646,7 +646,9 @@ saved profile activates its stored base URL and API key immediately, so no
 setup form appears. Choose **All models** with the right arrow to select a
 catalog model, or pass `/model <provider>/<id> --base-url URL --api-key KEY`
 to configure a gateway explicitly. The setup overlay shows the effective base
-URL and whether the API key is already available.
+URL and whether the API key is already available. After the API key, it offers
+an API picker for the model default, Chat Completions, Responses, or Messages;
+the next step is the thinking-level slider.
 
 For a new model or private OpenAI-compatible gateway, add it without changing
 source code:
@@ -732,8 +734,8 @@ level and falling back to the model default when the old level was removed.
 
 A persistent 中转站 for every Claude request can also be set with
 `MINI_AGENT_RELAY`. Omit `protocol` (or set `"openai-compatible"`) for the
-usual Chat Completions gateways; set `"protocol":"anthropic-messages"` only
-when the relay implements Anthropic `/v1/messages`:
+usual Chat Completions gateways; set `"openai-responses"` for Responses or
+`"anthropic-messages"` for Anthropic `/v1/messages`:
 
 ```bash
 MINI_AGENT_RELAY='{"providers":["anthropic"],"baseUrl":"https://api.sparkcode.top/v1","apiKey":"sk-..."}'

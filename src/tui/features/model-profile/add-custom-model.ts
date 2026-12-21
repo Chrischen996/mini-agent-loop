@@ -3,6 +3,9 @@ import { isValidCustomProviderId, saveCustomProvider, type CustomProviderProtoco
 import { ALL_THINKING_LEVELS, THINKING_EFFORT_LEVELS } from "../../../pi-ai/thinking-levels.ts";
 import type { ModelThinkingLevel, ThinkingLevel } from "../../../pi-ai/types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
+import { API_PROTOCOL_CHOICES } from "../../model-protocol-choices.ts";
+
+export { parseApiProtocol as parseCustomProviderProtocol } from "../../model-protocol-choices.ts";
 
 export const INITIAL_CUSTOM_MODEL_SETUP: CustomModelSetupState = {
   field: "provider",
@@ -15,6 +18,7 @@ export const INITIAL_CUSTOM_MODEL_SETUP: CustomModelSetupState = {
   reasoningLevels: [],
   thinkingLevel: "high",
   displayName: "",
+  choiceIndex: 0,
 };
 
 /** Levels assumed when the user enables reasoning without listing levels. */
@@ -48,23 +52,68 @@ export function defaultLevelFor(levels: readonly ThinkingLevel[]): ModelThinking
   return levels[levels.length - 1] ?? "off";
 }
 
-export function parseCustomProviderProtocol(value: string): CustomProviderProtocol | null {
-  const normalized = value.trim().toLowerCase();
-  if (!normalized || normalized === "openai" || normalized === "chat" || normalized === "completions") {
-    return "openai-completions";
-  }
-  if (normalized === "responses" || normalized === "openai-responses") return "openai-responses";
-  if (normalized === "anthropic" || normalized === "messages" || normalized === "anthropic-messages") {
-    return "anthropic-messages";
-  }
-  return null;
-}
-
 export function parseReasoningChoice(value: string): boolean | null {
   const normalized = value.trim().toLowerCase();
   if (!normalized || normalized === "y" || normalized === "yes" || normalized === "on" || normalized === "true") return true;
   if (normalized === "n" || normalized === "no" || normalized === "off" || normalized === "false") return false;
   return null;
+}
+
+/** One row of a wizard choice picker. `value` is what the step parser receives. */
+export type CustomModelChoiceOption = {
+  value: string;
+  label: string;
+  /** Secondary hint rendered after the label (e.g. the API name). */
+  description?: string;
+};
+
+/** Request/response format picker shown right after the API key. */
+export const PROTOCOL_CHOICE_OPTIONS: readonly CustomModelChoiceOption[] = API_PROTOCOL_CHOICES;
+
+/** Reasoning picker: whether the model exposes thinking levels at all. */
+export const REASONING_CHOICE_OPTIONS: readonly CustomModelChoiceOption[] = [
+  { value: "no", label: "No" },
+  { value: "yes", label: "Yes" },
+];
+
+/** Default-thinking-level picker: "off" or one of the enabled effort levels. */
+export function thinkingLevelChoiceOptions(
+  levels: readonly ThinkingLevel[] = DEFAULT_REASONING_LEVELS,
+): CustomModelChoiceOption[] {
+  return [
+    { value: "off", label: "off" },
+    ...levels.map((level) => ({ value: level, label: level })),
+  ];
+}
+
+/**
+ * Options the wizard shows as a picker for the current field; empty for
+ * free-text fields. Protocol picks the request/response format from the
+ * provider's API, reasoning enables thinking levels, and thinkingLevel picks
+ * the default one.
+ */
+export function customModelChoiceOptions(setup: CustomModelSetupState): CustomModelChoiceOption[] {
+  if (setup.field === "protocol") return [...PROTOCOL_CHOICE_OPTIONS];
+  if (setup.field === "reasoning") return [...REASONING_CHOICE_OPTIONS];
+  if (setup.field === "thinkingLevel") {
+    return thinkingLevelChoiceOptions(setup.reasoningLevels.length > 0 ? setup.reasoningLevels : DEFAULT_REASONING_LEVELS);
+  }
+  return [];
+}
+
+/** Picker row that matches the setup's current value, or 0 when none does. */
+export function defaultChoiceIndex(setup: CustomModelSetupState): number {
+  const options = customModelChoiceOptions(setup);
+  if (options.length === 0) return 0;
+  const current = setup.field === "protocol"
+    ? setup.protocol
+    : setup.field === "reasoning"
+      ? (setup.reasoning ? "yes" : "no")
+      : setup.field === "thinkingLevel"
+        ? setup.thinkingLevel
+        : "";
+  const index = options.findIndex((option) => option.value === current);
+  return index >= 0 ? index : 0;
 }
 
 /**

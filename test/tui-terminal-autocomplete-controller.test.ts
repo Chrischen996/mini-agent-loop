@@ -4,6 +4,7 @@ import os from "node:os";
 import { mkdtemp, rm } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { saveProfile, removeProfile } from "../src/profile-store.ts";
+import type { ModelRef } from "../src/models.ts";
 import { TerminalAutocompleteController } from "../src/tui/terminal-autocomplete-controller.ts";
 
 describe("terminal autocomplete controller", () => {
@@ -76,6 +77,33 @@ describe("terminal autocomplete controller", () => {
     });
     controller.openModelPicker();
     assert.equal(controller.getState().models[0], "add-custom-model");
+  });
+
+  it("moves through API protocol choices in All models setup", () => {
+    const model: ModelRef = {
+      provider: "openai",
+      id: "gpt-4o",
+      name: "GPT-4o",
+      api: "openai-completions",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.openai.com/v1",
+      apiKeyEnv: ["OPENAI_API_KEY"],
+      capabilities: { input: ["text"], tools: true },
+      contextWindow: 128000,
+      maxTokens: 16384,
+      reasoning: false,
+    };
+    const controller = new TerminalAutocompleteController({
+      cwd: process.cwd(),
+      getInput: () => "",
+      setInput: () => {},
+    });
+    controller.openModelSetup({ model, baseUrl: model.baseUrl, apiKey: "", field: "protocol", protocolIndex: 0 });
+
+    assert.equal(controller.handleKey({ downArrow: true }), true);
+    assert.equal(controller.getState().modelSetup?.protocolIndex, 1);
+    assert.equal(controller.handleKey({ downArrow: true }), true);
+    assert.equal(controller.getState().modelSetup?.protocolIndex, 2);
   });
 
   it("keeps model setup as a sticky overlay and advances to the API key field", () => {

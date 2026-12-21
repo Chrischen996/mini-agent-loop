@@ -17,6 +17,7 @@ import { getTodoPanelRows } from "../todo-format.ts";
 import { terminalStringWidth } from "../terminal-width.ts";
 import { estimatePromptInputRows } from "../components/PromptInput.tsx";
 import { MODE_REQUEST_CARD_ROWS, PERMISSION_CARD_ROWS, planApprovalCardRows } from "../terminal-overlay-lines.ts";
+import { customModelChoiceOptions } from "../features/model-profile/add-custom-model.ts";
 import { askUserCardRows } from "../ask-user-card-metrics.ts";
 
 /** No-op subscriber so a missing `inputStore` never re-subscribes. */
@@ -82,17 +83,21 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
   if (acMode === "model-picker") return "Search models";
   if (acMode === "model-setup" && modelSetup?.field === "baseUrl") return "Enter Base URL";
   if (acMode === "model-setup" && modelSetup?.field === "deleteConfirm") return "y to delete this model, n to cancel";
+  if (acMode === "model-setup" && modelSetup?.field === "protocol") return "Request/response format: ↑↓ choose Model default, Chat Completions, Responses, or Messages; Enter confirm";
   if (acMode === "model-setup") return "Enter API key (or leave blank to use an environment variable)";
   if (acMode === "profile-name") return "Enter a profile name (for example coding-fast)";
   if (acMode === "custom-model-setup") {
     if (customModelSetup?.field === "provider") return "Enter a provider id (for example my-gateway)";
     if (customModelSetup?.field === "baseUrl") return "Enter Base URL";
     if (customModelSetup?.field === "apiKey") return "Enter API key";
-    if (customModelSetup?.field === "protocol") return "Choose a protocol: Enter OpenAI Chat Completions, or type anthropic/responses";
+    if (customModelSetup?.field === "protocol") return "Default request/response format: ↑↓ Chat Completions, Responses, or Messages, Enter confirm";
     if (customModelSetup?.field === "modelId") return "Enter model id (optional; Enter discovers models from /models)";
-    if (customModelSetup?.field === "reasoning") return "Reasoning levels? no, yes (minimal–high), all, or a list like low,high,max";
+    if (customModelSetup?.field === "reasoning") return "Reasoning? ↑↓ No/Yes, Enter confirm (or type no/yes/all/list)";
     if (customModelSetup?.field === "displayName") return "Enter a custom model name (optional; Enter keeps the provider id)";
-    return `Default thinking level: off or ${customModelSetup?.reasoningLevels?.join(", ") || "minimal, low, medium, high"} (Enter = default)`;
+    if (customModelSetup?.field === "thinkingLevel") {
+      const levels = customModelSetup?.reasoningLevels?.length ? customModelSetup.reasoningLevels : "minimal, low, medium, high";
+      return `Default thinking level: ↑↓ off or ${levels}, Enter confirm`;
+    }
   }
   if (acMode === "profile-list") return "↑↓ select profile, Enter activate";
   return "Message, /command, or @file reference";
@@ -102,14 +107,20 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
 function resolveRequestedPickerItems(input: Pick<SessionLayoutInput,
   "acMode" | "cmdCandidateCount" | "fileCandidateCount" | "modelCandidateCount"
   | "configuredModelCandidateCount" | "modelPickerSection" | "profileListState"
+  | "customModelSetup"
 >): number {
-  const { acMode, cmdCandidateCount, fileCandidateCount, modelCandidateCount, configuredModelCandidateCount, modelPickerSection, profileListState } = input;
+  const { acMode, cmdCandidateCount, fileCandidateCount, modelCandidateCount, configuredModelCandidateCount, modelPickerSection, profileListState, customModelSetup } = input;
   if (acMode === "command") return Math.min(6, cmdCandidateCount);
   if (acMode === "file") return Math.min(8, fileCandidateCount);
   if (acMode === "model" || acMode === "model-picker") {
     return Math.min(12, modelPickerSection === "configured" ? configuredModelCandidateCount : modelCandidateCount);
   }
   if (acMode === "profile-list") return Math.min(10, profileListState?.profiles.length ?? 0);
+  // Wizard choice fields (protocol, reasoning, thinking level) show their
+  // full option list; text fields reserve the small default.
+  if (acMode === "custom-model-setup") {
+    return customModelSetup ? customModelChoiceOptions(customModelSetup).length : 0;
+  }
   return acMode ? 4 : 0;
 }
 
@@ -190,6 +201,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
       requestedItems: resolveRequestedPickerItems({
         acMode, cmdCandidateCount, fileCandidateCount, modelCandidateCount,
         configuredModelCandidateCount, modelPickerSection, profileListState,
+        customModelSetup,
       }),
       inputRows: promptRows,
       hasHeader: !isDocumentLayout,
@@ -233,6 +245,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
     state,
     acMode,
     modelSetup,
+    customModelSetup,
     modelPickerSection,
     cmdCandidateCount,
     fileCandidateCount,

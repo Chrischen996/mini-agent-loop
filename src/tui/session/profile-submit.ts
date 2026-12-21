@@ -19,6 +19,7 @@ import { deleteConfiguredModelProfile, resolveModelDeleteConfirmation } from "..
 import type { TuiAction } from "../state.ts";
 import type { AcMode } from "../input-utils.ts";
 import type { ModelSetupState, PendingProfileSetup, ProfileListState } from "../types.ts";
+import { MODEL_PROTOCOL_CHOICES, parseModelProtocol } from "../model-protocol-choices.ts";
 
 export type ProfileSubmitDeps = {
   trimmed: string;
@@ -151,13 +152,27 @@ export async function handleProfileSubmit(deps: ProfileSubmitDeps): Promise<Prof
   if (setup.field === "baseUrl") {
     setModelSetup({ ...setup, baseUrl: trimmed.replace(/\/$/, ""), field: "apiKey", error: undefined });
     setInput(setup.apiKey);
-  } else {
+  } else if (setup.field === "apiKey") {
     // API key captured: move to the Antigravity-style Effort step so the user
-    // picks the reasoning level before the model activates. Enter on the
-    // slider commits with the chosen level; Esc commits unchanged.
-    setModelSetup({ ...setup, apiKey: trimmed, field: "effort", error: undefined });
+    // chooses a wire protocol before the thinking-level picker.
+    setModelSetup({ ...setup, apiKey: trimmed, field: "protocol", protocolIndex: setup.protocolIndex ?? 0, error: undefined });
+    setInput("");
+  } else if (setup.field === "protocol") {
+    const choice = trimmed
+      ? parseModelProtocol(trimmed)
+      : MODEL_PROTOCOL_CHOICES[setup.protocolIndex ?? 0] ?? null;
+    if (!choice) {
+      setModelSetup({ ...setup, error: "Choose Model default, Chat Completions, Responses, or Messages." });
+      setInput("");
+      return HANDLED;
+    }
+    // Enter on the effort slider commits with the chosen level; Esc commits unchanged.
+    setModelSetup({ ...setup, protocol: choice.value, field: "effort", error: undefined });
     setInput("");
     setAcMode("effort-picker");
+  } else {
+    // Effort and delete-confirm submits are consumed by their own overlay.
+    return NOT_A_FORM;
   }
   return HANDLED;
 }

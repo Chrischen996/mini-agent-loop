@@ -76,6 +76,13 @@ describe("parseModelCommand", () => {
     );
   });
 
+  it("parses the OpenAI Responses protocol override", () => {
+    assert.deepEqual(parseModelCommand("openai/gpt-4.1 --protocol responses"), {
+      reference: "openai/gpt-4.1",
+      overrides: { protocol: "openai-responses" },
+    });
+  });
+
   it("lets flags win over positional url/key", () => {
     assert.deepEqual(
       parseModelCommand(

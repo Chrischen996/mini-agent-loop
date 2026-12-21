@@ -2054,6 +2054,71 @@ describe("the single Ink terminal", () => {
     }
   });
 
+  it("picks the request/response format and thinking level from the wizard pickers", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ data: [{ id: "reasoner" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await submit(view, "/model add-custom-model");
+        await waitForFrame(view, /Provider: editing/);
+        await submit(view, "team");
+        await waitForFrame(view, /Base URL: editing/);
+        await submit(view, "https://gateway.example/v1");
+        await waitForFrame(view, /API key: editing/);
+        await waitForRender();
+        view.stdin.write("test-key");
+        await waitForRender();
+        view.stdin.write("\r");
+        await waitForFrame(view, /Default request\/response format/);
+        const protocolFrame = visibleText(view.lastFrame() ?? "");
+        assert.match(protocolFrame, /Chat Completions\s+OpenAI Chat Completions API/);
+        assert.match(protocolFrame, /Responses\s+OpenAI Responses API/);
+        assert.match(protocolFrame, /Messages\s+Anthropic Messages API/);
+
+        // ↓ moves the highlight to Responses; Enter accepts the highlighted format.
+        view.stdin.write("\x1b[B");
+        await waitForRender();
+        view.stdin.write("\r");
+        await waitForFrame(view, /Model id: editing/);
+
+        await submit(view, "");
+        await waitForFrame(view, /Reasoning: editing/);
+        // ↓ highlights Yes; Enter enables reasoning and opens the level picker.
+        view.stdin.write("\x1b[B");
+        await waitForRender();
+        view.stdin.write("\r");
+        await waitForFrame(view, /Default thinking level/);
+        const levelFrame = visibleText(view.lastFrame() ?? "");
+        assert.match(levelFrame, /minimal/);
+        assert.match(levelFrame, /high/);
+
+        // Enter accepts the highlighted default level (high).
+        view.stdin.write("\r");
+        await waitForFrame(view, /Display name: editing/);
+        await submit(view, "Team Gateway");
+        await waitForFrame(view, /\[Configured models\]/);
+
+        const stored = JSON.parse(readFileSync(path.join(cwd, "models.json"), "utf8")) as {
+          customProviders: Record<string, {
+            protocol?: string;
+            models: Array<{ id: string; reasoning?: boolean; defaultThinkingLevel?: string }>;
+          }>;
+        };
+        assert.equal(stored.customProviders.team.protocol, "openai-responses");
+        assert.equal(stored.customProviders.team.models[0].reasoning, true);
+        assert.equal(stored.customProviders.team.models[0].defaultThinkingLevel, "high");
+      } finally {
+        view.cleanup();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("shows the custom provider display name in the status and header", async () => {
     writeFileSync(path.join(cwd, "models.json"), JSON.stringify({
       version: 1,
@@ -2123,6 +2188,41 @@ describe("the single Ink terminal", () => {
       await waitForFrame(view, /Model: team\/reasoner/);
       const frame = visibleText(view.lastFrame() ?? "");
       assert.match(frame, /Model: team\/reasoner \(Team Gateway\)/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("renders selectable request protocols in Configure model", async () => {
+    if (!render) return;
+    const inputStore = { subscribe: () => () => {}, get: () => "" };
+    const model = { provider: "openai", id: "gpt-4o", baseUrl: "https://api.openai.com/v1", apiKeyEnv: [] };
+    const view = render(React.createElement(Overlays, {
+      acMode: "model-setup",
+      inputStore,
+      acIndex: 0,
+      cmdCandidates: [],
+      fileCandidates: [],
+      fileFragment: "",
+      modelCandidates: [],
+      configuredModelCandidates: [],
+      modelPickerSection: "catalog",
+      modelContextWindows: {},
+      modelQuery: "",
+      sessionCandidates: [],
+      sessionLoading: false,
+      currentModel: "openai/gpt-4o",
+      modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "protocol", protocolIndex: 0 },
+      pickerItemRows: 12,
+      width: 80,
+    } as never));
+    try {
+      await waitForFrame(view, /Request\/response format/);
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /Model default/);
+      assert.match(frame, /Chat Completions/);
+      assert.match(frame, /Responses/);
+      assert.match(frame, /Messages/);
     } finally {
       view.cleanup();
     }

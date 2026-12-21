@@ -40,6 +40,7 @@ import { assistantContentAsString } from "./messages-utils.ts";
 import { useSmoothScroll } from "./hooks/useSmoothScroll.ts";
 import { useSessionView } from "./hooks/useSessionView.ts";
 import { useSessionEnvironment } from "./hooks/useSessionEnvironment.ts";
+import { MODEL_PROTOCOL_CHOICES } from "./model-protocol-choices.ts";
 
 
 import { SessionView } from "./components/SessionView.tsx";
@@ -562,6 +563,14 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   // branches (Base URL → API key → effort) read.
   const modelSetupRef = useRef(modelSetup);
   modelSetupRef.current = modelSetup;
+  const moveModelProtocol = useCallback((delta: number) => {
+    setModelSetup((current) => {
+      if (!current || current.field !== "protocol") return current;
+      const currentIndex = current.protocolIndex ?? 0;
+      const nextIndex = Math.min(Math.max(currentIndex + delta, 0), MODEL_PROTOCOL_CHOICES.length - 1);
+      return nextIndex === currentIndex ? current : { ...current, protocolIndex: nextIndex };
+    });
+  }, [setModelSetup]);
   // The model-picker section (configured vs catalog) decides whether catalog
   // selections must re-enter the API key. handleSubmit omits it from its
   // dependency array, so read the live value from a ref here.
@@ -665,6 +674,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     customModelSetup,
     startAddCustomModel,
     submitCustomModel,
+    moveCustomModelChoice,
     cancelAddCustomModel,
   } = useAddCustomModel({
     setAcMode,
@@ -762,6 +772,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, resolveQuestion, dispatch, scrollBy, jumpToBottom,
     clearScreen: requestClearScreen,
     acMode, state, feedHeight, handleAutocompleteKey, historyRef,
+    customModelSetup, onMoveCustomModelChoice: moveCustomModelChoice,
+    modelSetup, onMoveModelProtocol: moveModelProtocol,
     suppressInputEchoRef, pendingPermissionRef,
     bgPanelOpen, onCloseBgPanel: () => setBgPanelOpen(false),
     mcpDetailsOpen: mcpDetails !== null, onCloseMcpDetails: () => setMcpDetails(null),

@@ -1,4 +1,5 @@
 import { useInput, type Key } from "ink";
+import { useRef } from "react";
 import { resolvePendingPermissionDecision } from "../pending-permission.ts";
 import { resolveModeRequestDecision } from "../mode-request.ts";
 import { resolveQuestionKey } from "./question-key.ts";
@@ -9,6 +10,9 @@ import { applyPermissionModePrompt } from "../../loop.ts";
 import type { Dispatch } from "react";
 import type { TuiAction } from "../state.ts";
 import type { PermissionDecision, PermissionManager } from "../../permissions.ts";
+import type { CustomModelSetupState, ModelSetupState } from "../types.ts";
+import { customModelChoiceOptions } from "../features/model-profile/add-custom-model.ts";
+import { MODEL_PROTOCOL_CHOICES } from "../model-protocol-choices.ts";
 
 export type { QuestionDecision } from "./usePendingQuestion.ts";
 
@@ -34,6 +38,12 @@ export type UseKeyboardHandlerDeps = {
   state: { busy: boolean; pendingPermission?: unknown; pendingModeRequest?: unknown; pendingQuestion?: { options?: string[]; cursor: number }; phase: string; currentPlan?: { id: string } };
   feedHeight: number;
   handleAutocompleteKey: (key: import("ink").Key & { ch?: string }) => boolean;
+  /** Custom-model wizard state; its choice fields (protocol, reasoning, thinking level) show a picker. */
+  customModelSetup?: CustomModelSetupState;
+  /** Move the highlighted row of the wizard's current choice picker (↑↓). */
+  onMoveCustomModelChoice?: (delta: number) => void;
+  modelSetup?: ModelSetupState;
+  onMoveModelProtocol?: (delta: number) => void;
   suppressInputEchoRef: React.MutableRefObject<boolean>;
   pendingPermissionRef: React.MutableRefObject<boolean>;
   /** Background live-panel open/close; Esc closes the panel before other work. */
@@ -62,12 +72,25 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     exit, abortRef, copyResolvedText, pasteImage, getPermissionManager, historyRef,
     adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, resolveQuestion, dispatch, scrollBy, jumpToBottom, clearScreen,
     acMode, state, feedHeight, handleAutocompleteKey,
+    customModelSetup, onMoveCustomModelChoice, modelSetup, onMoveModelProtocol,
     suppressInputEchoRef, pendingPermissionRef, bgPanelOpen, onCloseBgPanel,
     backgroundForegroundTask,
     tasksPaneOpen, onCloseTasksPane, mcpDetailsOpen, onCloseMcpDetails, scrollMcpDetails,
     dashboardOpen, onCloseDashboard, onOpenDashboard, queuePopupOpen, onToggleQueuePopup, isActive = true,
   } = deps;
   const requestScroll = scrollBy ?? ((delta: number) => dispatch({ type: "SCROLL_BY", delta }));
+  // Ink re-registers the useInput listener in a passive effect, so a key that
+  // arrives in the same tick as a wizard step transition would still run the
+  // previous render's closure. Read the wizard state through a ref updated on
+  // every render so ↑↓ always sees the field that is on screen.
+  const wizardRef = useRef<{
+    acMode: string | null;
+    setup: CustomModelSetupState | undefined;
+    move?: (delta: number) => void;
+    modelSetup?: ModelSetupState;
+    moveProtocol?: (delta: number) => void;
+  }>({ acMode, setup: customModelSetup, move: onMoveCustomModelChoice, modelSetup, moveProtocol: onMoveModelProtocol });
+  wizardRef.current = { acMode, setup: customModelSetup, move: onMoveCustomModelChoice, modelSetup, moveProtocol: onMoveModelProtocol };
 
   useInput((_ch: string, key: Key) => {
     // Ctrl+C: abort and exit
@@ -341,6 +364,24 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
         } else {
           requestScroll(action.delta);
         }
+        return;
+      }
+    }
+
+    // Custom-model wizard choice fields (protocol, reasoning, thinking
+    // level) render a picker: ↑↓ move the highlight. Enter falls through to
+    // the prompt submit path, which accepts the highlighted option when the
+    // input is empty (or the typed free-form answer when it is not).
+    const wizard = wizardRef.current;
+    if (wizard.acMode === "custom-model-setup" && wizard.setup && (key.upArrow || key.downArrow)) {
+      if (customModelChoiceOptions(wizard.setup).length > 0) {
+        wizard.move?.(key.upArrow ? -1 : 1);
+        return;
+      }
+    }
+    if (wizard.acMode === "model-setup" && wizard.modelSetup?.field === "protocol" && (key.upArrow || key.downArrow)) {
+      if (MODEL_PROTOCOL_CHOICES.length > 0) {
+        wizard.moveProtocol?.(key.upArrow ? -1 : 1);
         return;
       }
     }

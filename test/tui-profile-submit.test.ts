@@ -107,7 +107,7 @@ describe("handleProfileSubmit", () => {
     assert.equal(h.acMode(), null);
   });
 
-  it("walks Base URL → API key → effort inside /model setup", async () => {
+  it("walks Base URL → API key → protocol → effort inside /model setup", async () => {
     const base = {
       model: { provider: "anthropic", id: "claude-sonnet-4" },
       apiKey: "sk-test",
@@ -124,10 +124,29 @@ describe("handleProfileSubmit", () => {
 
     const keyStep = makeHarness({ acMode: "model-setup", setup: { ...base, field: "apiKey" } });
     assert.deepEqual(await handleProfileSubmit({ ...keyStep.deps, trimmed: "sk-live" }), { handled: true });
-    assert.equal(keyStep.setup()?.field, "effort");
+    assert.equal(keyStep.setup()?.field, "protocol");
     assert.equal(keyStep.setup()?.apiKey, "sk-live");
     assert.deepEqual(keyStep.setup()?.onComplete, { kind: "specdev-coder" });
+    assert.equal(keyStep.acMode(), "model-setup");
+
+    assert.deepEqual(await handleProfileSubmit({ ...keyStep.deps, trimmed: "responses" }), { handled: true });
+    assert.equal(keyStep.setup()?.protocol, "openai-responses");
+    assert.equal(keyStep.setup()?.field, "effort");
     assert.equal(keyStep.acMode(), "effort-picker");
+  });
+
+  it("accepts the highlighted API protocol when the protocol step is submitted empty", async () => {
+    const setup = {
+      model: { provider: "openai", id: "gpt-4o" },
+      apiKey: "sk-test",
+      field: "protocol",
+      protocolIndex: 3,
+    } as unknown as ModelSetupState;
+    const h = makeHarness({ acMode: "model-setup", setup });
+    assert.deepEqual(await handleProfileSubmit({ ...h.deps, trimmed: "" }), { handled: true });
+    assert.equal(h.setup()?.protocol, "anthropic-messages");
+    assert.equal(h.setup()?.field, "effort");
+    assert.equal(h.acMode(), "effort-picker");
   });
 
   it("asks for delete confirmation before removing a profile", async () => {

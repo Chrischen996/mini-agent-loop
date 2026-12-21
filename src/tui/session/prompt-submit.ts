@@ -12,7 +12,8 @@ import { shouldAcceptAutocompleteOnEnter, type AcMode } from "../input-utils.ts"
 import { modelCommandFromPickerInput, shouldSubmitTypedModelCommand } from "../model-command.ts";
 import { isAddCustomModelRow, type ModelPickerSection } from "../model-picker.ts";
 import type { CommandDef } from "../slash-commands.ts";
-import type { ProfileSummary } from "../types.ts";
+import type { CustomModelSetupState, ProfileSummary } from "../types.ts";
+import { customModelChoiceOptions } from "../features/model-profile/add-custom-model.ts";
 
 export type PromptSubmitState = {
   value: string;
@@ -25,6 +26,8 @@ export type PromptSubmitState = {
   diffFiles: readonly string[];
   sessionCandidates?: readonly { id: string }[];
   sessionLoading?: boolean;
+  /** Custom-model wizard state, when its wizard owns the prompt. */
+  customModelSetup?: CustomModelSetupState;
 };
 
 export type PromptSubmitDecision =
@@ -62,6 +65,14 @@ export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecis
   // model-picker candidates can still be present while React switches modes,
   // so never let those stale rows turn a form submission into a model select.
   if (acMode === "custom-model-setup") {
+    // Choice fields (protocol, reasoning, thinking level) show a picker: an
+    // empty Enter accepts the highlighted row, while typed text still wins so
+    // free-form answers such as a custom level list keep working.
+    const setup = state.customModelSetup;
+    if (setup && !value.trim()) {
+      const option = customModelChoiceOptions(setup)[setup.choiceIndex ?? 0];
+      if (option) return { kind: "submit", value: option.value, recordHistory: false };
+    }
     return { kind: "submit", value, recordHistory: false };
   }
 

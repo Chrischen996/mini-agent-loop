@@ -14,6 +14,8 @@ import type { AgentMessage } from "../../../types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
 import {
   INITIAL_CUSTOM_MODEL_SETUP,
+  customModelChoiceOptions,
+  defaultChoiceIndex,
   parseCustomProviderProtocol,
   defaultLevelFor,
   parseReasoningLevels,
@@ -164,6 +166,8 @@ export function useAddCustomModel(state: AddCustomModelState): {
   customModelSetup: CustomModelSetupState | undefined;
   startAddCustomModel: () => void;
   submitCustomModel: (value: string) => Promise<boolean>;
+  /** Move the highlighted row of the current choice field's picker. */
+  moveCustomModelChoice: (delta: number) => void;
   cancelAddCustomModel: () => void;
 } {
   const [customModelSetup, setCustomModelSetup] = useState<CustomModelSetupState | undefined>();
@@ -182,10 +186,26 @@ export function useAddCustomModel(state: AddCustomModelState): {
     onCancelled?.();
   }, [onCancelled, setAcMode, setInput]);
 
+  const moveCustomModelChoice = useCallback((delta: number) => {
+    setCustomModelSetup((current) => {
+      if (!current) return current;
+      const options = customModelChoiceOptions(current);
+      if (options.length === 0) return current;
+      const index = Math.min(Math.max((current.choiceIndex ?? 0) + delta, 0), options.length - 1);
+      if (index === current.choiceIndex) return current;
+      return { ...current, choiceIndex: index };
+    });
+  }, []);
+
   const submitCustomModel = useCallback(async (value: string): Promise<boolean> => {
     const setup = customModelSetup;
     if (!setup) return false;
     const trimmed = value.trim();
+    // Moving to the next field highlights the row matching its current value.
+    const enterField = (next: CustomModelSetupState): CustomModelSetupState => ({
+      ...next,
+      choiceIndex: defaultChoiceIndex(next),
+    });
 
     const complete = async (next: CustomModelSetupState): Promise<void> => {
       try {
@@ -228,7 +248,7 @@ export function useAddCustomModel(state: AddCustomModelState): {
 
     if (setup.field === "provider") {
       if (!trimmed) return true;
-      setCustomModelSetup({ ...setup, provider: trimmed, baseUrl: "", field: "baseUrl" });
+      setCustomModelSetup(enterField({ ...setup, provider: trimmed, baseUrl: "", field: "baseUrl" }));
       setInput("");
       return true;
     }
@@ -238,23 +258,23 @@ export function useAddCustomModel(state: AddCustomModelState): {
         setInput("");
         return true;
       }
-      setCustomModelSetup({ ...setup, baseUrl: trimmed.replace(/\/$/, ""), apiKey: "", field: "apiKey" });
+      setCustomModelSetup(enterField({ ...setup, baseUrl: trimmed.replace(/\/$/, ""), apiKey: "", field: "apiKey" }));
       setInput("");
       return true;
     }
     if (setup.field === "apiKey") {
-      setCustomModelSetup({ ...setup, apiKey: trimmed, protocol: "openai-completions", field: "protocol" });
+      setCustomModelSetup(enterField({ ...setup, apiKey: trimmed, protocol: "openai-completions", field: "protocol" }));
       setInput("");
       return true;
     }
     if (setup.field === "protocol") {
       const protocol = parseCustomProviderProtocol(trimmed);
       if (!protocol) {
-        setCustomModelSetup({ ...setup, error: "Choose openai, responses, or anthropic." });
+        setCustomModelSetup({ ...setup, error: "Choose Chat Completions, Responses, or Messages." });
         setInput("");
         return true;
       }
-      setCustomModelSetup({ ...setup, protocol, modelId: "", field: "modelId" });
+      setCustomModelSetup(enterField({ ...setup, protocol, modelId: "", field: "modelId" }));
       setInput("");
       return true;
     }
@@ -266,7 +286,7 @@ export function useAddCustomModel(state: AddCustomModelState): {
         setInput("");
         return true;
       }
-      setCustomModelSetup({ ...setup, modelId: trimmed, field: "reasoning", error: undefined });
+      setCustomModelSetup(enterField({ ...setup, modelId: trimmed, field: "reasoning", error: undefined }));
       setInput("");
       return true;
     }
@@ -290,7 +310,7 @@ export function useAddCustomModel(state: AddCustomModelState): {
             error: undefined,
           }
         : { ...setup, reasoning: false, reasoningLevels: [], thinkingLevel: "off" as const, field: "displayName" as const, error: undefined };
-      setCustomModelSetup(next);
+      setCustomModelSetup(enterField(next));
       setInput("");
       // The reasoning answer is consumed here either way: off routes to the
       // display-name step, on routes to the thinking-level step. A fallthrough
@@ -310,11 +330,16 @@ export function useAddCustomModel(state: AddCustomModelState): {
       setInput("");
       return true;
     }
-    const next = { ...setup, thinkingLevel, field: "displayName" as const };
-    setCustomModelSetup(next);
+    setCustomModelSetup(enterField({ ...setup, thinkingLevel, field: "displayName" as const }));
     setInput("");
     return true;
   }, [customModelSetup, dispatch, onSaved, setAcMode, setInput]);
 
-  return { customModelSetup, startAddCustomModel, submitCustomModel, cancelAddCustomModel };
+  return {
+    customModelSetup,
+    startAddCustomModel,
+    submitCustomModel,
+    moveCustomModelChoice,
+    cancelAddCustomModel,
+  };
 }

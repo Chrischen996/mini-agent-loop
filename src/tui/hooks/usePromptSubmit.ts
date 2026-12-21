@@ -14,7 +14,7 @@ import type { AcMode } from "../input-utils.ts";
 import type { CommandDef } from "../slash-commands.ts";
 import type { ModelPickerSection } from "../model-picker.ts";
 import type { TuiAction } from "../state.ts";
-import type { ProfileSummary } from "../types.ts";
+import type { CustomModelSetupState, ProfileSummary } from "../types.ts";
 import type { PersistedSessionMeta } from "../../session-store.ts";
 
 export type UsePromptSubmitOptions = {
@@ -30,6 +30,8 @@ export type UsePromptSubmitOptions = {
   modelCandidates: readonly string[];
   sessionCandidates?: readonly PersistedSessionMeta[];
   sessionLoading?: boolean;
+  /** Custom-model wizard state, when its wizard owns the prompt. */
+  customModelSetup?: CustomModelSetupState;
   /** Live workspace diff list, read at submit time. */
   getDiffFiles: () => readonly string[];
   acceptCommand: (index: number) => void;
@@ -60,6 +62,7 @@ export function usePromptSubmit(options: UsePromptSubmitOptions): (value: string
         sessionCandidates: o.sessionCandidates,
         sessionLoading: o.sessionLoading,
         diffFiles: o.getDiffFiles(),
+        customModelSetup: o.customModelSetup,
       }),
       o.acIndex,
       {

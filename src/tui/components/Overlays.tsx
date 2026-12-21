@@ -22,6 +22,8 @@ import type { PersistedSessionMeta } from "../../session-store.ts";
 import type { ResumeMessageCandidate } from "../session-serialization.ts";
 import { EffortPicker, effortPickerWidth } from "./EffortPicker.tsx";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
+import { customModelChoiceOptions } from "../features/model-profile/add-custom-model.ts";
+import { MODEL_PROTOCOL_CHOICES } from "../model-protocol-choices.ts";
 
 export type OverlaysProps = {
   acMode: AcMode;
@@ -226,6 +228,7 @@ export function Overlays({
 
   if (acMode === "model-setup" && modelSetup) {
     const modelLabel = modelSetupLabel(modelSetup.model);
+    const selectedProtocol = modelSetup.protocolIndex ?? 0;
     return (
       <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
         <Text color={C.primary} bold wrap="truncate-end">
@@ -234,6 +237,23 @@ export function Overlays({
         <Text wrap="truncate-end">Model: {modelLabel}</Text>
         <Text dimColor wrap="truncate-end">Base URL: {modelSetup.field === "baseUrl" ? "editing" : modelSetup.baseUrl}</Text>
         <Text dimColor wrap="truncate-end">API key: {modelSetup.field === "apiKey" ? "editing" : modelSetup.apiKey ? "saved" : "missing"}</Text>
+        {modelSetup.field === "protocol" && (
+          <Box flexDirection="column" marginTop={1} minWidth={0}>
+            <Text color={C.assistant} wrap="truncate-end">Request/response format</Text>
+            {MODEL_PROTOCOL_CHOICES.map((choice, index) => {
+              const selected = index === selectedProtocol;
+              return (
+                <Box key={choice.label} gap={1} minWidth={0}>
+                  <Text color={selected ? C.running : undefined} bold={selected}>{selected ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER}</Text>
+                  <Text color={selected ? C.assistant : C.muted} bold={selected} wrap="truncate-end">
+                    {choice.label}  {choice.description}
+                  </Text>
+                </Box>
+              );
+            })}
+            <Text dimColor wrap="truncate-end">↑↓ select  ·  Enter confirm  ·  Esc cancel</Text>
+          </Box>
+        )}
         <Text color={modelSetup.field === "deleteConfirm" ? C.error : C.muted} wrap="truncate-end">
           {modelSetup.field === "deleteConfirm"
             ? `Delete ${modelLabel}? This cannot be undone.`
@@ -243,13 +263,30 @@ export function Overlays({
         <Text dimColor wrap="truncate-end">
           {modelSetup.field === "deleteConfirm"
             ? "y confirm  ·  n or Esc cancel"
-            : "Enter confirm field  ·  type delete to remove  ·  Esc cancel"}
+            : modelSetup.field === "protocol"
+              ? "↑↓ choose API  ·  Enter confirm  ·  Esc cancel"
+              : "Enter confirm field  ·  type delete to remove  ·  Esc cancel"}
         </Text>
       </Box>
     );
   }
 
   if (acMode === "custom-model-setup" && customModelSetup) {
+    const choiceOptions = customModelChoiceOptions(customModelSetup);
+    const choiceIndex = Math.max(
+      0,
+      Math.min(customModelSetup.choiceIndex ?? 0, Math.max(0, choiceOptions.length - 1)),
+    );
+    const choiceTitle = customModelSetup.field === "protocol"
+      ? "Default request/response format"
+      : customModelSetup.field === "reasoning"
+        ? "Reasoning levels?"
+        : "Default thinking level";
+    const { visible: visibleChoices, start: choiceStart } = pickerVisibleWindow(
+      choiceOptions,
+      choiceIndex,
+      Math.max(1, pickerItemRows),
+    );
     return (
       <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
         <Text color={C.primary} bold wrap="truncate-end">Add custom model</Text>
@@ -262,7 +299,30 @@ export function Overlays({
         <Text dimColor wrap="truncate-end">Thinking level: {customModelSetup.field === "thinkingLevel" ? "editing" : customModelSetup.thinkingLevel}</Text>
         <Text dimColor wrap="truncate-end">Display name: {customModelSetup.field === "displayName" ? "editing" : (customModelSetup.displayName || customModelSetup.provider)}</Text>
         {customModelSetup.error && <Text color={C.error} wrap="truncate-end">{customModelSetup.error}</Text>}
-        <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level</Text>
+        {choiceOptions.length > 0 && (
+          <Box flexDirection="column" marginTop={1} minWidth={0}>
+            <Text color={C.assistant} wrap="truncate-end">{choiceTitle}</Text>
+            {visibleChoices.map((option, visibleIndex) => {
+              const index = choiceStart + visibleIndex;
+              const selected = index === choiceIndex;
+              return (
+                <Box key={option.value} gap={1} minWidth={0}>
+                  <Text color={selected ? C.running : undefined} bold={selected}>{selected ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER}</Text>
+                  <Text color={selected ? C.assistant : C.muted} bold={selected} wrap="truncate-end">
+                    {option.label}{option.description ? `  ${option.description}` : ""}
+                  </Text>
+                </Box>
+              );
+            })}
+            {choiceOptions.length > visibleChoices.length && (
+              <Text dimColor wrap="truncate-end">{pickerRangeText(choiceStart, visibleChoices.length, choiceOptions.length)}</Text>
+            )}
+            <Text dimColor wrap="truncate-end">↑↓ select  ·  Enter confirm  ·  Esc cancel</Text>
+          </Box>
+        )}
+        {choiceOptions.length === 0 && (
+          <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level</Text>
+        )}
       </Box>
     );
   }

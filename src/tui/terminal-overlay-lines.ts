@@ -24,6 +24,7 @@ import { executionStepStatusToTodoStatus, todoIcon } from "./todo-format.ts";
 import { SESSION_PICKER_HINT } from "./session-serialization.ts";
 import { commandUsageColumn } from "./slash-commands.ts";
 import { modeRequestLabel } from "./mode-request.ts";
+import { MODEL_PROTOCOL_CHOICES } from "./model-protocol-choices.ts";
 import {
   modelNameColumn,
   modelNameLabel,
@@ -37,6 +38,7 @@ import {
   sessionRowContent,
 } from "./picker-window.ts";
 import { formatContextWindow } from "./status-line.ts";
+import { customModelChoiceOptions } from "./features/model-profile/add-custom-model.ts";
 
 // Re-export the card chrome primitives so existing importers (tests,
 // terminal-render-model) keep resolving through this module while the single
@@ -458,6 +460,17 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   if (state.mode === "model-setup" && state.modelSetup) {
     const setup = state.modelSetup;
     const modelLabel = modelSetupLabel(setup.model);
+    const protocolRows: RenderLine[] = setup.field === "protocol"
+      ? MODEL_PROTOCOL_CHOICES.map((choice, index) => {
+          const selected = index === (setup.protocolIndex ?? 0);
+          return panelContentLine(
+            `autocomplete-model-protocol-${index}`,
+            `${selected ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER} ${choice.label}  ${choice.description}`,
+            selected ? "assistant" : "muted",
+            { tone: selected ? "running" : "default", bold: selected, background: selected ? "selection" : undefined },
+          );
+        })
+      : [];
     return [
       {
         key: "autocomplete-model-setup-title",
@@ -470,6 +483,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       { key: "autocomplete-model-setup-model", text: `Model: ${modelLabel}`, style: "muted" },
       { key: "autocomplete-model-setup-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
       { key: "autocomplete-model-setup-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
+      ...protocolRows,
       {
         key: "autocomplete-model-setup-delete",
         text: setup.field === "deleteConfirm"
@@ -483,6 +497,8 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
         key: "autocomplete-model-setup-hint",
         text: setup.field === "deleteConfirm"
           ? "y confirm  ·  n or Esc cancel"
+          : setup.field === "protocol"
+            ? "↑↓ choose API  ·  Enter confirm  ·  Esc cancel"
           : "Enter confirm field  ·  type delete to remove  ·  Esc cancel",
         style: "muted",
         dim: true,
@@ -491,6 +507,25 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   }
   if (state.mode === "custom-model-setup" && state.customModelSetup) {
     const setup = state.customModelSetup;
+    const choiceOptions = customModelChoiceOptions(setup);
+    const choiceIndex = Math.max(
+      0,
+      Math.min(setup.choiceIndex ?? 0, Math.max(0, choiceOptions.length - 1)),
+    );
+    const visibleChoiceCount = Math.max(
+      1,
+      pickerPageItems("custom-model-setup", choiceOptions.length, maxItems),
+    );
+    const { visible: visibleChoices, start: choiceStart } = pickerVisibleWindow(
+      choiceOptions,
+      choiceIndex,
+      visibleChoiceCount,
+    );
+    const choiceTitle = setup.field === "protocol"
+      ? "Default request/response format"
+      : setup.field === "reasoning"
+        ? "Reasoning levels?"
+        : "Default thinking level";
     return [
       { key: "autocomplete-custom-model-title", text: "Add custom model", prefix: "⚙ ", style: "assistant", tone: "running", bold: true },
       { key: "autocomplete-custom-model-provider", text: `Provider: ${setup.field === "provider" ? "editing" : setup.provider}`, style: "muted" },
@@ -502,7 +537,28 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       { key: "autocomplete-custom-model-thinking", text: `Thinking level: ${setup.field === "thinkingLevel" ? "editing" : setup.thinkingLevel}`, style: "muted" },
       { key: "autocomplete-custom-model-display-name", text: `Display name: ${setup.field === "displayName" ? "editing" : (setup.displayName || setup.provider)}`, style: "muted" },
       ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
-      { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level", style: "muted", dim: true },
+      ...(choiceOptions.length > 0
+        ? [
+            { key: "autocomplete-custom-model-choice-title", text: choiceTitle, style: "assistant" as const },
+            ...visibleChoices.map((option, visibleIndex) => {
+              const index = choiceStart + visibleIndex;
+              const selected = index === choiceIndex;
+              return {
+                key: `autocomplete-custom-model-choice-${option.value}`,
+                text: `${selected ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER} ${option.label}${option.description ? `  ${option.description}` : ""}`,
+                style: selected ? "assistant" as const : "muted" as const,
+                tone: selected ? "running" as const : "default" as const,
+                bold: selected,
+              };
+            }),
+            ...(choiceOptions.length > visibleChoices.length
+              ? [{ key: "autocomplete-custom-model-choice-more", text: pickerRangeText(choiceStart, visibleChoices.length, choiceOptions.length), style: "muted" as const, dim: true }]
+              : []),
+            { key: "autocomplete-custom-model-choice-hint", text: "↑↓ select  ·  Enter confirm  ·  Esc cancel", style: "muted" as const, dim: true },
+          ]
+        : [
+            { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level", style: "muted" as const, dim: true },
+          ]),
     ];
   }
   if (state.mode === "profile-name" && state.pendingProfileSetup) {

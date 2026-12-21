@@ -11,6 +11,7 @@ import { ADD_CUSTOM_MODEL_ROW, isAddCustomModelRow, type ModelPickerSection } fr
 
 function parseGatewayProtocol(value: string | undefined): LlmGatewayProtocol | undefined {
   if (value === "openai-compatible" || value === "openai" || value === "chat") return "openai-compatible";
+  if (value === "openai-responses" || value === "responses") return "openai-responses";
   if (value === "anthropic-messages" || value === "anthropic" || value === "messages") return "anthropic-messages";
   return undefined;
 }
@@ -32,7 +33,7 @@ export function looksLikeUrl(token: string): boolean {
  * - `/model xai/grok-3 https://gateway.example/v1 sk-...`
  * - `/model xai/grok-3 --base-url URL --api-key KEY`
  * - `/model xai/grok-3 --api-key-env ENV`
- * - `/model anthropic/claude-sonnet-4-6 https://gw.example/v1 sk --protocol openai|anthropic`
+ * - `/model anthropic/claude-sonnet-4-6 https://gw.example/v1 sk --protocol openai|responses|anthropic`
  *
  * Positional URL / key tokens are stripped from the model reference so they
  * never participate in picker filtering.

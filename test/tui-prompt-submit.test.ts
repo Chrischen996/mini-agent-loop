@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { resolvePromptSubmit, type PromptSubmitState } from "../src/tui/session/prompt-submit.ts";
 import { findExactModelReferenceMatch, getAllModels } from "../src/models.ts";
+import { INITIAL_CUSTOM_MODEL_SETUP } from "../src/tui/features/model-profile/add-custom-model.ts";
 
 const base: PromptSubmitState = {
   value: "hello",
@@ -156,5 +157,33 @@ describe("resolvePromptSubmit", () => {
       modelCandidates: ["add-custom-model", "openai/gpt-4o"],
     }));
     assert.deepEqual(decision, { kind: "submit", value: "deepseek", recordHistory: false });
+  });
+
+  it("submits the highlighted custom-model protocol option on Enter", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "",
+      acMode: "custom-model-setup",
+      customModelSetup: {
+        ...INITIAL_CUSTOM_MODEL_SETUP,
+        field: "protocol",
+        choiceIndex: 2,
+      },
+    }));
+    assert.deepEqual(decision, { kind: "submit", value: "anthropic-messages", recordHistory: false });
+  });
+
+  it("submits the highlighted thinking level option on Enter", () => {
+    const decision = resolvePromptSubmit(state({
+      value: "",
+      acMode: "custom-model-setup",
+      customModelSetup: {
+        ...INITIAL_CUSTOM_MODEL_SETUP,
+        field: "thinkingLevel",
+        reasoning: true,
+        reasoningLevels: ["low", "high"],
+        choiceIndex: 2,
+      },
+    }));
+    assert.deepEqual(decision, { kind: "submit", value: "high", recordHistory: false });
   });
 });

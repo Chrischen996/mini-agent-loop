@@ -10,6 +10,7 @@ import {
   type ModelPickerSection,
 } from "./model-picker.ts";
 import type { ResumeMessageCandidate } from "./session-serialization.ts";
+import { MODEL_PROTOCOL_CHOICES } from "./model-protocol-choices.ts";
 import { type AcMode, type FileAcTrigger } from "./input-utils.ts";
 import {
   currentAutocompleteNavIndex,
@@ -327,6 +328,13 @@ export class TerminalAutocompleteController {
 
   handleKey(key: AutocompleteNavKey): boolean {
     const state = this.state;
+
+    if (state.mode === "model-setup" && state.modelSetup?.field === "protocol" && (key.upArrow || key.downArrow)) {
+      const current = state.modelSetup.protocolIndex ?? 0;
+      const next = Math.min(Math.max(current + (key.upArrow ? -1 : 1), 0), MODEL_PROTOCOL_CHOICES.length - 1);
+      if (next !== current) this.setState({ ...state, modelSetup: { ...state.modelSetup, protocolIndex: next } });
+      return true;
+    }
 
     // Role-setup wizard has its own 2D navigation (role × profile + "new model").
     if (state.mode === "role-setup" && state.roleSetup) {

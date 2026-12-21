@@ -37,6 +37,7 @@ import { buildTerminalRenderLines } from "../src/tui/terminal-render-model.ts";
 import { thinkingRenderLines } from "../src/tui/thinking-lines.ts";
 import { createInitialState, tuiReducer } from "../src/tui/state.ts";
 import { promptPlaceholder } from "../src/tui/input-utils.ts";
+import { INITIAL_CUSTOM_MODEL_SETUP } from "../src/tui/features/model-profile/add-custom-model.ts";
 import { modelCommandFromPickerInput } from "../src/tui/model-command.ts";
 import { formatRenderLine } from "../src/tui/render-line-format.ts";
 import { statusLabel } from "../src/tui/claude-style.ts";
@@ -663,6 +664,36 @@ describe("shared TUI presentation", () => {
       .filter((line) => line.text.includes("Writing regression tests"));
     assert.equal(hiddenRows.length, 1);
     assert.equal(hiddenRows[0]?.key, "activity");
+  });
+
+  it("renders the custom-model wizard's choice picker rows with the highlighted option", () => {
+    const setup = {
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      field: "protocol" as const,
+      provider: "team",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      choiceIndex: 1,
+    };
+    const rows = autocompleteRenderLines({
+      mode: "custom-model-setup",
+      index: 0,
+      commands: [],
+      files: [],
+      models: [],
+      sessions: [],
+      modelContextWindows: {},
+      modelQuery: "",
+      fileFragment: "",
+      sessionLoading: false,
+      customModelSetup: setup,
+    } as never);
+    const texts = rows.map((row) => row.text);
+    assert.ok(texts.includes("Default request/response format"));
+    assert.ok(texts.includes("❯ Responses  OpenAI Responses API"));
+    assert.ok(texts.includes("  Chat Completions  OpenAI Chat Completions API"));
+    assert.ok(texts.includes("  Messages  Anthropic Messages API"));
+    assert.equal(rows.find((row) => row.text.includes("Responses  OpenAI Responses API"))?.bold, true);
   });
 
   it("renders tool results as a compact gutter instead of a card", () => {

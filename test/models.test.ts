@@ -531,6 +531,22 @@ describe("model selection", () => {
     assert.equal(plain.baseUrl, "https://relay.example");
   });
 
+  it("can switch a catalog model to OpenAI Responses or Anthropic Messages", () => {
+    const source = getAllModels().find((model) => model.api === "openai-completions");
+    assert.ok(source, "the catalog must include an OpenAI-compatible model");
+    const reference = `${source.provider}/${source.id}`;
+
+    const responses = resolveModel(reference, "https://gateway.example/v1", "openai-responses");
+    assert.equal(responses.api, "openai-responses");
+    assert.equal(responses.piModel?.api, "openai-responses");
+    assert.equal(responses.baseUrl, "https://gateway.example/v1");
+
+    const messages = resolveModel(reference, "https://gateway.example/v1", "anthropic-messages");
+    assert.equal(messages.api, "anthropic-messages");
+    assert.equal(messages.piModel?.api, "anthropic-messages");
+    assert.equal(messages.baseUrl, "https://gateway.example/v1");
+  });
+
   it("maps legacy DeepSeek aliases to the generated catalog", () => {
     assert.equal(resolveModel("deepseek/deepseek-chat").id, "deepseek-v4-flash");
     assert.equal(resolveModel("deepseek-reasoner").id, "deepseek-v4-pro");

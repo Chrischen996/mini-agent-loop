@@ -315,14 +315,15 @@ export function loadLlmConfigFromEnv(): LlmConfig {
   if (activeProfile) {
     // Profile fully specifies model, baseUrl, and apiKey. An explicit profile
     // protocol overrides URL-shape heuristics when picking the wire format.
-    // `openai-responses` has no catalog equivalent here and falls back to the
-    // default heuristic path.
+    // Explicit protocol values select the wire adapter saved with the profile.
     const profileProtocol: LlmGatewayProtocol | undefined =
       activeProfile.protocol === "anthropic-messages"
         ? "anthropic-messages"
-        : activeProfile.protocol === "openai-completions"
-          ? "openai-compatible"
-          : undefined;
+        : activeProfile.protocol === "openai-responses"
+          ? "openai-responses"
+          : activeProfile.protocol === "openai-completions"
+            ? "openai-compatible"
+            : undefined;
     const resolved = resolveModel(activeProfile.model, activeProfile.baseUrl, profileProtocol);
     const imagePolicy = parseImagePolicy(process.env.IMAGE_POLICY);
     const base: LlmConfig = {

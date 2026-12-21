@@ -3,12 +3,24 @@ import type { TuiAction } from "./state.ts";
 import type { LlmConfig, ModelSwitchOverrides } from "../llm/index.ts";
 import type { ModelRef } from "../models.ts";
 import type { ModelSetupState } from "./types.ts";
+import { modelProtocolChoiceIndex } from "./model-protocol-choices.ts";
 import { activateProfile, saveProfile, listProfiles, loadProfileStore, removeProfile } from "../profile-store.ts";
+import type { CustomProviderProtocol } from "../profile-store.ts";
 import { switchLlmModel, loadLlmConfigFromEnv } from "../llm/index.ts";
 import { adaptHistoryForModel } from "../message-adapter.ts";
 import { withThinkingLevel } from "../think-intensity.ts";
 import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import type { AgentMessage } from "../types.ts";
+
+function savedProtocolForModelSetup(
+  setup: ModelSetupState,
+  config: LlmConfig,
+): CustomProviderProtocol | undefined {
+  if (config.piModel?.api === "anthropic-messages") return "anthropic-messages";
+  if (config.piModel?.api === "openai-responses") return "openai-responses";
+  if (setup.protocol === "openai-compatible") return "openai-completions";
+  return undefined;
+}
 
 export type ProfileManagerDeps = {
   llm: LlmConfig;
@@ -80,6 +92,7 @@ export function startModelSetup(
     field: "baseUrl",
     ...(forceSetup ? { requireExplicitApiKey: true } : {}),
     ...(overrides.protocol ? { protocol: overrides.protocol } : {}),
+    protocolIndex: modelProtocolChoiceIndex(overrides.protocol),
     ...(options.onComplete ? { onComplete: options.onComplete } : {}),
   });
   // Keep the default in modelSetup as the fallback, but leave the field empty
@@ -192,10 +205,12 @@ export async function commitModelSetup(
     // selection of this model can be activated from the configured side.
     const defaultName = savedModelProfileName(setup.model);
     try {
+      const savedProtocol = savedProtocolForModelSetup(setup, newLlmConfig);
       await saveProfile(defaultName, {
         model: `${setup.model.provider}/${setup.model.id}`,
         baseUrl: newLlmConfig.baseUrl,
         apiKey: newLlmConfig.apiKey,
+        ...(savedProtocol ? { protocol: savedProtocol } : {}),
         thinkingLevel: newLlmConfig.thinkingLevel,
         ...(newLlmConfig.timeoutMs !== undefined ? { timeoutMs: newLlmConfig.timeoutMs } : {}),
         ...(newLlmConfig.firstResponseTimeoutMs !== undefined

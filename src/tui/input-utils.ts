@@ -98,6 +98,7 @@ export function promptPlaceholder(context: PromptPlaceholderContext = {}): strin
       return "Search models";
     case "model-setup":
       if (context.modelSetupField === "deleteConfirm") return "y to delete this model, n to cancel";
+      if (context.modelSetupField === "protocol") return "Request/response format: ↑↓ choose Model default, Chat Completions, Responses, or Messages";
       return context.modelSetupField === "baseUrl"
         ? "Enter Base URL"
         : "Enter API key (or leave blank for env)";
@@ -107,10 +108,11 @@ export function promptPlaceholder(context: PromptPlaceholderContext = {}): strin
       if (context.modelSetupField === "provider") return "Enter a provider id (for example my-gateway)";
       if (context.modelSetupField === "baseUrl") return "Enter Base URL";
       if (context.modelSetupField === "apiKey") return "Enter API key";
-      if (context.modelSetupField === "protocol") return "Choose a protocol: Enter OpenAI Chat Completions, or type anthropic/responses";
+      if (context.modelSetupField === "protocol") return "Default request/response format: ↑↓ Chat Completions, Responses, or Messages, Enter confirm";
       if (context.modelSetupField === "modelId") return "Enter model id (optional; Enter discovers models from /models)";
-      if (context.modelSetupField === "reasoning") return "Reasoning levels? no, yes (minimal–high), all, or a list like low,high,max";
+      if (context.modelSetupField === "reasoning") return "Reasoning? ↑↓ No/Yes, Enter confirm (or type no/yes/all/list)";
       if (context.modelSetupField === "displayName") return "Enter a custom model name (optional; Enter keeps the provider id)";
+      if (context.modelSetupField === "thinkingLevel") return "Default thinking level: ↑↓ off or an enabled level, Enter confirm";
       return "Default thinking level: off, minimal, low, medium, high, xhigh, max, or ultra";
     case "profile-list":
       return "↑↓ select profile, Enter activate";

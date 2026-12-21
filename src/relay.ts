@@ -65,6 +65,7 @@ export type RelayEntry = {
   /**
    * Wire protocol for this relay.
    * - omit / `"openai-compatible"` — Chat Completions (most 中转站)
+   * - `"openai-responses"` — OpenAI Responses
    * - `"anthropic-messages"` — native Anthropic `/v1/messages`
    */
   protocol?: LlmGatewayProtocol;
@@ -174,6 +175,7 @@ function isRelayEntry(value: unknown): value is RelayEntry {
   if (
     entry.protocol !== undefined &&
     entry.protocol !== "openai-compatible" &&
+    entry.protocol !== "openai-responses" &&
     entry.protocol !== "anthropic-messages"
   ) return false;
   return true;

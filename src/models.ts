@@ -200,7 +200,7 @@ const PROVIDER_ENV_KEYS: Record<string, string[]> = {
 
 const piRuntime = builtinModels();
 
-export type LlmGatewayProtocol = "openai-compatible" | "anthropic-messages";
+export type LlmGatewayProtocol = "openai-compatible" | "openai-responses" | "anthropic-messages";
 
 export function isOfficialAnthropicHost(baseUrl: string): boolean {
   try {
@@ -271,6 +271,47 @@ export function shouldUseAnthropicMessages(
   const url = (targetBaseUrl ?? model.baseUrl).replace(/\/$/, "");
   if (!targetBaseUrl || url === catalogUrl) return true;
   return looksLikeAnthropicMessagesEndpoint(url);
+}
+
+function piModelMetadata(model: ModelRef, baseUrl: string) {
+  return {
+    id: model.id,
+    name: model.name,
+    baseUrl,
+    reasoning: model.reasoning,
+    ...(model.thinkingLevelMap ? { thinkingLevelMap: model.thinkingLevelMap } : {}),
+    input: [...model.capabilities.input],
+    cost: model.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
+    ...(model.timeoutMs !== undefined ? { timeoutMs: model.timeoutMs } : {}),
+    ...(model.firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs: model.firstResponseTimeoutMs } : {}),
+    ...(model.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: model.streamIdleTimeoutMs } : {}),
+  };
+}
+
+function asOpenAiResponsesTransport(model: ModelRef, baseUrl: string): ModelRef {
+  const existing = model.piModel?.api === "openai-responses" ? model.piModel : undefined;
+  const piModel: PiModel<"openai-responses"> = {
+    ...piModelMetadata(model, baseUrl),
+    api: "openai-responses",
+    provider: "openai",
+    ...(existing?.headers ? { headers: existing.headers } : {}),
+    ...(existing?.compat ? { compat: existing.compat } : {}),
+  };
+  return { ...model, api: "openai-responses", protocol: "pi", baseUrl, piModel };
+}
+
+function asAnthropicMessagesTransport(model: ModelRef, baseUrl: string): ModelRef {
+  const existing = model.piModel?.api === "anthropic-messages" ? model.piModel : undefined;
+  const piModel: PiModel<"anthropic-messages"> = {
+    ...piModelMetadata(model, baseUrl),
+    api: "anthropic-messages",
+    provider: "anthropic",
+    ...(existing?.headers ? { headers: existing.headers } : {}),
+    ...(existing?.compat ? { compat: existing.compat } : {}),
+  };
+  return { ...model, api: "anthropic-messages", protocol: "pi", baseUrl, piModel };
 }
 
 function toModelRef(model: PiModel<Api>): ModelRef {
@@ -568,10 +609,25 @@ function applyGatewayTransport(
   const rawUrl = (baseUrl ?? model.baseUrl).replace(/\/$/, "");
   const catalogUrl = model.baseUrl.replace(/\/$/, "");
   const sameHost = !baseUrl || rawUrl === catalogUrl;
-  // Claude (or an explicit protocol override) is the only catalog transport
-  // rewritten for a custom 中转站. Other pi-backed models keep native
-  // transport on their catalog host and fall back to OpenAI-compatible
-  // Chat Completions on a different gateway.
+  if (protocol === "openai-compatible") {
+    return {
+      ...model,
+      api: "openai-completions",
+      protocol: "openai-compatible",
+      baseUrl: normalizeOpenAiCompatibleBaseUrl(rawUrl),
+      piModel: undefined,
+    };
+  }
+  if (protocol === "openai-responses" || protocol === "anthropic-messages") {
+    const anthropic = protocol === "anthropic-messages";
+    const url = anthropic ? rawUrl : normalizeOpenAiCompatibleBaseUrl(rawUrl);
+    return anthropic
+      ? asAnthropicMessagesTransport(model, url)
+      : asOpenAiResponsesTransport(model, url);
+  }
+  // Without an explicit override, preserve Claude's native Messages transport
+  // when the configured URL still looks Anthropic-shaped. Other native model
+  // APIs keep their catalog transport unless the endpoint changes.
   if (model.api === "anthropic-messages" || protocol) {
     const useAnthropic = shouldUseAnthropicMessages(model, baseUrl, protocol);
     const url = useAnthropic ? rawUrl : normalizeOpenAiCompatibleBaseUrl(rawUrl);
@@ -704,6 +760,35 @@ export function resolveModel(modelId: string, baseUrl?: string, protocol?: LlmGa
         contextWindow: 128000,
         maxTokens: 16384,
       },
+    };
+  }
+  if (protocol === "openai-responses") {
+    const baseUrl = normalizeOpenAiCompatibleBaseUrl(normalizedBaseUrl || "https://api.openai.com/v1");
+    const piModel: PiModel<"openai-responses"> = {
+      id: modelId,
+      name: modelId,
+      api: "openai-responses",
+      provider: "openai",
+      baseUrl,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128000,
+      maxTokens: 16384,
+    };
+    return {
+      id: modelId,
+      name: modelId,
+      provider: "custom",
+      api: "openai-responses",
+      protocol: "pi",
+      baseUrl,
+      apiKeyEnv: ["OPENAI_API_KEY"],
+      capabilities: { input: ["text"], tools: true },
+      contextWindow: 128000,
+      maxTokens: 16384,
+      reasoning: false,
+      piModel,
     };
   }
   return {

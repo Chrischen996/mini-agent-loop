@@ -239,6 +239,7 @@ export function useSessionView(o: UseSessionViewOptions): SessionViewProps {
     cmdCandidates: o.cmdCandidates,
     configuredModelCandidates: o.configuredModelCandidates,
     modelCandidates: o.modelCandidates,
+    customModelSetup: o.customModelSetup,
     getDiffFiles: o.getDiffFiles,
     acceptCommand: o.acceptCommand,
     acceptFile: o.acceptFile,

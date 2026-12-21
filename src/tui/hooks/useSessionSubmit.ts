@@ -93,8 +93,9 @@ export function useSessionSubmit(options: UseSessionSubmitOptions) {
     if (customModelSetupActive && await o.submitCustomModel(trimmed)) {
       return;
     }
-    const allowEmptyApiKey =
-      o.acModeRef.current === "model-setup" && o.modelSetupRef.current?.field === "apiKey";
+    const allowEmptyModelSetupSubmit =
+      o.acModeRef.current === "model-setup" &&
+      (o.modelSetupRef.current?.field === "apiKey" || o.modelSetupRef.current?.field === "protocol");
     const hasPendingImages = o.pendingImagesRef.current.length > 0;
 
     // `/now <message>` is the text entry point for mid-turn steering, so the
@@ -113,7 +114,7 @@ export function useSessionSubmit(options: UseSessionSubmitOptions) {
       o.sendNowWhileBusy();
       return;
     }
-    if (!trimmed && !allowEmptyApiKey && !hasPendingImages) return;
+    if (!trimmed && !allowEmptyModelSetupSubmit && !hasPendingImages) return;
 
     o.jumpToBottom();
 

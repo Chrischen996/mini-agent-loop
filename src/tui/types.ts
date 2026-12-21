@@ -6,11 +6,13 @@ export type ModelSetupState = {
   model: ModelRef;
   baseUrl: string;
   apiKey: string;
-  field: "baseUrl" | "apiKey" | "effort" | "deleteConfirm";
+  field: "baseUrl" | "apiKey" | "protocol" | "effort" | "deleteConfirm";
   /** All models must use the key typed in this form, never a saved fallback. */
   requireExplicitApiKey?: boolean;
   /** Preserve `/model --protocol` across the Base URL / API key overlay. */
   protocol?: LlmGatewayProtocol;
+  /** Highlighted row in the protocol picker. */
+  protocolIndex?: number;
   /** Field to restore when the user declines the delete confirmation. */
   resumeField?: "baseUrl" | "apiKey";
   /**
@@ -49,6 +51,8 @@ export type CustomModelSetupState = {
   thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   /** Optional friendly name for the provider; empty keeps the provider id. */
   displayName: string;
+  /** Highlighted row of the current choice field's picker (protocol, reasoning, thinking level). */
+  choiceIndex: number;
   error?: string;
 };
 
