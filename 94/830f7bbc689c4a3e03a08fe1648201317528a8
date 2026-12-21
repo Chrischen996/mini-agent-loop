@@ -1,0 +1,165 @@
+test/add-custom-model-levels.test.ts
+  s_1f670d72cfd073::t_bc4c6851d1ae93 12,24-31
+  s_1f670d72cfd073::t_67e14714aa3874 3-11,13-23,32-47
+src/tui/model-command.ts
+  s_1f670d72cfd073::t_ef533066f658ef 14,36
+test/tui-profile-manager.test.ts
+  s_1f670d72cfd073::t_84aab98b5be30d 250,270,277
+  s_1f670d72cfd073::t_090989dc276e5f 52,90
+src/tui/hooks/usePromptSubmit.ts
+  s_ba3d1ead7a5972::t_7b6299376681ca 65
+  s_ba3d1ead7a5972::t_d24c54ea3bd1a8 17,33-34
+src/tui/hooks/useSessionSubmit.ts
+  s_1f670d72cfd073::t_4a501ec2032bf7 96-98,117
+src/relay.ts
+  s_1f670d72cfd073::t_22f3b26a49593a 68,178
+test/tui-profile-submit.test.ts
+  s_1f670d72cfd073::t_6105f4260dcc19 110,127,130-134,138-149
+  s_1f670d72cfd073::t_41b6972ea196c5 150-151
+src/tui/features/model-profile/index.ts
+  s_ba3d1ead7a5972::t_c3689bf9910b5a 17-18
+  s_ba3d1ead7a5972::t_74c84aaa2c670e 169-170,189-199,204-208,251,261,266,273,277,289,313,333,342
+  s_ba3d1ead7a5972::t_a180ac57f010b7 338-341,343-344
+src/tui/session/profile-submit.ts
+  s_1f670d72cfd073::t_29dc814baba2bd 22,155,157,159-170,173-175
+  s_1f670d72cfd073::t_22f3b26a49593a 158
+src/tui/AgentSessionApp.tsx
+  s_ba3d1ead7a5972::t_f6f4c2162fbefc 775
+  s_1f670d72cfd073::t_5ef23c6c59742a 43,566-573,776
+  s_ba3d1ead7a5972::t_740406b3aebf39 677
+src/models.ts
+  s_1f670d72cfd073::t_45fc66e4c000a1 612-622,627,765-793
+  s_1f670d72cfd073::t_090989dc276e5f 623
+  s_1f670d72cfd073::t_5a7299a1fe86e9 628-630
+  s_1f670d72cfd073::t_56332f4c2a13c1 203
+  s_1f670d72cfd073::t_87cb5e72200b64 276-316,624-626
+src/tui/hooks/useKeyboardHandler.ts
+  s_1f670d72cfd073::t_42dc96720ed1e7 13,15,45-46,75,90-93,379-384
+  s_ba3d1ead7a5972::t_ececcb70dc5e85 2,14,41-44,82-89,371-378
+  s_ba3d1ead7a5972::t_9776d70c90518f 385-388
+src/tui/session/prompt-submit.ts
+  s_ba3d1ead7a5972::t_6c70162146ec25 68-75
+  s_ba3d1ead7a5972::t_5dfd0f191846b7 15-16,29-30
+src/tui/model-protocol-choices.ts
+  s_1f670d72cfd073::t_56332f4c2a13c1 3-9,24-26,32-38,63
+  s_1f670d72cfd073::t_1feb1c8462d712 1,39-43,57,59,61-62
+  s_1f670d72cfd073::t_6bd6451a4ce956 64-65
+  s_1f670d72cfd073::t_abb9f2cbb008d9 2,10-23,27-31,44-56,58,60
+src/llm/config.ts
+  s_1f670d72cfd073::t_7e8cb7681d8afa 318,324-326
+  s_1f670d72cfd073::t_8b7847159eea6f 322-323
+src/tui/input-utils.ts
+  s_ba3d1ead7a5972::t_4a0ef5e06f688d 111,113,115
+  s_1f670d72cfd073::t_7b8a86545f5131 101
+README.md
+  s_1f670d72cfd073::t_84aab98b5be30d 649-651,737-738
+src/tui/hooks/useSessionLayout.ts
+  s_ba3d1ead7a5972::t_e270631c01fa65 93
+  s_ba3d1ead7a5972::t_9cf68df3f130ab 95,97-100
+  s_1f670d72cfd073::t_4a501ec2032bf7 86
+test/tui-terminal-autocomplete-controller.test.ts
+  s_1f670d72cfd073::t_a13f6af546bba7 82,84-94,96-108
+  s_1f670d72cfd073::t_c453d53d1924fc 7,83,95
+src/tui/terminal-overlay-lines.ts
+  s_ba3d1ead7a5972::t_dce4932322c089 510-528,540-561
+  s_1f670d72cfd073::t_7b8a86545f5131 27,463-469,471-473,486,500-501
+  s_1f670d72cfd073::t_c453d53d1924fc 470
+  s_ba3d1ead7a5972::t_15c808ce6190c9 41
+test/tui-consistency.test.ts
+  s_1f670d72cfd073::t_2522793a0f1942 693-696
+  s_1f670d72cfd073::t_9d2ade71fb141c 690-692
+  s_1f670d72cfd073::t_349d3db8c1a7a6 697-698
+src/tui/features/model-profile/add-custom-model.ts
+  s_ba3d1ead7a5972::t_0e700ef6441629 21
+  s_ba3d1ead7a5972::t_f2d3042d1c81f8 62-70,72-76,78-102,104-116
+  s_1f670d72cfd073::t_6bd6451a4ce956 6-8
+  s_1f670d72cfd073::t_abb9f2cbb008d9 71
+  s_ba3d1ead7a5972::t_93e1e39266cd3d 77,103,117-118
+test/tui-prompt-submit.test.ts
+  s_1f670d72cfd073::t_67e14714aa3874 6,161-188
+test/models.test.ts
+  s_1f670d72cfd073::t_6105f4260dcc19 534-546,548-549
+  s_1f670d72cfd073::t_090989dc276e5f 547
+test/tui-model-command.test.ts
+  s_1f670d72cfd073::t_758ee9efd5fd64 79-85
+src/tui/hooks/useSessionView.ts
+  s_ba3d1ead7a5972::t_d853a760a103f1 242
+src/tui/profile-manager.ts
+  s_1f670d72cfd073::t_bedefadd1e3eaf 8,15-24,208,213
+  s_1f670d72cfd073::t_1feb1c8462d712 6,95
+src/tui/terminal-autocomplete-controller.ts
+  s_1f670d72cfd073::t_7b8a86545f5131 13,332-337
+  s_1f670d72cfd073::t_425fd5cb3f5f0c 338
+src/tui/types.ts
+  s_1f670d72cfd073::t_56332f4c2a13c1 9,14-15
+  s_ba3d1ead7a5972::t_aae238fadeabe1 54-55
+test/tui-ink-app.test.ts
+  s_1f670d72cfd073::t_27a987f6609dbd 2078-2080
+  s_1f670d72cfd073::t_9938faabdafafd 2196-2225
+  s_ba3d1ead7a5972::t_5f26100f8a89e8 2057-2077,2081-2121,2226,2228-2229
+  s_ba3d1ead7a5972::t_94ad8e4f3dd462 2227
+  s_ba3d1ead7a5972::t_aaa14cf379709e 2230
+src/tui/components/Overlays.tsx
+  s_ba3d1ead7a5972::t_09226f98f1afea 25
+  s_1f670d72cfd073::t_0065ba7bec43dd 26,231,240-256,266-268
+  s_ba3d1ead7a5972::t_f9a913808f000c 275-289,302-325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "94830f7bbc689c4a3e03a08fe1648201317528a8",
+  "prompts": {},
+  "sessions": {
+    "s_1f670d72cfd073": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2963f-b970-7183-9034-7a169844e8db",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_ba3d1ead7a5972": {
+      "agent_id": {
+        "tool": "github-copilot-cli",
+        "id": "8ff22d56-fdc8-4862-9569-b292cbcc29d4",
+        "model": "unknown"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0065ba7bec43dd": 21,
+    "t_090989dc276e5f": 21,
+    "t_1feb1c8462d712": 21,
+    "t_22f3b26a49593a": 21,
+    "t_2522793a0f1942": 23,
+    "t_27a987f6609dbd": 23,
+    "t_29dc814baba2bd": 21,
+    "t_2ad5054a4fee97": 21,
+    "t_42dc96720ed1e7": 21,
+    "t_45fc66e4c000a1": 21,
+    "t_4a501ec2032bf7": 21,
+    "t_56332f4c2a13c1": 21,
+    "t_5a7299a1fe86e9": 21,
+    "t_5ef23c6c59742a": 21,
+    "t_6105f4260dcc19": 21,
+    "t_67e14714aa3874": 20,
+    "t_6bd6451a4ce956": 23,
+    "t_758ee9efd5fd64": 21,
+    "t_7b8a86545f5131": 21,
+    "t_7e8cb7681d8afa": 21,
+    "t_84aab98b5be30d": 21,
+    "t_87cb5e72200b64": 23,
+    "t_8b7847159eea6f": 21,
+    "t_9938faabdafafd": 21,
+    "t_a13f6af546bba7": 21,
+    "t_a2221ed18066cd": 21,
+    "t_abb9f2cbb008d9": 23,
+    "t_b906bb24528549": 21,
+    "t_bc4c6851d1ae93": 23,
+    "t_bedefadd1e3eaf": 23,
+    "t_c453d53d1924fc": 21,
+    "t_ef533066f658ef": 21,
+    "t_fdb60445369068": 21
+  }
+}
