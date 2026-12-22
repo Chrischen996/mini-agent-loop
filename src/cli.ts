@@ -675,10 +675,7 @@ async function main(): Promise<void> {
       // Re-arm steering for the worker's first model call: the owner already
       // consumed nothing (background set does not kick off a foreground turn),
       // but a fresh manager instance starts with no pending intent.
-      const current = await goalSession.manager.get();
-      if (current?.raw.status === "active") {
-        await goalSession.manager.setFromUser({ objective: current.raw.objective, status: "active" });
-      }
+      await goalSession.manager.rearmWorkerSteering();
       // The worker executes inside the isolated worktree (its cwd). Tell the
       // model where completion lives so the final report names the branch.
       const worktree = process.env[GOAL_WORKER_WORKTREE_ENV];

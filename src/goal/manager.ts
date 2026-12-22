@@ -75,6 +75,13 @@ export class GoalManager {
     if (goal) this.emit(goal, "created");
   }
 
+  async rearmWorkerSteering(): Promise<GoalState | undefined> {
+    const goal = await this.store.get(this.sessionId);
+    if (!goal || goal.status !== "active") return undefined;
+    this.objectiveEditedDuringTurn = true;
+    return goal;
+  }
+
   /** Model-initiated creation. Fails when an unfinished goal already exists. */
   async createFromModel(objective: unknown, tokenBudget?: unknown, completionCriteria?: unknown): Promise<GoalState> {
     const text = validateObjective(objective);

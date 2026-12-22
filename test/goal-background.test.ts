@@ -258,6 +258,46 @@ describe("model-initiated background goals (create_goal background=true)", () =>
 });
 
 describe("background goal worker environment", () => {
+  it("re-arms steering without rewriting completion criteria or verification", async () => {
+    await withTempDir(async (dir) => {
+      const store = new GoalStore({ dataDir: dir });
+      const completionVerification = {
+        passed: true,
+        criteria: [
+          { criterion: "tests pass", passed: true, evidence: "12 tests passed" },
+          { criterion: "docs updated", passed: true, evidence: "README updated" },
+        ],
+        verifiedAt: 42,
+      };
+      await store.write({
+        sessionId: "s1",
+        goalId: "g1",
+        objective: "ship the feature",
+        completionCriteria: ["tests pass", "docs updated"],
+        completionVerification,
+        status: "active",
+        tokensUsed: 17,
+        timeUsedSeconds: 3,
+        createdAt: 1,
+        updatedAt: 2,
+        backgroundTaskId: "sub_goal",
+        worktreeDir: "/worktree",
+        worktreeBranch: "goal-ship",
+      });
+      const manager = new GoalManager({ store, sessionId: "s1" });
+
+      const rearmed = await manager.rearmWorkerSteering();
+
+      assert.equal(rearmed?.objective, "ship the feature");
+      assert.deepEqual(rearmed?.completionCriteria, ["tests pass", "docs updated"]);
+      assert.deepEqual(rearmed?.completionVerification, completionVerification);
+      assert.equal(rearmed?.backgroundTaskId, "sub_goal");
+      assert.equal(rearmed?.tokensUsed, 17);
+      assert.deepEqual(await store.get("s1"), rearmed);
+      assert.equal(manager.takeSteeringIntent(), "edited");
+    });
+  });
+
   it("links node_modules and copies .env into the isolated worktree", async () => {
     await withTempDir(async (dir) => {
       const repo = await makeRepo(dir);

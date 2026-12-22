@@ -324,6 +324,71 @@ describe("PermissionManager", () => {
       });
     });
 
+    it("plan mode rejects safe-listed commands with write or execute options", async () => {
+      const manager = new PermissionManager("plan");
+      const bashToolMock = { ...writeTool, name: "bash" };
+
+      for (const command of [
+        "sort -o plan-write.txt README.md",
+        "sort -oplan-write.txt README.md",
+        "sort --output=plan-write.txt README.md",
+        "sort --out=plan-write.txt README.md",
+        "sort --compress-program=sh README.md",
+        "sort --comp=sh README.md",
+        "uniq README.md plan-write.txt",
+        "uniq -- README.md plan-write.txt",
+        "file -C -m magic",
+        "file -bC -m magic",
+        "file --compile -m magic",
+        "rg --hostname-bin=sh pattern .",
+        "rg --hostname-bin sh pattern .",
+        "diff -l README.md package.json",
+        "diff -ul README.md package.json",
+        "diff --paginate README.md package.json",
+        "diff --pag README.md package.json",
+        "git diff --out=plan-write.txt",
+        "git diff --ext-diff",
+        "git diff --textconv",
+        "git branch --set-upstream-to=origin/main",
+        "git branch -uorigin/main",
+        "git branch -- -weird",
+      ]) {
+        await assert.rejects(
+          manager.authorize("session", bashToolMock, { command }, undefined, () => {
+            throw new Error("plan mode must not open interactive approval");
+          }),
+          /Permission denied.*plan mode/,
+          `plan mode should reject write/execute option: ${command}`,
+        );
+      }
+    });
+
+    it("plan mode keeps read-only sort, uniq, file, and git forms available", async () => {
+      const manager = new PermissionManager("plan");
+      const bashToolMock = { ...writeTool, name: "bash" };
+
+      for (const command of [
+        "sort README.md",
+        "sort -n README.md",
+        "sort -k 2 README.md",
+        "uniq README.md",
+        "uniq -c README.md",
+        "uniq -f 1 README.md",
+        "file README.md",
+        "file -b README.md",
+        "file -m magic.mgc README.md",
+        "rg pattern .",
+        "diff -u README.md package.json",
+        "diff -Il README.md package.json",
+        "git diff --stat",
+        "git log --oneline -5",
+      ]) {
+        await manager.authorize("session", bashToolMock, { command }, undefined, () => {
+          throw new Error("read-only command should auto-allow in plan mode");
+        });
+      }
+    });
+
     it("bypass mode: auto-allows everything including write and bash", async () => {
       const manager = new PermissionManager("bypass");
       const writeToolMock = { ...writeTool, name: "write" };

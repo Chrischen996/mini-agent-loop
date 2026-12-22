@@ -128,11 +128,90 @@ const PLAN_SAFE_GIT_COMMANDS = new Set([
 const FIND_MUTATION_OPTIONS = new Set([
   "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
 ]);
+const SORT_ARGUMENT_OPTIONS = new Set(["k", "t", "T", "S"]);
+const UNIQ_ARGUMENT_OPTIONS = new Set(["f", "s", "w"]);
+const UNIQ_LONG_ARGUMENT_OPTIONS = ["skip-fields", "skip-chars", "skip-bytes", "check-chars"];
+const FILE_ARGUMENT_OPTIONS = new Set(["e", "E", "f", "F", "m", "P"]);
+const DIFF_ARGUMENT_OPTIONS = new Set(["C", "D", "F", "I", "L", "S", "U", "W", "x", "X"]);
+const GIT_BRANCH_MUTATION_OPTIONS = new Set(["d", "D", "m", "M", "c", "C", "u"]);
+const GIT_TAG_MUTATION_OPTIONS = new Set(["d", "a", "s", "u", "f", "m", "F", "e"]);
 
 const SHELL_WRAPPERS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh"]);
 const ENV_WRAPPERS = new Set(["env"]);
 const COMMAND_SEPARATOR_TOKENS = new Set([";", "&&", "||", "|", "|&", "&"]);
 const OUTPUT_REDIRECTION_TOKENS = new Set([">", ">>", ">|", ">&", "&>"]);
+
+function optionsBeforeSeparator(tokens: readonly string[]): readonly string[] {
+  const separator = tokens.indexOf("--");
+  return separator < 0 ? tokens : tokens.slice(0, separator);
+}
+
+function longOptionName(token: string): string | undefined {
+  if (!token.startsWith("--") || token === "--") return undefined;
+  const equals = token.indexOf("=");
+  return token.slice(2, equals < 0 ? undefined : equals);
+}
+
+function hasForbiddenLongOption(tokens: readonly string[], forbidden: readonly string[]): boolean {
+  return tokens.some((token) => {
+    const name = longOptionName(token);
+    return name !== undefined && name.length > 0 && forbidden.some((option) => option.startsWith(name));
+  });
+}
+
+function hasForbiddenShortOption(
+  tokens: readonly string[],
+  forbidden: ReadonlySet<string>,
+  argumentOptions: ReadonlySet<string> = new Set(),
+): boolean {
+  for (const token of tokens) {
+    if (!token.startsWith("-") || token.startsWith("--") || token === "-") continue;
+    for (const option of token.slice(1)) {
+      if (forbidden.has(option)) return true;
+      // The rest of this token is this option's argument, not more flags.
+      if (argumentOptions.has(option)) break;
+    }
+  }
+  return false;
+}
+
+function positionalOperandCount(
+  tokens: readonly string[],
+  shortArgumentOptions: ReadonlySet<string>,
+  longArgumentOptions: readonly string[],
+): number {
+  let count = 0;
+  let optionsEnded = false;
+  let skipNext = false;
+  for (const token of tokens) {
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
+    if (!optionsEnded && token === "--") {
+      optionsEnded = true;
+      continue;
+    }
+    if (!optionsEnded && token.startsWith("--")) {
+      const name = longOptionName(token);
+      if (name && !token.includes("=") && longArgumentOptions.some((option) => option.startsWith(name))) {
+        skipNext = true;
+      }
+      continue;
+    }
+    if (!optionsEnded && token.startsWith("-") && token !== "-") {
+      for (const option of token.slice(1)) {
+        if (shortArgumentOptions.has(option)) {
+          if (option === token.at(-1)) skipNext = true;
+          break;
+        }
+      }
+      continue;
+    }
+    count += 1;
+  }
+  return count;
+}
 
 function tokenizeShellCommand(command: string): string[] {
   const tokens: string[] = [];
@@ -329,23 +408,26 @@ function analyzeShellCommand(command: string, depth = 0): boolean {
       const subcommand = rest[0]?.toLowerCase();
       const arguments_ = rest.slice(1);
       if (!subcommand || !PLAN_SAFE_GIT_COMMANDS.has(subcommand)) return true;
-      if (arguments_.some((token) =>
-        token === "--output" || token.startsWith("--output=") || token === "--ext-diff" || token === "--textconv")) {
-        return true;
-      }
+      const optionTokens = optionsBeforeSeparator(arguments_);
+      if (hasForbiddenLongOption(optionTokens, ["output", "ext-diff", "textconv"])) return true;
       if (subcommand === "branch") {
-        if (arguments_.some((token) => /^-(?:d|D|m|M|c|C)$/.test(token)
-          || ["--delete", "--move", "--copy", "--edit-description", "--set-upstream-to", "--unset-upstream"].includes(token))) {
-          return true;
-        }
-        const hasListFlag = arguments_.some((token) => token === "-l" || token === "--list");
-        if (!hasListFlag && arguments_.some((token) => !token.startsWith("-"))) return true;
+        if (hasForbiddenLongOption(optionTokens, [
+          "delete", "move", "copy", "edit-description", "set-upstream-to", "unset-upstream",
+        ])) return true;
+        if (hasForbiddenShortOption(optionTokens, GIT_BRANCH_MUTATION_OPTIONS)) return true;
+        const hasListFlag = hasForbiddenShortOption(optionTokens, new Set(["l"]))
+          || hasForbiddenLongOption(optionTokens, ["list"]);
+        const separator = arguments_.indexOf("--");
+        const hasTrailingOperand = separator >= 0 && arguments_.length > separator + 1;
+        if (!hasListFlag && (hasTrailingOperand || optionTokens.some((token) => !token.startsWith("-")))) return true;
       }
       if (subcommand === "tag") {
-        if (arguments_.some((token) => token === "-d" || token === "--delete" || token === "-a" || token === "-s" || token === "-u")) {
-          return true;
-        }
-        const hasListFlag = arguments_.some((token) => token === "-l" || token === "--list");
+        if (hasForbiddenLongOption(optionTokens, [
+          "delete", "annotate", "sign", "local-user", "message", "file", "edit",
+        ])) return true;
+        if (hasForbiddenShortOption(optionTokens, GIT_TAG_MUTATION_OPTIONS)) return true;
+        const hasListFlag = hasForbiddenShortOption(optionTokens, new Set(["l"]))
+          || hasForbiddenLongOption(optionTokens, ["list"]);
         if (!hasListFlag && arguments_.length > 0) return true;
       }
       if (subcommand === "remote" && arguments_.some((token) => token !== "-v" && token !== "--verbose")) return true;
@@ -354,7 +436,22 @@ function analyzeShellCommand(command: string, depth = 0): boolean {
 
     if (!PLAN_SAFE_COMMANDS.has(commandName)) return true;
     if (commandName === "find" && rest.some((token) => FIND_MUTATION_OPTIONS.has(token.toLowerCase()))) return true;
-    if (commandName === "rg" && rest.some((token) => token === "--pre" || token.startsWith("--pre="))) return true;
+    const commandOptions = optionsBeforeSeparator(rest);
+    if (commandName === "rg" && hasForbiddenLongOption(commandOptions, ["pre", "hostname-bin"])) return true;
+    if (commandName === "sort") {
+      if (hasForbiddenLongOption(commandOptions, ["output", "compress-program"])) return true;
+      if (hasForbiddenShortOption(commandOptions, new Set(["o"]), SORT_ARGUMENT_OPTIONS)) return true;
+    }
+    if (commandName === "uniq"
+      && positionalOperandCount(rest, UNIQ_ARGUMENT_OPTIONS, UNIQ_LONG_ARGUMENT_OPTIONS) > 1) return true;
+    if (commandName === "file") {
+      if (hasForbiddenLongOption(commandOptions, ["compile"])) return true;
+      if (hasForbiddenShortOption(commandOptions, new Set(["C"]), FILE_ARGUMENT_OPTIONS)) return true;
+    }
+    if (commandName === "diff") {
+      if (hasForbiddenLongOption(commandOptions, ["paginate"])) return true;
+      if (hasForbiddenShortOption(commandOptions, new Set(["l"]), DIFF_ARGUMENT_OPTIONS)) return true;
+    }
   }
 
   return false;
