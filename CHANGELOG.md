@@ -5,10 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-22
 
 ### Added
 
+- Model setup now offers an API protocol picker for every model setup flow
+  (model default, Chat Completions, Responses, or Anthropic Messages), and
+  relay configuration accepts `openai-responses` alongside the existing
+  protocols.
+- Goal completion verification: goals can record completion criteria, the new
+  `verify_goal` tool records evidence for each criterion, and `update_goal`
+  refuses model-initiated completion until every criterion passes.
 - Add custom model wizard: a new optional **display name** step after the
   thinking level (empty keeps the provider id), persisted on the
   `CustomProviderProfile` and used for the auto-saved profile. The success
@@ -147,6 +154,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Plan-mode shell policy now rejects write and execute options on safe-listed
+  utilities and Git commands (`sort`, `uniq`, `file`, `diff`, `rg`, `git
+  branch`, `git tag`, and `git diff`), including clustered short options,
+  abbreviated long options, and operands after `--`.
+- Background goal workers re-arm steering when they resume without rewriting
+  the persisted completion criteria, verification report, usage, or task
+  links.
+- MCP-backed web search reuses the entry point's connected MCP runtime and
+  authorization gate instead of creating a separate connection, and skill
+  entry and permission-boundary checks were hardened.
 - TUI activity row: `validate_workspace` now completes like every other tool.
   Its dedicated status wording previously returned before updating the tool
   record, so the card stayed `running`, `activeToolId` was never cleared, and
@@ -206,7 +223,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   system-prompt load now run in parallel instead of serializing on the
   first-frame path.
 
-## [0.3.0] - 2026-08-20
+## [0.2.3] - 2026-09-28
 
 ### Changed
 
