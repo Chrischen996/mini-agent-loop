@@ -327,6 +327,7 @@ describe("resolveTuiLayoutMode", () => {
     assert.equal(resolveTuiLayoutMode({ MINI_AGENT_TUI_LAYOUT: "alt" }), "alternate");
     assert.equal(resolveTuiLayoutMode({ MINI_AGENT_TUI_LAYOUT: "inline" }), "inline");
   });
+});
 
 describe("headerStaticText (document layout header burst)", () => {
   it("renders one ANSI line with brand, model and cwd", () => {
@@ -342,6 +343,8 @@ describe("headerStaticText (document layout header burst)", () => {
   it("omits missing model/cwd segments", () => {
     const line = headerStaticText({ width: 80 });
     assert.equal(line.split("\x1b[").length - 1, 2, "one segment: open + reset");
+  });
+});
 
 describe("collectResizeRefreshRows (gemini-style resize refresh)", () => {
   const rows = (prefix: string, n: number, textLen = 40) =>
@@ -376,10 +379,5 @@ describe("collectResizeRefreshRows (gemini-style resize refresh)", () => {
     assert.equal(window[window.length - 1]!.text[0], "n");
     assert.ok(window.filter((row) => row.text[0] === "n").length >= 5);
   });
-});
-
-  });
-});
-
 });
 
