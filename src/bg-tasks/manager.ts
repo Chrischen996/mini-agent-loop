@@ -482,18 +482,26 @@ export class BgTaskManager extends EventEmitter {
           : await taskBackend.hasSession(sessionName, pid, paths.dir))
         : true;
       if (!alive) {
-        const interrupted: TaskResult = {
-          schemaVersion: 1,
-          taskId,
-          status: "interrupted",
-          exitCode: null,
-          signal: null,
-          startedAt: meta.startedAt,
-          endedAt: new Date().toISOString(),
-          reason: `${meta.backend ?? "tmux"} task disappeared without a result`,
-        };
-        await this.store.writeResult(paths, interrupted);
-        status = "interrupted";
+        // A pending cancellation (bg_kill or the timeout flow) already owns
+        // this task's terminal status: the terminate path writes the proper
+        // `cancelled` / `timed_out` result right after the kill. Results are
+        // first-writer-wins, so recording `interrupted` here would race that
+        // write and steal the timeout semantics (observed on loaded CI:
+        // timed-out tasks surfaced as `interrupted`).
+        if (!existsSync(paths.cancel)) {
+          const interrupted: TaskResult = {
+            schemaVersion: 1,
+            taskId,
+            status: "interrupted",
+            exitCode: null,
+            signal: null,
+            startedAt: meta.startedAt,
+            endedAt: new Date().toISOString(),
+            reason: `${meta.backend ?? "tmux"} task disappeared without a result`,
+          };
+          await this.store.writeResult(paths, interrupted);
+          status = "interrupted";
+        }
       }
     }
     const finalResult = result ?? (await this.store.readResult(paths));

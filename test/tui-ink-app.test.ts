@@ -1659,12 +1659,21 @@ describe("the single Ink terminal", () => {
       const before = view.lastFrame() ?? "";
 
       view.stdin.write("\x1b[5~");
-      await wait(40);
-      const moving = view.lastFrame() ?? "";
-      await wait(180);
-      const settled = view.lastFrame() ?? "";
+      // Sample densely instead of trusting fixed 40ms/180ms ticks: on a
+      // loaded runner the whole animation can land between two fixed samples,
+      // so collect distinct frames until the animation shows an intermediate
+      // position and then settles.
+      const seen: string[] = [before];
+      const deadline = Date.now() + 1_000;
+      while (Date.now() < deadline && seen.length < 3) {
+        const frame = view.lastFrame() ?? "";
+        if (frame !== seen[seen.length - 1]) seen.push(frame);
+        await wait(10);
+      }
+      const moving = seen[1];
+      const settled = seen[seen.length - 1];
 
-      assert.notEqual(moving, before, "PageUp should render an intermediate scroll position");
+      assert.ok(moving !== undefined, "PageUp should render an intermediate scroll position");
       assert.notEqual(moving, settled, "the intermediate frame should differ from the settled viewport");
       assert.notEqual(settled, before, "PageUp should move the transcript viewport");
     } finally {
@@ -1963,7 +1972,10 @@ describe("the single Ink terminal", () => {
     const view = open();
     try {
       await submit(view, "/init --print");
-      const frame = view.lastFrame() ?? "";
+      // The notice renders asynchronously; under loaded runners the fixed
+      // 60ms tick can land before it, so poll for the template body.
+      await waitForFrame(view, /Code Style and Guidelines/);
+      const frame = visibleText(view.lastFrame() ?? "");
       // The preview is a long notice; the viewport shows its tail, so assert
       // on template body content that survives the scroll window.
       assert.match(frame, /Code Style and Guidelines/);
@@ -1979,9 +1991,11 @@ describe("the single Ink terminal", () => {
     const view = open();
     try {
       await submit(view, "/model");
-      assert.match(view.lastFrame() ?? "", /Search models/);
-      assert.match(view.lastFrame() ?? "", /Enter select/);
-      assert.match(view.lastFrame() ?? "", /Plan mode|计划/);
+      await waitForFrame(view, /Search models/);
+      const frame = visibleText(view.lastFrame() ?? "");
+      assert.match(frame, /Search models/);
+      assert.match(frame, /Enter select/);
+      assert.match(frame, /Plan mode|计划/);
     } finally {
       view.cleanup();
     }
