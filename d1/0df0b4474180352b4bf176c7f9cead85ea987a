@@ -1,0 +1,14 @@
+test/tui-ink-app.test.ts
+  h_e564a87d1b86b0 5,112,117-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "d10df0b4474180352b4bf176c7f9cead85ea987a",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
