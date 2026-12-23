@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -108,11 +109,15 @@ describe("the single Ink terminal", () => {
     }
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+    // Recursive git-worktree teardown can transiently report ENOTEMPTY on
+    // macOS under parallel load, so retry before giving up (mirrors
+    // test/subagent-worktree.test.ts).
+    await rm(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     rmSync(cwd, { recursive: true, force: true });
   });
 
