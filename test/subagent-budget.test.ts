@@ -16,10 +16,15 @@ import { describe, it } from "node:test";
 import { contentAsString } from "../src/content.ts";
 import { makeLlmConfig, type ChatFn } from "../src/llm/index.ts";
 import {
+  allocateBatchTokenBudgets,
   createSubagentBatchTool,
   createSubagentTool,
   type GlobalBudgetState,
 } from "../src/subagent/index.ts";
+import { createSubagentBatchToolImpl } from "../src/subagent/batch-tool.ts";
+import { submitAsyncBatch } from "../src/subagent/async-batch.ts";
+import type { Tool } from "../src/tools/types.ts";
+import type { SubagentArgs } from "../src/subagent/types.ts";
 import type { SubagentEvent } from "../src/subagent/types.ts";
 import { PipelineOrchestrator } from "../src/orchestration/pipeline/orchestrator.ts";
 import type { TaskSpec } from "../src/orchestration/pipeline/types.ts";
@@ -87,6 +92,21 @@ describe("subagent call budget (single)", () => {
 // ─── Batch panel rejection ────────────────────────────────────────────────────
 
 describe("subagent call budget (batch panels)", () => {
+  it("keeps total priority allocation within the remaining budget", () => {
+    const allocated = allocateBatchTokenBudgets(
+      [
+        { label: "first", task: "first", tokenBudget: 80 },
+        { label: "second", task: "second", tokenBudget: 80 },
+        { label: "shared", task: "shared" },
+      ],
+      { strategy: "priority" },
+      100,
+    );
+
+    assert.deepEqual(allocated, [80, 20, 0]);
+    assert.ok(allocated.reduce((sum, budget) => sum + (budget ?? 0), 0) <= 100);
+  });
+
   it("rejects an over-budget sync panel before launching any subagent", async () => {
     const state: GlobalBudgetState = { used: 0, callsUsed: 0, callsLimit: 2 };
     const { chat, launches } = createTrackingChat();
@@ -140,6 +160,133 @@ describe("subagent call budget (batch panels)", () => {
     assert.match(contentAsString(result2.content), /call budget exhausted/i);
   });
 
+  it("rejects an invalid dynamic DAG before reserving call budget", async () => {
+    let calls = 0;
+    const state: GlobalBudgetState = {
+      used: 0,
+      callsUsed: 0,
+      callsLimit: 3,
+      callLedger: {
+        readCalls: async () => calls,
+        reserveCalls: async (count, limit) => {
+          if (calls + count > limit) return undefined;
+          calls += count;
+          return calls;
+        },
+      },
+    };
+    const { chat, launches } = createTrackingChat();
+    const batch = createSubagentBatchTool({
+      parentLlm: dummyLlm,
+      parentTools: [],
+      globalBudgetState: state,
+      chat,
+    });
+
+    const result = await batch.execute({
+      budgetAllocation: { strategy: "dynamic" },
+      tasks: [
+        { label: "a", task: "a", dependsOn: ["b"] },
+        { label: "b", task: "b", dependsOn: ["a"] },
+      ],
+    });
+
+    assert.equal(result.isError, true);
+    assert.equal(calls, 0, "invalid dependency graphs must not reserve calls");
+    assert.equal(state.callsUsed, 0);
+    assert.equal(launches(), 0);
+  });
+
+  it("refunds call reservations for tasks cancelled while waiting for a global slot", async () => {
+    let calls = 0;
+    const state: GlobalBudgetState = {
+      used: 0,
+      callsUsed: 0,
+      callsLimit: 3,
+      callLedger: {
+        readCalls: async () => calls,
+        reserveCalls: async (count, limit) => {
+          if (calls + count > limit) return undefined;
+          calls += count;
+          return calls;
+        },
+        releaseCalls: async (count) => {
+          calls = Math.max(0, calls - count);
+          return calls;
+        },
+      },
+    };
+    let firstStarted!: () => void;
+    const firstStartedPromise = new Promise<void>((resolve) => { firstStarted = resolve; });
+    let finishFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { finishFirst = resolve; });
+    let launches = 0;
+    const batch = createSubagentBatchTool({
+      parentLlm: dummyLlm,
+      parentTools: [],
+      globalBudgetState: state,
+      globalConcurrencyLimit: 1,
+      chat: async () => {
+        launches += 1;
+        if (launches === 1) {
+          firstStarted();
+          await firstGate;
+        }
+        return { role: "assistant", content: "ok" };
+      },
+    });
+    const controller = new AbortController();
+    const resultPromise = batch.execute({
+      tasks: [
+        { label: "running", task: "running" },
+        { label: "queued-a", task: "queued-a" },
+        { label: "queued-b", task: "queued-b" },
+      ],
+    }, controller.signal);
+
+    await firstStartedPromise;
+    controller.abort("cancel queued tasks");
+    finishFirst();
+    await resultPromise;
+
+    assert.equal(launches, 1, "cancelled waiters must not start sub-agents");
+    assert.equal(calls, 1, "only the sub-agent that started should consume a call");
+    assert.equal(state.callsUsed, 1);
+  });
+
+  it("keeps a call reservation when an unlimited-concurrency task starts and then throws", async () => {
+    let calls = 0;
+    const state: GlobalBudgetState = {
+      used: 0,
+      callsUsed: 0,
+      callsLimit: 1,
+      callLedger: {
+        readCalls: async () => calls,
+        reserveCalls: async (count, limit) => {
+          if (calls + count > limit) return undefined;
+          calls += count;
+          return calls;
+        },
+      },
+    };
+    const failingSingleTool: Tool<SubagentArgs> = {
+      name: "subagent",
+      description: "test tool",
+      parameters: { type: "object" },
+      execute: async () => { throw new Error("child execution failed"); },
+    };
+    const batch = createSubagentBatchToolImpl(
+      { parentLlm: dummyLlm, parentTools: [], globalBudgetState: state },
+      () => failingSingleTool,
+    );
+
+    const result = await batch.execute({ tasks: [{ label: "started", task: "started" }] });
+
+    assert.equal(result.isError, true);
+    assert.equal(calls, 1, "a started child consumes its call even when execution fails");
+    assert.equal(state.callsUsed, 1);
+  });
+
   it("rejects an over-budget async panel at submit time", async () => {
     const state: GlobalBudgetState = { used: 0, callsUsed: 1, callsLimit: 2 };
     const { chat, launches } = createTrackingChat();
@@ -161,6 +308,59 @@ describe("subagent call budget (batch panels)", () => {
     assert.equal(result.isError, true);
     assert.match(contentAsString(result.content), /call budget exhausted/i);
     assert.equal(launches(), 0);
+  });
+
+  it("refunds reserved calls when async batch submission fails", async () => {
+    let calls = 0;
+    const state: GlobalBudgetState = {
+      used: 0,
+      callsUsed: 0,
+      callsLimit: 2,
+      callLedger: {
+        readCalls: async () => calls,
+        reserveCalls: async (count, limit) => {
+          if (calls + count > limit) return undefined;
+          calls += count;
+          return calls;
+        },
+        releaseCalls: async (count) => {
+          calls = Math.max(0, calls - count);
+          return calls;
+        },
+      },
+    };
+    let submissions = 0;
+    const submitBatch: typeof submitAsyncBatch = async () => {
+      submissions += 1;
+      if (submissions === 1) throw new Error("async batch persistence failed");
+      return "saj_test_recovered_budget";
+    };
+    const batch = createSubagentBatchToolImpl(
+      { parentLlm: dummyLlm, parentTools: [], globalBudgetState: state },
+      createSubagentTool,
+      submitBatch,
+    );
+
+    const failed = await batch.execute({
+      mode: "async",
+      tasks: [
+        { label: "a", task: "a" },
+        { label: "b", task: "b" },
+      ],
+    });
+    assert.equal(failed.isError, true);
+    assert.match(contentAsString(failed.content), /persistence failed/i);
+    assert.equal(calls, 0, "failed submission must refund its entire reserved panel");
+    assert.equal(state.callsUsed, 0);
+
+    const retry = await batch.execute({
+      mode: "async",
+      tasks: [{ label: "retry", task: "retry" }],
+    });
+    assert.equal(retry.isError, undefined);
+    assert.match(contentAsString(retry.content), /saj_test_recovered_budget/);
+    assert.equal(calls, 1, "the next batch can reserve calls from the refunded budget");
+    assert.equal(state.callsUsed, 1);
   });
 });
 

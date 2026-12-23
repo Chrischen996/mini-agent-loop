@@ -122,7 +122,10 @@ export type TurnExecutionContext = {
   /** Tool list factory for the subagent tools (parent model aware). */
   getSubagentTools: (parentLlm: LlmConfig) => import("../../tools/types.ts").Tool[];
   /** Session snapshot fields written to disk at turn start. */
-  sessionSnapshotFields: () => Record<string, unknown>;
+  sessionSnapshotFields: (
+    modelOverride?: LlmConfig,
+    options?: { clearPendingQuestion?: boolean },
+  ) => Record<string, unknown>;
   /**
    * Drain the mid-turn steering buffer ("Send Immediately" follow-ups).
    * Polled by the core loop before each model request; returning messages here
@@ -375,7 +378,10 @@ export async function runSessionTurn(
 
     try {
       await getSessionManager().saveTurnStart({
-        ...sessionSnapshotFields(),
+        // A submitted prompt consumes a pending question. Clear its durable
+        // card/capture atomically with the turn-start snapshot even if React
+        // has not rendered the reducer update yet.
+        ...sessionSnapshotFields(undefined, { clearPendingQuestion: true }),
         messages: historyRef.current,
         content: currentUserContent,
       });
@@ -448,6 +454,7 @@ export async function runSessionTurn(
       goalSession: goalSessionForTurn !== null,
       vision: Boolean(vision),
       autoCheckpoint: autoCheckpointEnabled,
+      permissionMode: permissionTurn.mode,
       llm: turnLlm,
       runtimeRef,
     });

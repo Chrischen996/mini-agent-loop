@@ -13,7 +13,10 @@ import {
   type CommandCascadeContext,
 } from "../src/tui/session/command-cascade.ts";
 import { createTuiAgentHistory } from "../src/tui/system-prompt.ts";
+import { buildRoleLlmConfigs } from "../src/tui/tui-core/bootstrap.ts";
 import { PermissionManager } from "../src/permissions.ts";
+import type { SessionManager } from "../src/session-manager.ts";
+import { runSessionSwitchWhileForegroundIdle } from "../src/tui/session/session-switch-guard.ts";
 
 type Harness = {
   ctx: CommandCascadeContext;
@@ -96,6 +99,7 @@ async function makeHarness(overrides: Partial<CommandCascadeContext> = {}): Prom
     handleEffortConfirm: () => undefined,
     setSkillNames: () => undefined,
     setConversationId: () => undefined,
+    getConversationId: () => "test-session",
     setAcMode: (mode) => { acMode = mode; },
     setAcIndex: () => undefined,
     setMcpDetails: () => undefined,
@@ -223,6 +227,63 @@ describe("runCommandCascade", () => {
       assert.equal(result.handled, true);
       assert.ok(h.actions.some((action) => action.type === "RESET"));
     } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("rejects session switches while a foreground command owns the session", async () => {
+    let resumes = 0;
+    let imports = 0;
+    const h = await makeHarness({
+      foregroundCommandRunningRef: { current: true },
+      resumeSession: async () => { resumes += 1; return true; },
+      importForeign: async () => { imports += 1; },
+      getSessionManager: () => ({ save: async () => undefined }) as unknown as ReturnType<CommandCascadeContext["getSessionManager"]>,
+    });
+    try {
+      const clear = await runCommandCascade(h.ctx, "/clear");
+      const resume = await runCommandCascade(h.ctx, "/resume existing-session");
+      const foreignResume = await runCommandCascade(h.ctx, "/resume-codex rollout-123");
+
+      assert.equal(clear.handled, true);
+      assert.equal(resume.handled, true);
+      assert.equal(foreignResume.handled, true);
+      assert.equal(resumes, 0);
+      assert.equal(imports, 0);
+      assert.equal(h.actions.some((action) => action.type === "RESET"), false);
+      assert.equal(h.notices().filter((notice) => notice.title === "Session switch unavailable").length, 3);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("holds the foreground lock while a session-list selection restores", async () => {
+    const h = await makeHarness();
+    let finishRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => { finishRestore = resolve; });
+    let restores = 0;
+    try {
+      const restoring = runSessionSwitchWhileForegroundIdle(
+        h.ctx.foregroundCommandRunningRef,
+        h.ctx.dispatch,
+        h.ctx.setInput,
+        async () => {
+          restores += 1;
+          await restoreGate;
+          return true;
+        },
+      );
+
+      assert.equal(h.ctx.foregroundCommandRunningRef.current, true);
+      const specdev = await runCommandCascade(h.ctx, "/specdev-confirm");
+      assert.equal(specdev.handled, true);
+      assert.equal(restores, 1, "the in-flight selected-session restore remains the only switch");
+
+      finishRestore();
+      assert.equal(await restoring, true);
+      assert.equal(h.ctx.foregroundCommandRunningRef.current, false);
+    } finally {
+      finishRestore();
       await h.cleanup();
     }
   });
@@ -375,6 +436,7 @@ describe("runCommandCascade", () => {
     let toolCalls = 0;
     const h = await makeHarness({
       cwd: planCwd,
+      getSessionManager: () => ({ sessionId: "specdev-role-test" }) as SessionManager,
       runDirectToolRef: async () => { toolCalls += 1; },
     });
     try {
@@ -422,6 +484,34 @@ describe("runCommandCascade", () => {
         onComplete: { kind: "specdev-coder" },
       });
       assert.equal(h.input(), "");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it("opens clarification-stage coder setup for a free-form question without an execution resume target", async () => {
+    const calls: Array<{ options: Record<string, unknown> | undefined }> = [];
+    const h = await makeHarness({
+      selectModelRef: (_reference, _overrides, options) => {
+        calls.push({ options });
+      },
+    });
+    try {
+      h.ctx.state.pendingQuestion = {
+        question: "Which cache?",
+        title: "Requirement clarification",
+        cursor: 0,
+        selected: [],
+        workflow: "specdev-clarification",
+      };
+      h.ctx.planCaptureRef.current = { prompt: "Add a cache", kind: "spec" };
+      await runCommandCascade(h.ctx, "/specdev-model openai/gpt-5.2");
+      assert.deepEqual(calls[0]?.options, {
+        forceSetup: true,
+        onComplete: { kind: "specdev-coder-clarification" },
+      });
+      assert.equal(h.ctx.state.pendingQuestion?.question, "Which cache?");
+      assert.deepEqual(h.ctx.planCaptureRef.current, { prompt: "Add a cache", kind: "spec" });
     } finally {
       await h.cleanup();
     }
@@ -608,6 +698,7 @@ describe("runCommandCascade", () => {
     let calls = 0;
     const h = await makeHarness({
       cwd: planCwd,
+      getSessionManager: () => ({ sessionId: "specdev-role-test" }) as SessionManager,
       runDirectToolRef: async () => { calls += 1; return { result: { content: "ok", isError: false } }; },
     });
     try {
@@ -624,6 +715,75 @@ describe("runCommandCascade", () => {
     } finally {
       await h.cleanup();
       await rm(planCwd, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the explicit gateway protocol saved in a model role profile", async () => {
+    const storeDir = await mkdtemp(path.join(tmpdir(), "mini-agent-role-protocol-"));
+    const storePath = path.join(storeDir, "models.json");
+    const previousStorePath = process.env.MINI_AGENT_MODEL_CONFIG;
+    try {
+      process.env.MINI_AGENT_MODEL_CONFIG = storePath;
+      await writeFile(storePath, JSON.stringify({
+        version: 1,
+        activeProfile: null,
+        profiles: {
+          responses: {
+            model: "openai/gpt-5.2",
+            baseUrl: "https://gateway.example/v1",
+            apiKey: "role-test-key",
+            protocol: "openai-responses",
+            thinkingLevel: "high",
+            timeoutMs: 12_000,
+            firstResponseTimeoutMs: 14_000,
+            streamIdleTimeoutMs: 16_000,
+          },
+        },
+        subagentRoles: { coder: "responses" },
+      }), "utf8");
+
+      const h = await makeHarness({
+        getSessionManager: () => ({ sessionId: "clarification-role-test" }) as SessionManager,
+      });
+      try {
+        h.ctx.state.pendingQuestion = {
+          question: "Which cache?",
+          title: "Requirement clarification",
+          options: ["Redis", "SQLite"],
+          cursor: 0,
+          selected: [],
+          workflow: "specdev-clarification",
+        };
+        h.ctx.planCaptureRef.current = { prompt: "Add a cache", kind: "spec" };
+
+        const result = await runCommandCascade(h.ctx, "/model-role coder responses");
+        assert.equal(result.handled, true);
+        assert.deepEqual(h.ctx.state.pendingQuestion, {
+          question: "Which cache?",
+          title: "Requirement clarification",
+          options: ["Redis", "SQLite"],
+          cursor: 0,
+          selected: [],
+          workflow: "specdev-clarification",
+        });
+        assert.deepEqual(h.ctx.planCaptureRef.current, { prompt: "Add a cache", kind: "spec" });
+        const localConfig = h.ctx.localRoleLlmConfigsRef.current.coder;
+        assert.equal(localConfig?.piModel?.api, "openai-responses");
+        assert.equal(localConfig?.thinkingLevel, "high");
+        assert.equal(localConfig?.timeoutMs, 12_000);
+
+        const globalConfig = buildRoleLlmConfigs(h.ctx.llm).coder;
+        assert.equal(globalConfig?.piModel?.api, "openai-responses");
+        assert.equal(globalConfig?.thinkingLevel, "high");
+        assert.equal(globalConfig?.firstResponseTimeoutMs, 14_000);
+        assert.equal(globalConfig?.streamIdleTimeoutMs, 16_000);
+      } finally {
+        await h.cleanup();
+      }
+    } finally {
+      if (previousStorePath === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
+      else process.env.MINI_AGENT_MODEL_CONFIG = previousStorePath;
+      await rm(storeDir, { recursive: true, force: true });
     }
   });
 

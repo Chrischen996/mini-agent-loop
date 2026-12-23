@@ -6,6 +6,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { parseRepositoryRef } from "../src/codebase/repository-ref.ts";
 import { RepositoryStore } from "../src/codebase/repository-store.ts";
+import { createCodebaseTools } from "../src/codebase/tools.ts";
+import { getRiskLevel } from "../src/permissions.ts";
 
 function runGit(cwd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -26,6 +28,27 @@ async function createSourceRepository(root: string, content = "export function r
 }
 
 describe("repository refs", () => {
+  it("requires ask-mode approval before external repository and DeepWiki requests", () => {
+    const store = {
+      open: async () => ({ handle: "repo_handle", repository: "octo/project", revision: "abc123" }),
+      search: async () => [],
+      read: async () => ({ content: "" }),
+    } as unknown as RepositoryStore;
+    const tools = createCodebaseTools(store, {
+      semanticProvider: {
+        explain: async () => ({ provider: "deepwiki", repository: "octo/project", content: "", generated: true }),
+        close: async () => {},
+      },
+    });
+    const open = tools.find((tool) => tool.name === "codebase_open")!;
+    const explain = tools.find((tool) => tool.name === "codebase_explain")!;
+    const read = tools.find((tool) => tool.name === "codebase_read")!;
+
+    assert.equal(getRiskLevel(open, { repository: "octo/project" }, "ask"), "medium");
+    assert.equal(getRiskLevel(explain, { handle: "repo_handle", operation: "question", question: "explain this" }, "ask"), "medium");
+    assert.equal(getRiskLevel(read, { handle: "repo_handle", path: "src/index.ts" }, "ask"), "safe");
+  });
+
   it("accepts owner/repo and GitHub tree URLs", () => {
     assert.deepEqual(parseRepositoryRef("octo/project"), { repository: "octo/project" });
     assert.deepEqual(parseRepositoryRef("https://github.com/octo/project/tree/main/src"), {
@@ -64,7 +87,7 @@ describe("repository refs", () => {
       await assert.rejects(store.read(first.handle, "../loop.ts"), /Invalid repository path/);
     } finally {
       await store.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -82,7 +105,7 @@ describe("repository refs", () => {
       assert.equal(head.revision, named.revision);
     } finally {
       await store.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -112,7 +135,7 @@ describe("repository refs", () => {
       await second.close();
       assert.equal(clones, 4);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -144,7 +167,7 @@ describe("repository refs", () => {
       assert.doesNotMatch(truncated.content, /\uFFFD/);
       await utf8Store.close();
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

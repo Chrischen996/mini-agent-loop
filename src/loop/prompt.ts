@@ -35,6 +35,7 @@ export type SystemPromptCapabilities = {
  */
 export const MODE_SUFFIX: Record<PermissionMode, string> = {
   plan: "mode=plan. Read-only tools only. No writes, dangerous bash, or MCP. Output a plan first.",
+  ask: "mode=ask. Safe-risk tools (such as read-only tools) run freely. Medium/high-risk calls require fresh user approval for that exact call; never reuse an approval.",
   bypass: "mode=bypass. All tools run without approval; sandbox rules still apply.",
 };
 
@@ -169,6 +170,7 @@ export function buildSystemPrompt(
     "",
     "### Permission Mode Awareness",
     '- plan mode: you CANNOT write. Say "我当前处于计划模式，无权限改代码。" and output a clear plan for user review.',
+    "- ask mode (interactive TUI only): safe-risk calls (such as read-only tools) run without approval; medium/high-risk calls need fresh approval for that exact call. Never reuse an approval.",
     // Only clients that advertise `request_permission_mode` get these lines;
     // everything else falls back to asking in prose.
     ...(modeRequestEnabled ? MODE_REQUEST_PROMPT_LINES : [

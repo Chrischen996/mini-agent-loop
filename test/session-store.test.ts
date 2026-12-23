@@ -10,6 +10,64 @@ import type { TodoItem } from "../src/tools/todo.ts";
 import type { ExecutionPlan } from "../src/plan/types.ts";
 
 describe("SessionStore", () => {
+  it("round-trips an unanswered spec clarification with its original capture across a restart", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-spec-clarification-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "spec-clarification",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingQuestion: {
+          question: "Which cache should the requirement use?",
+          options: ["Redis", "SQLite"],
+        },
+        pendingSpecCapture: { prompt: "Ship the cache layer for the billing service." },
+        messages: [{ role: "user", content: "/specdev ship the cache layer" }],
+      });
+
+      const restored = await new SessionStore(root).load("spec-clarification");
+      assert.deepEqual(restored?.pendingQuestion, {
+        question: "Which cache should the requirement use?",
+        options: ["Redis", "SQLite"],
+      });
+      assert.deepEqual(restored?.pendingSpecCapture, {
+        prompt: "Ship the cache layer for the billing service.",
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears a pending spec capture when a later snapshot finishes clarification", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-spec-capture-clear-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "spec-capture-clear",
+        createdAt: Date.now(),
+        pendingQuestion: { question: "Which cache?", workflow: "specdev-clarification" },
+        pendingSpecCapture: { prompt: "Ship the cache layer." },
+        messages: [{ role: "user", content: "/specdev ship the cache layer" }],
+      });
+      await store.save({
+        id: "spec-capture-clear",
+        createdAt: Date.now(),
+        messages: [
+          { role: "user", content: "/specdev ship the cache layer" },
+          { role: "user", content: "Redis" },
+          { role: "assistant", content: "## 验收标准\n- [ ] Redis is used" },
+        ],
+      });
+
+      const restored = await new SessionStore(root).load("spec-capture-clear");
+      assert.equal(restored?.pendingQuestion, undefined);
+      assert.equal(restored?.pendingSpecCapture, undefined);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("round-trips an unanswered ask_user question across a restart", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-question-"));
     try {

@@ -30,11 +30,18 @@ describe("mode-request guidance is gated on client capability", () => {
   });
 
   it("keeps the mode suffix free of tool names for every mode", () => {
-    for (const mode of ["plan", "bypass"] as const) {
+    for (const mode of ["plan", "ask", "bypass"] as const) {
       const prompt = buildSystemPrompt(mode);
       assert.doesNotMatch(prompt, /request_permission_mode/, `${mode} suffix must not name the tool`);
       assert.match(prompt, new RegExp(`mode=${mode}`));
     }
+  });
+
+  it("describes risk-based approvals in the TUI ask-mode prompt", () => {
+    const prompt = buildTuiSystemPrompt("ask");
+    assert.match(prompt, /safe-risk tools.*run freely/i);
+    assert.match(prompt, /medium\/high-risk calls require fresh user approval for that exact call/i);
+    assert.doesNotMatch(prompt, /approve every tool call/i);
   });
 
   it("keeps the end-of-turn rule intact when the tool is absent", () => {

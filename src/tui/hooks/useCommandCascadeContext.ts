@@ -191,6 +191,7 @@ export function useCommandCascadeContext(
     ...(runSpecAgentTask ? { runSpecAgentTask } : {}),
     ...(runSpecVerification ? { runSpecVerification } : {}),
     ...(getSpecAbortSignal ? { getSpecAbortSignal } : {}),
+    getConversationId,
     // /bg <task>: the launch logic lives in background-task-launch.ts; this
     // only binds the live model's tool set and the wake's session id.
     launchBackgroundTask: (task: string) => launchBackgroundResearchTask(task, {

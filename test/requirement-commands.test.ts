@@ -31,6 +31,9 @@ import {
 } from "../src/plan/index.ts";
 import { PermissionManager } from "../src/permissions.ts";
 import { makeLlmConfig } from "../src/llm/index.ts";
+import { SessionManager } from "../src/session-manager.ts";
+import { resumeSessionInTui } from "../src/tui/session/session-restore.ts";
+import { createInitialState, tuiReducer, type TuiState } from "../src/tui/state.ts";
 import type { CriterionJudgementSnapshot, PlanRequirementState } from "../src/plan/document.ts";
 import type { TuiAction } from "../src/tui/state.ts";
 import type { AgentMessage } from "../src/types.ts";
@@ -384,6 +387,52 @@ describe("runSpecCommand", () => {
     }
   });
 
+  it("discards a completed verdict after the owning session changes", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-session-switch-"));
+    try {
+      const criteria = ["writes src/a.ts"];
+      await createAndSavePlan(cwd, "ship it", [
+        "## 验收标准",
+        ...criteria.map((criterion) => `- [ ] ${criterion}`),
+      ].join("\n"), { autoApprove: true });
+
+      let isCurrent = true;
+      let beginReview!: () => void;
+      let finishReview!: (value: string) => void;
+      const reviewStarted = new Promise<void>((resolve) => { beginReview = resolve; });
+      const reviewResult = new Promise<string>((resolve) => { finishReview = resolve; });
+      const newSessionPrompt: AgentMessage = { role: "user", content: "new session prompt" };
+      const historyRef: { current: AgentMessage[] } = { current: [] };
+      const actions: TuiAction[] = [];
+      let persisted = 0;
+
+      const run = runSpecCommand(specRunDeps({
+        cwd,
+        actions,
+        historyRef,
+        isCurrentSession: () => isCurrent,
+        runAgentTask: async (profile) => {
+          if (profile === "coder") return "implemented the criterion";
+          beginReview();
+          return reviewResult;
+        },
+        persistSessionSnapshot: async () => { persisted += 1; },
+      }), { useSubagents: false });
+
+      await reviewStarted;
+      isCurrent = false;
+      historyRef.current = [newSessionPrompt];
+      finishReview(passingVerdict(criteria));
+      await run;
+
+      assert.deepEqual(historyRef.current, [newSessionPrompt], "the completed verdict is not appended to the new session");
+      assert.equal(persisted, 0, "the stale run does not persist a snapshot under the new session ID");
+      assert.doesNotMatch(noticeDump(actions), /Spec complete/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("restores the original permission mode and records a failure when the coder errors", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-fail-"));
     try {
@@ -502,14 +551,11 @@ describe("finalizePlanCapture for /spec", () => {
     }
   });
 
-  it("saves the spec after the answered clarification turn", async () => {
+  it("resumes a persisted clarification and saves the spec after the answer", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-capture-answer-"));
     try {
       const actions: TuiAction[] = [];
-      const capture = { prompt: "ship it", kind: "spec" as const };
-      const planCaptureRef: { current: typeof capture | null } = { current: capture };
-      const answer = ["## 需求", "- 实现 ship it", "", "## 验收标准", "- [ ] writes src/a.ts"].join("\n");
-      const history: AgentMessage[] = [
+      const clarificationHistory: AgentMessage[] = [
         { role: "user", content: "/specdev ship it" },
         {
           role: "assistant",
@@ -517,6 +563,53 @@ describe("finalizePlanCapture for /spec", () => {
           toolCalls: [{ id: "ask-1", name: "ask_user", arguments: { question: "Which cache?" } }],
         },
         { role: "tool", toolCallId: "ask-1", name: "ask_user", content: "Asked the user: Which cache?" },
+      ];
+      const sessionDataDir = path.join(cwd, "sessions");
+      const sessionManager = new SessionManager({ dataDir: sessionDataDir, workspaceId: cwd });
+      await sessionManager.save({
+        id: "spec-clarification-resume",
+        createdAt: Date.now(),
+        pendingQuestion: { question: "Which cache?" },
+        pendingSpecCapture: { prompt: "ship it" },
+        messages: clarificationHistory,
+      });
+      const planCaptureRef: { current: { prompt: string; kind?: "plan" | "spec" } | null } = { current: null };
+      const stateRef: { current: TuiState } = { current: createInitialState("test-model") };
+      const historyRef: { current: AgentMessage[] } = { current: [] };
+      const permissionManager = new PermissionManager("plan");
+      const restored = await resumeSessionInTui({
+        cwd,
+        projectCwd: cwd,
+        agentId: "test-agent",
+        dispatch: (action) => {
+          actions.push(action);
+          stateRef.current = tuiReducer(stateRef.current, action);
+        },
+        systemPromptContext: {},
+        stateRef,
+        llmRef: { current: makeLlmConfig({ apiKey: "test", baseUrl: "http://localhost/v1", model: "test-model" }) },
+        historyRef,
+        activeTodosRef: { current: [] },
+        planCaptureRef,
+        localRoleLlmConfigsRef: { current: {} },
+        skillNamesRef: { current: [] },
+        thinkingPolicyModeRef: { current: "fixed" },
+        sessionProvenanceRef: { current: {} },
+        getSessionManager: () => new SessionManager({ dataDir: sessionDataDir, workspaceId: cwd }),
+        getPermissionManager: () => permissionManager,
+        setConversationId: () => {},
+        setWorkspaceSnapshot: () => {},
+        setLlm: () => {},
+        setSkillNames: () => {},
+        onWorkspaceChange: () => {},
+      }, "spec-clarification-resume");
+      assert.equal(restored, true, "the TUI resumes the pending clarification session");
+      assert.deepEqual(planCaptureRef.current, { prompt: "ship it", kind: "spec" });
+      assert.equal(stateRef.current.pendingQuestion?.workflow, "specdev-clarification");
+
+      const answer = ["## 需求", "- 实现 ship it", "", "## 验收标准", "- [ ] writes src/a.ts"].join("\n");
+      const history: AgentMessage[] = [
+        ...clarificationHistory,
         { role: "user", content: "<answer>Redis</answer>" },
         { role: "assistant", content: answer },
       ];

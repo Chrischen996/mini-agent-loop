@@ -232,7 +232,7 @@ export function Overlays({
     return (
       <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
         <Text color={C.primary} bold wrap="truncate-end">
-          {modelSetup.onComplete?.kind === "specdev-coder" ? "⚙ Configure spec coder model" : "⚙ Configure model"}
+          {modelSetup.onComplete?.kind?.startsWith("specdev-coder") ? "⚙ Configure spec coder model" : "⚙ Configure model"}
         </Text>
         <Text wrap="truncate-end">Model: {modelLabel}</Text>
         <Text dimColor wrap="truncate-end">Base URL: {modelSetup.field === "baseUrl" ? "editing" : modelSetup.baseUrl}</Text>

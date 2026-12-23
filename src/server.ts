@@ -84,7 +84,7 @@ import {
 } from "./think-intensity.ts";
 import { loadThinkingModeFromEnv, type ThinkingMode } from "./thinking-policy.ts";
 import type { ModelThinkingLevel } from "./pi-ai/types.ts";
-import { PermissionManager, isPermissionMode, removedApprovalModeMessage, type PermissionMode, type PermissionTurnContext } from "./permissions.ts";
+import { PermissionManager, resolveHeadlessPermissionMode, resolveServerPermissionMode, type HeadlessPermissionMode, type PermissionTurnContext } from "./permissions.ts";
 import { planManager } from "./plan/plan-manager.ts";
 import { PlanDocument, createAndSavePlan, preparePlanForExecution, markPlanExecutionResult, PLAN_ONLY_SUFFIX, captureBaseline, collectChangedFiles } from "./plan/index.ts";
 import { GitWorkflow } from "./git/workflow.ts";
@@ -98,6 +98,7 @@ import {
   MemoryStore,
   SessionExecutionGate,
   runPlannerWorkerReviewer,
+  type JobRetentionOptions,
 } from "./orchestration/index.ts";
 import type { PauseGate } from "./orchestration/pause-gate.ts";
 import type { SessionExecutionLease } from "./orchestration/session-gate.ts";
@@ -293,7 +294,9 @@ export type AgentServerOptions = {
   thinkingMode?: ThinkingMode;
   maxThinkingEscalations?: number;
   /** Default permission mode for new and restored Web sessions. */
-  permissionMode?: PermissionMode;
+  permissionMode?: HeadlessPermissionMode;
+  /** Retention limits for completed, failed, and cancelled orchestration jobs. */
+  jobRetention?: JobRetentionOptions;
   /** Skills to register before serving requests. */
   skills?: Skill[];
   /** Skill names to activate for new sessions. Combined with MINI_AGENT_SKILLS. */
@@ -585,12 +588,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
     instructionContent = bundle.content;
   });
   const envPermissionMode = process.env.MINI_AGENT_PERMISSION_MODE;
-  if (envPermissionMode === "approval") {
-    throw new Error(removedApprovalModeMessage("MINI_AGENT_PERMISSION_MODE=approval"));
-  }
-  // All entry points use plan unless an explicit mode is configured.
-  const defaultPermissionMode: PermissionMode = options.permissionMode
-    ?? (isPermissionMode(envPermissionMode) ? envPermissionMode : "plan");
+  const defaultPermissionMode = resolveServerPermissionMode(options.permissionMode, envPermissionMode);
   const codebaseEnabled = options.codebaseEnabled ?? process.env.EXTERNAL_CODEBASE_ENABLED !== "0";
   const codebaseStore = options.codebaseStore ?? (codebaseEnabled ? createRepositoryStoreFromEnv(path.join(dataRoot, "codebases")) : undefined);
   const mcpApproval = createMcpApprovalGate({
@@ -699,7 +697,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
     const id = workspaceIdForSession(session);
     return sessionManagerForWorkspace(workspaceRegistry.get(id) ?? defaultWorkspace());
   };
-  const jobManager = new JobManager(new JobStore(path.join(dataRoot, "jobs")));
+  const jobManager = new JobManager(new JobStore(path.join(dataRoot, "jobs")), options.jobRetention);
   const memoryStore = new MemoryStore(path.join(dataRoot, "memory", "records.json"));
   // Persistent memory digest for system-prompt injection (Claude Code-style).
   let memorySectionContent = "";
@@ -831,7 +829,9 @@ export function createAgentServer(options: AgentServerOptions): Express {
         createdAt: persisted.createdAt,
         lastActiveAt: persisted.lastActiveAt,
         busy: false,
-        permissionManager: new PermissionManager(persisted.permissionMode ?? defaultPermissionMode),
+        permissionManager: new PermissionManager(
+          resolveHeadlessPermissionMode(persisted.permissionMode, defaultPermissionMode),
+        ),
         modelId: persisted.modelId,
         thinkingLevel: persisted.thinkingLevel,
         thinkingMode: persisted.thinkingMode,

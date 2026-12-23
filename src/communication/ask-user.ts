@@ -47,6 +47,8 @@ export type AskUserQuestion = {
   multiSelect?: boolean;
   /** Why the model needs the answer, shown as secondary text. */
   reason?: string;
+  /** In-process client workflow context; stripped when persisting the question. */
+  workflow?: "specdev-clarification";
 };
 
 /** Structured request attached to a tool result by the `ask_user` tool. */
@@ -117,7 +119,7 @@ export function askUserAnswerPrompt(question: string, answer: string, title?: st
  * the context for. `toPersistedQuestion` strips them on save and the restore
  * path rebuilds them at their defaults.
  */
-export type PersistedAskUserQuestion = AskUserQuestion;
+export type PersistedAskUserQuestion = Omit<AskUserQuestion, "workflow">;
 
 /** Strip view state from a pending question for session persistence. */
 export function toPersistedQuestion(

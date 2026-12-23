@@ -3,9 +3,13 @@ import { describe, it } from "node:test";
 import {
   PermissionManager,
   PermissionModeChangedError,
+  resolveHeadlessPermissionMode,
+  resolveServerPermissionMode,
   type PermissionMode,
 } from "../src/permissions.ts";
 import type { Tool } from "../src/tools/types.ts";
+import { createSubagentTaskTools } from "../src/subagent/task-tools.ts";
+import type { SubagentTaskRegistry } from "../src/subagent/task-registry.ts";
 
 const writeTool: Tool = {
   name: "write",
@@ -13,6 +17,29 @@ const writeTool: Tool = {
   parameters: { type: "object" },
   execute: async () => ({ content: "ok" }),
 };
+
+describe("headless permission modes", () => {
+  it("restores interactive sessions as plan even when the server defaults to bypass", () => {
+    for (const mode of ["ask", "approval"]) {
+      assert.equal(resolveHeadlessPermissionMode(mode, "bypass"), "plan");
+    }
+    assert.equal(resolveHeadlessPermissionMode("plan", "bypass"), "plan");
+    assert.equal(resolveHeadlessPermissionMode("bypass"), "bypass");
+    assert.equal(resolveHeadlessPermissionMode(undefined, "bypass"), "bypass");
+  });
+
+  it("honors explicit server modes and rejects unsupported configuration", () => {
+    assert.equal(resolveServerPermissionMode("plan", "bypass"), "plan");
+    assert.equal(resolveServerPermissionMode("bypass", "plan"), "bypass");
+    assert.equal(resolveServerPermissionMode(undefined, undefined), "plan");
+    assert.equal(resolveServerPermissionMode(undefined, "bypass"), "bypass");
+    for (const mode of ["ask", "approval"]) {
+      assert.throws(() => resolveServerPermissionMode(mode, undefined));
+      assert.throws(() => resolveServerPermissionMode(undefined, mode));
+    }
+    assert.throws(() => resolveServerPermissionMode("invalid", undefined));
+  });
+});
 
 describe("PermissionManager", () => {
   it("defaults to plan mode and hard-denies writes without interactive approval", async () => {
@@ -136,6 +163,165 @@ describe("PermissionManager", () => {
     }
 
     assert.equal(warnings.length, 0);
+  });
+
+  it("ask mode auto-allows safe reads without a permission card", async () => {
+    const manager = new PermissionManager("ask", { allowAsk: true });
+    const requests: import("../src/permissions.ts").PermissionRequest[] = [];
+    const events: Array<{ type: string; risk: string }> = [];
+    manager.onPermissionEvent = (event) => events.push({ type: event.type, risk: event.request.risk });
+    const turn = manager.beginTurn("ask-safe-session", (request) => requests.push(request));
+    let executions = 0;
+    const readTool: Tool = {
+      ...writeTool,
+      name: "read",
+      execute: async () => {
+        executions += 1;
+        return { content: "read result" };
+      },
+    };
+
+    const result = await turn.execute(readTool, { path: "readme.md" });
+
+    assert.equal(result.content, "read result");
+    assert.equal(executions, 1);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(events, [{ type: "allow", risk: "safe" }]);
+    turn.close();
+  });
+
+  it("ask mode requires a fresh approval for each high-risk tool call", async () => {
+    assert.throws(() => new PermissionManager("ask"), /interactive TUI/i);
+    const manager = new PermissionManager("ask", { allowAsk: true });
+    const requests: import("../src/permissions.ts").PermissionRequest[] = [];
+    const turn = manager.beginTurn("ask-session", (request) => requests.push(request));
+    let executions = 0;
+    const tool: Tool = {
+      ...writeTool,
+      execute: async () => {
+        executions += 1;
+        return { content: `run-${executions}` };
+      },
+    };
+
+    const first = turn.execute(tool, { path: "same.txt" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(executions, 0);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]!.risk, "high");
+    assert.equal(manager.resolve("ask-session", requests[0]!.id, "allow"), true);
+    assert.equal((await first).content, "run-1");
+    assert.equal(manager.resolve("ask-session", requests[0]!.id, "allow"), false);
+
+    const second = turn.execute(tool, { path: "same.txt" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests.length, 2);
+    assert.notEqual(requests[1]!.id, requests[0]!.id);
+    assert.equal(manager.resolve("ask-session", requests[1]!.id, "allow"), true);
+    assert.equal((await second).content, "run-2");
+    turn.close();
+  });
+
+  it("fails closed on deny, abort, session close, and mode change", async () => {
+    const cases = ["deny", "abort", "session", "mode"] as const;
+    for (const action of cases) {
+      const manager = new PermissionManager("ask", { allowAsk: true });
+      const requests: import("../src/permissions.ts").PermissionRequest[] = [];
+      const controller = new AbortController();
+      const turn = manager.beginTurn(`session-${action}`, (request) => requests.push(request), controller.signal);
+      let executions = 0;
+      const pending = turn.execute({
+        ...writeTool,
+        execute: async () => {
+          executions += 1;
+          return { content: "must not run" };
+        },
+      }, {});
+      await new Promise((resolve) => setImmediate(resolve));
+      const request = requests[0]!;
+      assert.ok(request, `${action} test should have a pending request`);
+
+      if (action === "deny") manager.resolve(request.sessionId, request.id, "deny");
+      if (action === "abort") controller.abort("cancelled");
+      if (action === "session") manager.rejectSession(request.sessionId);
+      if (action === "mode") manager.setMode("bypass");
+
+      await assert.rejects(pending);
+      assert.equal(manager.resolve(request.sessionId, request.id, "allow"), false);
+      assert.equal(executions, 0);
+      turn.close();
+    }
+  });
+
+  it("fails closed rather than hiding a concurrent permission request", async () => {
+    const manager = new PermissionManager("ask", { allowAsk: true });
+    const requests: import("../src/permissions.ts").PermissionRequest[] = [];
+    const turn = manager.beginTurn("parallel-ask", (request) => requests.push(request));
+    const first = turn.execute(writeTool, {});
+    await new Promise((resolve) => setImmediate(resolve));
+    await assert.rejects(turn.execute(writeTool, {}), /another tool permission request is already pending/i);
+    assert.equal(requests.length, 1);
+    manager.resolve("parallel-ask", requests[0]!.id, "allow");
+    await first;
+    turn.close();
+  });
+
+  it("requires approval for actual subagent task side-effect tools", async () => {
+    const registryCalls: string[] = [];
+    const registry = {
+      sendInputMessage: async () => { registryCalls.push("send"); return true; },
+      get: async () => { registryCalls.push("get"); return undefined; },
+      kill: async () => { registryCalls.push("kill"); return undefined; },
+    } as unknown as SubagentTaskRegistry;
+    const tools = createSubagentTaskTools(registry);
+    const cases = [
+      { name: "subagent_send", args: { taskId: "sub_00000000-0000-0000-0000-000000000000", message: "stop" }, risk: "medium" },
+      { name: "subagent_kill", args: { taskIds: ["sub_00000000-0000-0000-0000-000000000000"] }, risk: "high" },
+      { name: "subagent_merge", args: { taskIds: ["sub_00000000-0000-0000-0000-000000000000"] }, risk: "high" },
+    ] as const;
+
+    for (const testCase of cases) {
+      const tool = tools.find((candidate) => candidate.name === testCase.name)!;
+      const requests: import("../src/permissions.ts").PermissionRequest[] = [];
+      const manager = new PermissionManager("ask", { allowAsk: true });
+      const turn = manager.beginTurn("subagent-permission", (request) => requests.push(request));
+      try {
+        const pending = turn.execute(tool, testCase.args);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(requests.length, 1, `${tool.name} must open its own approval request`);
+        assert.equal(requests[0]!.risk, testCase.risk);
+        assert.deepEqual(registryCalls, [], `${tool.name} must not touch the registry before approval`);
+        assert.equal(manager.resolve("subagent-permission", requests[0]!.id, "deny"), true);
+        await assert.rejects(pending, /Permission denied/);
+        assert.deepEqual(registryCalls, [], `${tool.name} must not run after denial`);
+      } finally {
+        turn.close();
+      }
+    }
+  });
+
+  it("requires approval for unclassified extension tools", async () => {
+    const manager = new PermissionManager("ask", { allowAsk: true });
+    const requests: import("../src/permissions.ts").PermissionRequest[] = [];
+    const turn = manager.beginTurn("unknown-tool", (request) => requests.push(request));
+    let executions = 0;
+    const tool: Tool = {
+      ...writeTool,
+      name: "custom_extension_action",
+      capabilities: undefined,
+      execute: async () => { executions += 1; return { content: "done" }; },
+    };
+    try {
+      const pending = turn.execute(tool, {});
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(requests[0]?.risk, "high");
+      assert.equal(executions, 0);
+      manager.resolve("unknown-tool", requests[0]!.id, "deny");
+      await assert.rejects(pending, /Permission denied/);
+      assert.equal(executions, 0);
+    } finally {
+      turn.close();
+    }
   });
 
   it("allows risky tools in bypass mode without requiring explicit approval", async () => {

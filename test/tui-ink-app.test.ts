@@ -250,6 +250,13 @@ describe("the single Ink terminal", () => {
       assert.match(frame, /Which cache should this use\?/);
       assert.match(frame, /2\. ★ SQLite/);
       assert.match(frame, /Other \(type your own answer\)/);
+
+      // M opens the model picker without dismissing the pending clarification.
+      view.stdin.write("m");
+      await waitForFrame(view, /Search models/);
+      const pickerFrame = visibleText(view.lastFrame() ?? "");
+      assert.match(pickerFrame, /Search models/);
+      assert.match(pickerFrame, /Which cache should this use\?/);
     } finally {
       view.cleanup();
       globalThis.fetch = originalFetch;
@@ -265,6 +272,7 @@ describe("the single Ink terminal", () => {
     const view = open();
     try {
       await submit(view, "/model-role researcher test-researcher");
+      await waitForFrame(view, /Set the researcher model override for this conversation/);
       const manager = new SessionManager({ workspaceId: cwd });
       const beforeClear = [...(await manager.loadAll()).values()];
       const previousSession = beforeClear.find((session) => session.subagentModelConfigs?.researcher);
@@ -564,6 +572,8 @@ describe("the single Ink terminal", () => {
     });
 
     try {
+      await waitForRender();
+      view.stdin.write("\x1b[Z");
       await waitForRender();
       view.stdin.write("\x1b[Z");
       await waitForRender();
@@ -1863,6 +1873,8 @@ describe("the single Ink terminal", () => {
         await waitForRender();
       }
 
+      view.stdin.write("\x1b[Z");
+      await waitForRender();
       view.stdin.write("\x1b[Z");
       await waitForRender();
       await submit(view, "continue after permission switch");

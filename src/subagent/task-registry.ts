@@ -453,6 +453,25 @@ export class SubagentTaskRegistry {
     }
   }
 
+  async releaseGlobalCalls(budgetId: string, count: number): Promise<number> {
+    await this.initialize();
+    if (!this.storageRoot || !/^[a-f0-9-]{36}$/i.test(budgetId) || !Number.isSafeInteger(count) || count < 1) {
+      return this.readGlobalCallUsage(budgetId);
+    }
+    const path = join(this.storageRoot, `budget_${budgetId}.json`);
+    const lockPath = `${path}.lock`;
+    const lock = await this.acquireInboxLock(lockPath, `budget_${budgetId}`);
+    try {
+      const current = await this.readJsonFile<{ used?: number; callsUsed?: number }>(path) ?? {};
+      const next = Math.max(0, (Number(current.callsUsed) || 0) - count);
+      await this.writeJsonAtomic(path, { ...current, callsUsed: next });
+      return next;
+    } finally {
+      await lock.close().catch(() => undefined);
+      await unlink(lockPath).catch(() => undefined);
+    }
+  }
+
   async acquireGlobalConcurrencySlot(
     scopeId: string,
     taskId: string,

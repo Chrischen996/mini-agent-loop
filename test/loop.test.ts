@@ -288,6 +288,7 @@ describe("runAgentLoop", () => {
           parameters: { type: "object" },
           execute: async () => ({ content: "written" }),
         }],
+        permissionMode: "bypass",
         autoValidate: true,
         validationWorkspace: root,
         chat: async () => {
@@ -322,6 +323,7 @@ describe("runAgentLoop", () => {
           parameters: { type: "object" },
           execute: async () => ({ content: "written" }),
         }],
+        permissionMode: "bypass",
         autoValidate: true,
         validationWorkspace: root,
         runtimeContext: { allowedTools: ["write"] },

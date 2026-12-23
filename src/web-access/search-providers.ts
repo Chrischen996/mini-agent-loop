@@ -201,7 +201,7 @@ export type McpSearchAuthorization = (
 export function createMcpSearchProvider(
   tools: Tool[],
   authorize: McpSearchAuthorization | undefined,
-  permissionMode?: "plan" | "bypass",
+  permissionMode?: "plan" | "ask" | "bypass",
 ): SearchProviderConfig | undefined {
   // MCP search is only available when the owning runtime supplies its normal
   // authorization gate. This keeps a web tool from becoming a side door to a
@@ -288,7 +288,7 @@ let providerCache: SearchProviderConfig[] | undefined;
 export async function getSearchProviders(mcp?: {
   tools: Tool[];
   authorize?: McpSearchAuthorization;
-  permissionMode?: "plan" | "bypass";
+  permissionMode?: "plan" | "ask" | "bypass";
 }): Promise<SearchProviderConfig[]> {
   if (!providerCache) {
     const providers: SearchProviderConfig[] = [];
@@ -326,7 +326,7 @@ export function clearSearchProviderCache(): void {
 export async function searchWithFallback(
   query: string,
   options: SearchOptions & { provider?: SearchProviderName },
-  mcp?: { tools: Tool[]; authorize?: McpSearchAuthorization; permissionMode?: "plan" | "bypass" },
+  mcp?: { tools: Tool[]; authorize?: McpSearchAuthorization; permissionMode?: "plan" | "ask" | "bypass" },
 ): Promise<SearchResponse> {
   if (options.provider === "mcp") {
     const provider = mcp ? createMcpSearchProvider(mcp.tools, mcp.authorize, mcp.permissionMode) : undefined;

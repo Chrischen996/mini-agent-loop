@@ -179,6 +179,9 @@ describe("sub-agent background task lifecycle", () => {
       assert.equal(await first.reserveGlobalCalls(budgetId, 2, 3), 2);
       assert.equal(await second.reserveGlobalCalls(budgetId, 2, 3), undefined);
       assert.equal(await second.readGlobalCallUsage(budgetId), 2);
+      assert.equal(await second.releaseGlobalCalls(budgetId, 1), 1);
+      assert.equal(await first.readGlobalCallUsage(budgetId), 1);
+      assert.equal(await first.reserveGlobalCalls(budgetId, 2, 3), 3);
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }

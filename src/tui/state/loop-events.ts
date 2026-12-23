@@ -588,6 +588,7 @@ export function reduceLoopEvent(
             ...(event.actions ? { actions: event.actions } : {}),
             ...(event.multiSelect ? { multiSelect: true } : {}),
             ...(event.reason ? { reason: event.reason } : {}),
+            ...(event.workflow ? { workflow: event.workflow } : {}),
             // Start on the model's first recommendation so Enter accepts the
             // suggested answer, while every option and Other stay reachable.
             cursor: event.recommended?.[0] ?? 0,

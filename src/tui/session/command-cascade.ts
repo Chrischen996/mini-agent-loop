@@ -124,6 +124,8 @@ export type CommandCascadeContext = {
   }) => Promise<VerificationReport>;
   /** Session cancel signal, forwarded to the host verification process tree. */
   getSpecAbortSignal?: () => AbortSignal;
+  /** Session identity captured by session-scoped asynchronous commands. */
+  getConversationId: () => string;
   /** Launch a read-only background research sub-agent from `/bg <task>`. */
   launchBackgroundTask?: (task: string) => Promise<{ taskId?: string; error?: string }>;
   runTodosCommand: (input: string, parsed: SlashCommand, confirmed?: boolean) => Promise<void>;

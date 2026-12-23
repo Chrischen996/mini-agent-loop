@@ -15,6 +15,7 @@ import {
   type PermissionRequest,
   type PermissionTurnContext,
 } from "./permissions.ts";
+import { mergeLoopSignals, prepareLoopPermission } from "./loop/permission-boundary.ts";
 import {
   LlmRetryCoordinator,
   waitForRetry,
@@ -277,6 +278,7 @@ export type AgentLoopOptions = {
   /**
    * Permission mode for the session. When "plan", write tools are blocked
    * and the agent is informed to output a plan instead of executing directly.
+   * Defaults to "plan" unless the host supplies its own permission boundary.
    */
   permissionMode?: PermissionMode;
   /**
@@ -360,6 +362,8 @@ export type GlobalBudgetState = {
   callLedger?: {
     readCalls(): Promise<number>;
     reserveCalls(count: number, limit: number): Promise<number | undefined>;
+    /** Optional for backwards compatibility with existing SDK call ledgers. */
+    releaseCalls?(count: number): Promise<number>;
   };
 };
 
@@ -459,6 +463,8 @@ export type LoopEvent =
       actions?: string[];
       multiSelect?: boolean;
       reason?: string;
+      /** Client workflow marker; added by the TUI when it projects a spec clarification. */
+      workflow?: "specdev-clarification";
     }
   | { type: "plan_act_event"; event: PlanActEvent }
   | { type: "done"; messages: AgentMessage[] }
@@ -496,18 +502,6 @@ function emitAborted(
     return;
   }
   onEvent?.({ type: "aborted", messages });
-}
-
-function mergeLoopSignals(...signals: (AbortSignal | undefined)[]): {
-  signal?: AbortSignal;
-  cleanup: () => void;
-} {
-  const active = [...new Set(
-    signals.filter((value): value is AbortSignal => Boolean(value)),
-  )];
-  if (active.length === 0) return { cleanup: () => {} };
-  if (active.length === 1) return { signal: active[0], cleanup: () => {} };
-  return { signal: AbortSignal.any(active), cleanup: () => {} };
 }
 
 const MAX_EMPTY_ASSISTANT_RESPONSES = 2;
@@ -640,7 +634,7 @@ export async function runAgentLoop(
   options: AgentLoopOptions,
 ): Promise<AgentMessage[]> {
   const { systemPrompt, permissionMode, permissionTurn, initialMessages, memorySection, ...turnOptions } = options;
-  const activePermissionMode = permissionTurn?.mode ?? permissionMode;
+  const activePermissionMode = permissionTurn?.mode ?? permissionMode ?? "plan";
   const prompt =
     systemPrompt ??
     buildSystemPrompt(
@@ -685,18 +679,20 @@ export async function runAgentTurn(
   userText: string,
   options: AgentTurnOptions,
 ): Promise<AgentMessage[]> {
-  const merged = mergeLoopSignals(options.permissionTurn?.signal, options.signal);
+  const permission = prepareLoopPermission(options, options.runtimeContext?.sessionId);
+  const effectiveOptions = permission.options;
+  const merged = mergeLoopSignals(effectiveOptions.permissionTurn?.signal, options.signal);
   try {
     const result = await runAgentTurnInternal(history, userText, {
-      ...options,
+      ...effectiveOptions,
       signal: merged.signal,
     });
-    const runtime = options.goalRuntime;
+    const runtime = effectiveOptions.goalRuntime;
     if (!runtime) return result;
     await runtime.finish();
     // Continuations keep the caller's allocation usage so policy budgets
     // (token/time/tool caps) stay authoritative across the whole submission.
-    const initialBudgetUsage = options.initialBudgetUsage;
+    const initialBudgetUsage = effectiveOptions.initialBudgetUsage;
     let current = result;
     let continuationUsage = budgetUsageFrom(result, initialBudgetUsage);
     while (true) {
@@ -705,7 +701,7 @@ export async function runAgentTurn(
       // Goal continuations reuse the same history and do not append a duplicate
       // user prompt; steering is injected by the runtime before the model call.
       current = await runAgentTurnInternal(current, userText, {
-        ...options,
+        ...effectiveOptions,
         signal: merged.signal,
         isContinuation: true,
         initialBudgetUsage: continuationUsage,
@@ -714,12 +710,12 @@ export async function runAgentTurn(
       await runtime.finish();
     }
   } catch (error) {
-    if (options.onCheckpoint && !(error instanceof MaxTurnsExceededError) && !(error instanceof RunStoppedError)) {
+    if (effectiveOptions.onCheckpoint && !(error instanceof MaxTurnsExceededError) && !(error instanceof RunStoppedError)) {
       try {
         const isAbort = isAbortError(error) || Boolean(merged.signal?.aborted);
-        await options.onCheckpoint({
+        await effectiveOptions.onCheckpoint({
           reason: isAbort ? "interrupted" : "failed",
-          messages: options.runtimeRef?.history ? [...options.runtimeRef.history] : [...history],
+          messages: effectiveOptions.runtimeRef?.history ? [...effectiveOptions.runtimeRef.history] : [...history],
         });
       } catch {
         // preserve original error
@@ -728,6 +724,7 @@ export async function runAgentTurn(
     throw error;
   } finally {
     merged.cleanup();
+    permission.close();
   }
 }
 

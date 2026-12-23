@@ -1,5 +1,6 @@
 import type { LlmConfig } from "../../llm/index.ts";
 import type { AgentRuntimeRef } from "../../loop.ts";
+import type { PermissionMode } from "../../permissions.ts";
 
 /**
  * Worker turns require a serializable LLM config and must not lose any
@@ -12,6 +13,7 @@ export function shouldUseLoopWorker(input: {
   goalSession: boolean;
   vision: boolean;
   autoCheckpoint: boolean;
+  permissionMode?: PermissionMode;
   llm: Pick<LlmConfig, "getApiKey">;
   runtimeRef: AgentRuntimeRef;
 }): boolean {
@@ -19,6 +21,7 @@ export function shouldUseLoopWorker(input: {
     && !input.goalSession
     && !input.vision
     && !input.autoCheckpoint
+    && input.permissionMode !== "ask"
     && input.llm.getApiKey === undefined
     && input.runtimeRef.toolExecutionBroker === undefined
     && input.runtimeRef.onToolExecutionAudit === undefined

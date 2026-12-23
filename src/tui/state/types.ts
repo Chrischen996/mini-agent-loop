@@ -70,6 +70,8 @@ export type PendingQuestionState = {
   actions?: string[];
   multiSelect?: boolean;
   reason?: string;
+  /** Present only while a /specdev clarification is active in this process. */
+  workflow?: "specdev-clarification";
   /** Highlighted option index; unused for free-form questions. */
   cursor: number;
   /** Selected option indices (only populated for multiSelect). */

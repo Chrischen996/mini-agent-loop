@@ -18,6 +18,7 @@ describe("detached sub-agent worker host", () => {
         'process.once("message", async (message) => {',
         '  if (message !== "start") process.exit(2);',
         '  const record = JSON.parse(await readFile(process.env.TASK_RECORD_PATH, "utf8"));',
+        '  process.send({ type: "ready" });',
         '  await new Promise((resolve) => setTimeout(resolve, 500));',
         '  await writeFile(process.env.WORKER_MARKER_PATH, JSON.stringify({ pid: process.pid, storedPid: record.workerPid }));',
         '  process.exit(0);',

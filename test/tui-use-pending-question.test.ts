@@ -14,12 +14,14 @@ type Harness = {
   actions: TuiAction[];
   submitted: string[];
   pendingQuestion?: TuiState["pendingQuestion"];
+  skipPersistence?: Promise<void>;
   skipped?: number;
+  modelChanges?: number;
 };
 
 /** Mount the hook and capture its `resolveQuestion` for direct invocation. */
 function mountQuestion(harness: Harness) {
-  let resolveQuestion: ((decision: QuestionDecision) => void) | undefined;
+  let resolveQuestion: ((decision: QuestionDecision) => Promise<void>) | undefined;
 
   function QuestionHarness(): React.ReactElement {
     const stateRef = {
@@ -34,8 +36,12 @@ function mountQuestion(harness: Harness) {
       stateRef,
       dispatch: (action) => harness.actions.push(action),
       handleSubmitRef,
-      onQuestionSkipped: () => {
+      onQuestionSkipped: async () => {
+        await harness.skipPersistence;
         harness.skipped = (harness.skipped ?? 0) + 1;
+      },
+      onChangeCoderModel: () => {
+        harness.modelChanges = (harness.modelChanges ?? 0) + 1;
       },
     });
     resolveQuestion = actions.resolveQuestion;
@@ -130,7 +136,7 @@ it("dismiss clears the question and adds a notice", async () => {
   const { view, resolve } = mountQuestion(harness);
   try {
     await settle();
-    resolve({ kind: "dismiss" });
+    await resolve({ kind: "dismiss" });
     assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION", "ADD_NOTICE"]);
     assert.deepEqual(harness.submitted, []);
     assert.equal(harness.skipped, 1);
@@ -229,6 +235,29 @@ it("other clears the question without submitting a canned answer", async () => {
   }
 });
 
+it("opens coder model setup without consuming the spec clarification", async () => {
+  const harness: Harness = {
+    actions: [],
+    submitted: [],
+    pendingQuestion: question({
+      title: "Requirement clarification",
+      options: [],
+      workflow: "specdev-clarification",
+    }),
+  };
+  const { view, resolve } = mountQuestion(harness);
+  try {
+    await settle();
+    resolve({ kind: "change-coder-model" });
+    assert.equal(harness.modelChanges, 1);
+    assert.deepEqual(harness.actions, []);
+    assert.deepEqual(harness.submitted, []);
+    assert.equal(harness.skipped, undefined);
+  } finally {
+    view.cleanup();
+  }
+});
+
 it("answer on the other row does not submit a canned answer", async () => {
   const harness: Harness = {
     actions: [],
@@ -278,15 +307,20 @@ it("does nothing when no question is pending", async () => {
 });
 
 it("a skip notifies the owner so a spec capture can be released", async () => {
+  let finishPersistence!: () => void;
   const harness: Harness = {
     actions: [],
     submitted: [],
     pendingQuestion: question({ title: "Requirement clarification" }),
+    skipPersistence: new Promise<void>((resolve) => { finishPersistence = resolve; }),
   };
   const { view, resolve } = mountQuestion(harness);
   try {
     await settle();
-    resolve({ kind: "dismiss" });
+    const dismissal = resolve({ kind: "dismiss" });
+    assert.equal(harness.skipped, undefined, "the skip waits for persistence to finish");
+    finishPersistence();
+    await dismissal;
     assert.equal(harness.skipped, 1);
     assert.deepEqual(harness.actions.map((action) => action.type), ["CLEAR_QUESTION", "ADD_NOTICE"]);
   } finally {

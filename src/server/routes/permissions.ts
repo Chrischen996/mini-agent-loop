@@ -5,7 +5,8 @@
 
 import type { Express } from "express";
 import {
-  isPermissionMode,
+  askPermissionModeMessage,
+  isHeadlessPermissionMode,
   removedApprovalModeMessage,
   type PermissionDecision,
   type PermissionManager,
@@ -45,11 +46,13 @@ export function registerPermissionRoutes<TSession extends PermissionRoutesSessio
       return;
     }
     const mode = request.body?.mode;
-    if (!isPermissionMode(mode)) {
+    if (!isHeadlessPermissionMode(mode)) {
       response.status(400).json({
         error: mode === "approval"
           ? removedApprovalModeMessage()
-          : "mode must be plan or bypass",
+          : mode === "ask"
+            ? askPermissionModeMessage()
+            : "mode must be plan or bypass",
       });
       return;
     }

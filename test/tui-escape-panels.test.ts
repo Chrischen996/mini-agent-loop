@@ -5,6 +5,11 @@ import React, { useRef, useState } from "react";
 import { Text, useInput } from "ink";
 import { useAutocomplete } from "../src/tui/hooks/useAutocomplete.ts";
 import { useKeyboardHandler } from "../src/tui/hooks/useKeyboardHandler.ts";
+import { PermissionPanel } from "../src/tui/components/PermissionPanel.tsx";
+import { useSessionRuntimeRefs, TUI_PERMISSION_SESSION_ID } from "../src/tui/hooks/useSessionRuntimeRefs.ts";
+import { createInitialState } from "../src/tui/state.ts";
+import { PermissionManager, type PermissionRequest } from "../src/permissions.ts";
+import type { Tool } from "../src/tools/types.ts";
 import { createInputStore } from "../src/tui/input-store.ts";
 
 const { render } = await import("ink-testing-library");
@@ -41,6 +46,68 @@ for (const initial of ["/", "/help", "/resume"]) {
     } finally { view.cleanup(); }
   });
 }
+
+it("unmount rejects a pending background permission request", async () => {
+  const manager = new PermissionManager("ask", { allowAsk: true });
+  const requests: PermissionRequest[] = [];
+  const tool: Tool = {
+    name: "write",
+    description: "write",
+    parameters: { type: "object" },
+    execute: async () => ({ content: "must not run" }),
+  };
+  function Harness() {
+    const refs = useSessionRuntimeRefs({
+      state: createInitialState("test-model"),
+      dispatch: () => {},
+      conversationId: "permission-unmount-session",
+      setInput: () => {},
+      systemPromptContext: {},
+    });
+    refs.permissionManagerRef.current = manager;
+    return React.createElement(Text, null, "permission lifecycle");
+  }
+  const view = render(React.createElement(Harness));
+  try {
+    await wait();
+    const turn = manager.beginTurn(TUI_PERMISSION_SESSION_ID, (request) => requests.push(request));
+    let executions = 0;
+    const pending = turn.execute({ ...tool, execute: async () => { executions++; return { content: "must not run" }; } }, {});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    view.unmount();
+    await assert.rejects(pending, /session closed/i);
+    assert.equal(executions, 0);
+    turn.close();
+  } finally {
+    view.cleanup();
+  }
+});
+
+it("permission approval details expose the full command before a decision", async () => {
+  const command = `${"x".repeat(160)} permission-tail-marker`;
+  const view = render(React.createElement(PermissionPanel, {
+    request: {
+      requestId: "permission-details-test",
+      sessionId: "permission-details-session",
+      tool: "bash",
+      arguments: { command },
+      risk: "high",
+    },
+    width: 80,
+  }));
+  try {
+    await wait();
+    assert.doesNotMatch(view.lastFrame() ?? "", /permission-tail-marker/);
+    view.stdin.write("v");
+    await wait();
+    view.stdin.write("\x1b[6~\x1b[6~\x1b[6~\x1b[6~");
+    await wait();
+    assert.match(view.lastFrame() ?? "", /permission-tail-marker/);
+  } finally {
+    view.cleanup();
+  }
+});
 
 it("MCP details claims only Escape and page scrolling", async () => {
   let closes = 0;

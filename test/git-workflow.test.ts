@@ -225,6 +225,7 @@ describe("GitWorkflow", () => {
 
   it("serializes index-mutating snapshots so concurrent checkpoints cannot collide on index.lock", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-git-index-lock-"));
+    const checkpointDir = await mkdtemp(path.join(os.tmpdir(), "mini-agent-git-index-lock-store-"));
     try {
       await git(root, "init", "-q");
       await git(root, "config", "core.autocrlf", "false");
@@ -236,7 +237,9 @@ describe("GitWorkflow", () => {
       // `git write-tree` locks the real index. Without serialization one of
       // these loses the race and fails with `Unable to create '.git/index.lock'`.
       const workflow = new GitWorkflow(root, {
-        checkpointDir: path.join(root, "checkpoints"),
+        // Snapshotting runs `git add -A`; keep the store out of the worktree so
+        // concurrent store temp files are not mistaken for user changes.
+        checkpointDir,
         worktreeDir: `${root}-worktrees`,
       });
       const results = await Promise.all([
@@ -267,6 +270,7 @@ describe("GitWorkflow", () => {
       await git(root, "worktree", "remove", "--force", isolated.path);
       await git(root, "branch", "-D", isolated.branch);
     } finally {
+      await rm(checkpointDir, { recursive: true, force: true });
       await rm(`${root}-worktrees`, { recursive: true, force: true });
       await rm(root, { recursive: true, force: true });
     }

@@ -20,6 +20,8 @@ export {
   timeoutLimitForPhase,
   createRequestSignal,
   switchLlmModel,
+  buildLlmConfigFromProfile,
+  profileProtocolToGatewayProtocol,
   resolveEffectiveApiKey,
 } from "./config.ts";
 

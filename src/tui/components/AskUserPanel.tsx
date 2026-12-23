@@ -78,6 +78,12 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
             <Text color={C.muted}>·</Text>
             <Text color={C.assistant}>O Other</Text>
             <Text color={C.muted}>·</Text>
+            {question.workflow === "specdev-clarification" ? (
+              <>
+                <Text color={C.assistant}>M Change coder model</Text>
+                <Text color={C.muted}>·</Text>
+              </>
+            ) : null}
             {question.recommended?.length ? (
               <>
                 <Text color={C.running}>★ Recommended</Text>
@@ -85,6 +91,11 @@ export const AskUserPanel = React.memo(function AskUserPanel({ question, width }
               </>
             ) : null}
           </>
+        ) : null}
+        {options.length === 0 && question.workflow === "specdev-clarification" ? (
+          <Text color={C.muted} dimColor wrap="truncate-end">
+            Type /specdev-model &lt;model&gt; to switch coder
+          </Text>
         ) : null}
         <Text color={C.muted}>Esc Skip</Text>
       </Box>

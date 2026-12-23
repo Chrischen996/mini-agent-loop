@@ -36,7 +36,7 @@ import {
   listForeignSessions,
   type ForeignSessionSource,
 } from "../../foreign-session.ts";
-import { PermissionManager, type PermissionMode } from "../../permissions.ts";
+import { PermissionManager, type HeadlessPermissionMode } from "../../permissions.ts";
 import { getSelectableThinkingLevels, withThinkingLevel } from "../../think-intensity.ts";
 import type { LlmConfig } from "../../llm/index.ts";
 import { loadThinkingModeFromEnv, type ThinkingMode } from "../../thinking-policy.ts";
@@ -86,7 +86,7 @@ export type SessionRoutesContext = {
   workspaceIdForSession: (session: Session) => string;
   workspaceForSession: (session: Session) => string;
   resolveSessionSkillNames: (session: Session) => string[];
-  defaultPermissionMode: PermissionMode;
+  defaultPermissionMode: HeadlessPermissionMode;
   defaultSkillNames: string[];
   /** `options.thinkingMode ?? loadThinkingModeFromEnv()` — read once by the factory. */
   defaultThinkingMode: ThinkingMode;

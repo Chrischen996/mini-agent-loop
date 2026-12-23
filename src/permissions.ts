@@ -13,17 +13,52 @@ export type PermissionRequest = {
   source?: ToolSource;
 };
 
-export type PermissionMode = "plan" | "bypass";
+export type PermissionMode = "plan" | "ask" | "bypass";
+export type HeadlessPermissionMode = Exclude<PermissionMode, "ask">;
 
-export const PERMISSION_MODES: readonly PermissionMode[] = ["plan", "bypass"] as const;
+export const PERMISSION_MODES: readonly PermissionMode[] = ["plan", "ask", "bypass"] as const;
 
 /** Explain the safe migration path for the removed interactive approval mode. */
 export function removedApprovalModeMessage(subject = "Permission mode 'approval'"): string {
   return `${subject} was removed; use 'plan' for read-only analysis or 'bypass' for trusted execution. For human review before writes, use the plan workflow.`;
 }
 
+/** The per-tool confirmation mode is intentionally available only to the TUI. */
+export function askPermissionModeMessage(subject = "Permission mode 'ask'"): string {
+  return `${subject} is available only in the interactive TUI; use 'plan' or 'bypass' for CLI and HTTP runs.`;
+}
+
 export function isPermissionMode(value: unknown): value is PermissionMode {
   return typeof value === "string" && (PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+export function isHeadlessPermissionMode(value: unknown): value is HeadlessPermissionMode {
+  return value === "plan" || value === "bypass";
+}
+
+export function resolveHeadlessPermissionMode(
+  value: unknown,
+  fallback: HeadlessPermissionMode = "plan",
+): HeadlessPermissionMode {
+  // A saved interactive session must never inherit unattended write access.
+  if (value === "ask" || value === "approval") return "plan";
+  return isHeadlessPermissionMode(value) ? value : fallback;
+}
+
+export function resolveServerPermissionMode(option: unknown, envValue: unknown): HeadlessPermissionMode {
+  if (option !== undefined) {
+    if (isHeadlessPermissionMode(option)) return option;
+    if (option === "ask") throw new Error(askPermissionModeMessage());
+    if (option === "approval") throw new Error(removedApprovalModeMessage());
+    throw new Error("AgentServerOptions.permissionMode must be plan or bypass");
+  }
+  if (envValue === "approval") {
+    throw new Error(removedApprovalModeMessage("MINI_AGENT_PERMISSION_MODE=approval"));
+  }
+  if (envValue === "ask") {
+    throw new Error(askPermissionModeMessage("MINI_AGENT_PERMISSION_MODE=ask"));
+  }
+  return resolveHeadlessPermissionMode(envValue);
 }
 
 export class PermissionModeChangedError extends Error {
@@ -72,7 +107,6 @@ export type PermissionTurnContext = {
 
 type Pending = {
   request: PermissionRequest;
-  key: string;
   revision: number;
   resolve: () => void;
   reject: (error: Error) => void;
@@ -80,8 +114,14 @@ type Pending = {
 };
 
 type ActiveTurn = {
+  sessionId: string;
   revision: number;
   controller: AbortController;
+};
+
+export type PermissionManagerOptions = {
+  /** Set false for non-interactive entry points so an accidental ask mode fails closed. */
+  allowAsk?: boolean;
 };
 
 function mergeAbortSignals(...signals: (AbortSignal | undefined)[]): {
@@ -97,6 +137,13 @@ function mergeAbortSignals(...signals: (AbortSignal | undefined)[]): {
   // Native composition avoids adding one explicit listener per concurrent
   // operation to the shared parent signal.
   return { signal: AbortSignal.any(active), cleanup: () => {} };
+}
+
+function abortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const error = new Error(reason === undefined ? "Operation aborted" : String(reason));
+  error.name = "AbortError";
+  return error;
 }
 
 const DANGEROUS_COMMANDS = new Set([
@@ -500,6 +547,17 @@ function planModeDecision(
   return { allowed: true, risk: "safe" };
 }
 
+const ASK_SAFE_SESSION_TOOLS = new Set([
+  "ask_user",
+  "request_permission_mode",
+  "subagent_tasks",
+  "subagent_output",
+  "subagent_wait",
+  "todo_write",
+  "trigger_list",
+  "workspace_snapshot",
+]);
+
 export function getRiskLevel(
   tool: Tool,
   args: Record<string, unknown>,
@@ -507,6 +565,21 @@ export function getRiskLevel(
 ): "safe" | "medium" | "high" {
   // Plan mode: analysis only. Writes and dangerous shell stay high risk.
   if (mode === "plan") return planModeDecision(tool, args).risk;
+
+  if (mode === "ask") {
+    if (tool.source?.kind === "mcp") return "high";
+    if (tool.name === "bash") {
+      const command = typeof args.command === "string" ? args.command : "";
+      return isDangerousBashCommand(command) ? "high" : "medium";
+    }
+    const capabilities = resolveToolCapabilities(tool, args);
+    if (capabilities.writeWorkspace || capabilities.destructive || capabilities.executeProcess) return "high";
+    if (capabilities.requiresApproval || capabilities.network || capabilities.externalData) return "medium";
+    if (capabilities.readWorkspace || ASK_SAFE_SESSION_TOOLS.has(tool.name)) return "safe";
+    // Unknown extension tools have no trustworthy read-only contract; require
+    // a decision instead of treating missing capabilities as proof of safety.
+    return "high";
+  }
 
   // Bypass mode: skip user approval but still respect path sandbox.
   // The actual path validation happens in tool implementations (read.ts, write.ts, etc.)
@@ -517,6 +590,7 @@ export function getRiskLevel(
 export class PermissionManager {
   private readonly pending = new Map<string, Pending>();
   private readonly activeTurns = new Set<ActiveTurn>();
+  private readonly allowAsk: boolean;
   private mode: PermissionMode;
   private revision = 0;
 
@@ -541,11 +615,22 @@ export class PermissionManager {
     reason?: string;
   }) => void;
 
-  constructor(mode: PermissionMode = "plan") {
+  constructor(mode: PermissionMode = "plan", options: PermissionManagerOptions = {}) {
+    this.allowAsk = options.allowAsk ?? false;
+    if (mode === "ask" && !this.allowAsk) throw new Error(askPermissionModeMessage());
     this.mode = mode;
   }
 
+  private emitPermissionEvent(event: { type: "request" | "allow" | "deny"; request: PermissionRequest }): void {
+    try {
+      this.onPermissionEvent?.(event);
+    } catch {
+      // An audit sink must never strand or authorize a pending tool call.
+    }
+  }
+
   setMode(mode: PermissionMode, source: PermissionModeChangeSource = "user", reason?: string): PermissionModeChange {
+    if (mode === "ask" && !this.allowAsk) throw new Error(askPermissionModeMessage());
     const previousMode = this.mode;
     const previousRevision = this.revision;
     if (this.mode === mode) {
@@ -612,7 +697,7 @@ export class PermissionManager {
     const revision = this.revision;
     const controller = new AbortController();
     const merged = mergeAbortSignals(controller.signal, externalSignal);
-    const active: ActiveTurn = { revision, controller };
+    const active: ActiveTurn = { sessionId, revision, controller };
     this.activeTurns.add(active);
     let closed = false;
 
@@ -620,11 +705,7 @@ export class PermissionManager {
       if (this.revision !== revision || this.mode !== mode) {
         throw new PermissionModeChangedError(mode, this.mode, revision, this.revision);
       }
-      if (merged.signal.aborted) {
-        const reason = merged.signal.reason;
-        if (reason instanceof Error) throw reason;
-        throw Object.assign(new Error("Operation aborted"), { name: "AbortError" });
-      }
+      if (merged.signal.aborted) throw abortError(merged.signal.reason);
     };
 
     const authorize = async (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => {
@@ -665,6 +746,9 @@ export class PermissionManager {
         if (closed) return;
         closed = true;
         this.activeTurns.delete(active);
+        if (!controller.signal.aborted) {
+          controller.abort(Object.assign(new Error("Permission turn closed"), { name: "AbortError" }));
+        }
         merged.cleanup();
       },
     };
@@ -714,12 +798,11 @@ export class PermissionManager {
     onRequest: (request: PermissionRequest) => void,
   ): Promise<void> {
     this.assertRevision(mode, revision);
-    void signal;
-    void onRequest;
+    if (signal?.aborted) throw abortError(signal.reason);
 
     // Bypass mode: auto-allow everything.
     if (mode === "bypass") {
-      this.onPermissionEvent?.({
+      this.emitPermissionEvent({
         type: "allow",
         request: {
           id: `perm_${randomUUID()}`,
@@ -737,25 +820,93 @@ export class PermissionManager {
     // The decision comes from resolved capabilities so a custom tool that
     // declares `writeWorkspace`/`executeProcess` cannot slip through just
     // because its name is not in the legacy list.
-    const decision = planModeDecision(tool, args);
-    if (decision.allowed) return;
+    if (mode === "plan") {
+      const decision = planModeDecision(tool, args);
+      if (decision.allowed) return;
 
+      const request: PermissionRequest = {
+        id: `perm_${randomUUID()}`,
+        sessionId,
+        tool: tool.name,
+        arguments: args,
+        risk: decision.risk,
+        source: tool.source,
+      };
+
+      // Plan is analysis-only: audit the blocked call, but never open an
+      // interactive approval prompt that could be "allowed" into execution.
+      this.emitPermissionEvent({ type: "request", request });
+      this.emitPermissionEvent({ type: "deny", request });
+      throw new Error(
+        `Permission denied for tool: ${tool.name} (plan mode is analysis-only; switch to bypass to execute)`,
+      );
+    }
+
+    // Safe calls do not need a card; medium/high-risk calls need one fresh
+    // decision each. No approval key is retained after a request resolves.
+    const risk = getRiskLevel(tool, args, mode);
+    if (risk === "safe") {
+      this.emitPermissionEvent({
+        type: "allow",
+        request: {
+          id: `perm_${randomUUID()}`,
+          sessionId,
+          tool: tool.name,
+          arguments: args,
+          risk,
+          source: tool.source,
+        },
+      });
+      return;
+    }
+
+    // The TUI has one visible card; fail closed rather than hiding a second
+    // concurrent request behind it.
+    if (this.pending.size > 0) throw new Error("Another tool permission request is already pending");
     const request: PermissionRequest = {
       id: `perm_${randomUUID()}`,
       sessionId,
       tool: tool.name,
       arguments: args,
-      risk: decision.risk,
+      risk,
       source: tool.source,
     };
-
-    // Plan is analysis-only: audit the blocked call, but never open an
-    // interactive approval prompt that could be "allowed" into execution.
-    this.onPermissionEvent?.({ type: "request", request });
-    this.onPermissionEvent?.({ type: "deny", request });
-    throw new Error(
-      `Permission denied for tool: ${tool.name} (plan mode is analysis-only; switch to bypass to execute)`,
-    );
+    this.emitPermissionEvent({ type: "request", request });
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let removeAbort = () => {};
+      const finish = (kind: "resolve" | "reject", error?: Error): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(request.id);
+        removeAbort();
+        if (kind === "resolve") resolve();
+        else reject(error ?? new Error("Permission denied"));
+      };
+      const pending: Pending = {
+        request,
+        revision,
+        resolve: () => finish("resolve"),
+        reject: (error) => finish("reject", error),
+        cleanup: () => removeAbort(),
+      };
+      this.pending.set(request.id, pending);
+      if (signal) {
+        const abort = () => pending.reject(abortError(signal.reason));
+        signal.addEventListener("abort", abort, { once: true });
+        removeAbort = () => signal.removeEventListener("abort", abort);
+        if (signal.aborted) pending.reject(abortError(signal.reason));
+      }
+      if (!settled) {
+        try {
+          onRequest(request);
+        } catch (error) {
+          pending.reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      }
+    });
+    this.assertRevision(mode, revision);
+    if (signal?.aborted) throw abortError(signal.reason);
   }
 
   resolve(sessionId: string, requestId: string, decision: PermissionDecision): boolean {
@@ -765,20 +916,24 @@ export class PermissionManager {
     this.pending.delete(requestId);
     pending.cleanup?.();
     if (decision === "allow") {
-      this.onPermissionEvent?.({ type: "allow", request: pending.request });
+      this.emitPermissionEvent({ type: "allow", request: pending.request });
       pending.resolve();
     } else {
-      this.onPermissionEvent?.({ type: "deny", request: pending.request });
+      this.emitPermissionEvent({ type: "deny", request: pending.request });
       pending.reject(new Error(`Permission denied for tool: ${pending.request.tool}`));
     }
     return true;
   }
 
   rejectSession(sessionId: string): void {
+    const reason = Object.assign(new Error("Session closed"), { name: "AbortError" });
+    for (const active of this.activeTurns) {
+      if (active.sessionId === sessionId && !active.controller.signal.aborted) active.controller.abort(reason);
+    }
     for (const [id, pending] of this.pending) {
       if (pending.request.sessionId !== sessionId) continue;
       this.pending.delete(id);
-      pending.reject(new Error("Session closed"));
+      pending.reject(reason);
     }
   }
 }

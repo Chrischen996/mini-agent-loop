@@ -391,10 +391,13 @@ describe("TUI sidebar state", () => {
 
   it("cycles permission mode with TOGGLE_PERMISSION_MODE", () => {
     let state = createInitialState("test-model");
-    // Default is plan; order is plan -> bypass
+    // Default is plan; the interactive TUI cycles plan -> ask -> bypass.
     assert.equal(state.permissionMode, "plan");
 
-    // plan -> bypass
+    state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
+    assert.equal(state.permissionMode, "ask");
+    assert.equal(state.status, "Ready");
+
     state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     assert.equal(state.permissionMode, "bypass");
     assert.equal(state.status, "Ready");
@@ -412,7 +415,8 @@ describe("TUI sidebar state", () => {
 
   it("preserves permission mode on RESET", () => {
     let state = createInitialState("test-model");
-    // plan -> bypass
+    // plan -> ask -> bypass
+    state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     assert.equal(state.permissionMode, "bypass");
 

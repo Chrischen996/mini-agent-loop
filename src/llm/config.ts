@@ -9,7 +9,7 @@ import {
   type RelayRegistry,
 } from "../relay.ts";
 import { getActiveProfile, loadProfileStoreSync } from "../profile-store.ts";
-import type { CustomProviderProfile } from "../profile-store.ts";
+import type { CustomProviderProfile, CustomProviderProtocol, ModelProfile } from "../profile-store.ts";
 import {
   customProviderModels,
   getAvailableModels,
@@ -29,6 +29,7 @@ import {
   clampThinkingLevelForModel,
   getDefaultThinkingLevel,
   normalizeThinkingLevelForModel,
+  withThinkingLevel,
 } from "../think-intensity.ts";
 import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import type { CacheRetention } from "../pi-ai/types.ts";
@@ -104,6 +105,13 @@ export type ModelSwitchOverrides = {
   /** Reject saved, environment, and current-config API key fallbacks. */
   disallowApiKeyFallback?: boolean;
 };
+
+/** Map the persisted profile protocol to the gateway transport accepted by model resolution. */
+export function profileProtocolToGatewayProtocol(
+  protocol: CustomProviderProtocol | undefined,
+): LlmGatewayProtocol | undefined {
+  return protocol === "openai-completions" ? "openai-compatible" : protocol;
+}
 
 export const DEFAULT_OUTPUT_TOKEN_CAP = 32_768;
 const DEFAULT_OUTPUT_CONTEXT_RATIO = 0.25;
@@ -316,14 +324,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
     // Profile fully specifies model, baseUrl, and apiKey. An explicit profile
     // protocol overrides URL-shape heuristics when picking the wire format.
     // Explicit protocol values select the wire adapter saved with the profile.
-    const profileProtocol: LlmGatewayProtocol | undefined =
-      activeProfile.protocol === "anthropic-messages"
-        ? "anthropic-messages"
-        : activeProfile.protocol === "openai-responses"
-          ? "openai-responses"
-          : activeProfile.protocol === "openai-completions"
-            ? "openai-compatible"
-            : undefined;
+    const profileProtocol = profileProtocolToGatewayProtocol(activeProfile.protocol);
     const resolved = resolveModel(activeProfile.model, activeProfile.baseUrl, profileProtocol);
     const imagePolicy = parseImagePolicy(process.env.IMAGE_POLICY);
     const base: LlmConfig = {
@@ -583,6 +584,25 @@ export function switchLlmModel(
     return applyRelayIfMatched(clampedNext, relayRegistry);
   }
   return clampedNext;
+}
+
+/** Switch to a persisted profile while preserving its transport and request settings. */
+export function buildLlmConfigFromProfile(parent: LlmConfig, profile: ModelProfile): LlmConfig {
+  const protocol = profileProtocolToGatewayProtocol(profile.protocol);
+  const switched = switchLlmModel(parent, profile.model, {
+    baseUrl: profile.baseUrl,
+    apiKey: profile.apiKey,
+    ...(protocol ? { protocol } : {}),
+  });
+  const configured: LlmConfig = {
+    ...switched,
+    timeoutMs: profile.timeoutMs ?? switched.timeoutMs,
+    firstResponseTimeoutMs: profile.firstResponseTimeoutMs ?? switched.firstResponseTimeoutMs,
+    streamIdleTimeoutMs: profile.streamIdleTimeoutMs ?? switched.streamIdleTimeoutMs,
+  };
+  return profile.thinkingLevel !== undefined
+    ? withThinkingLevel(configured, profile.thinkingLevel)
+    : configured;
 }
 
 /**

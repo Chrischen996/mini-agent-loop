@@ -73,6 +73,7 @@ describe("spec clarification cards", () => {
     });
     assert.equal(event.title, SPEC_CLARIFICATION_TITLE);
     assert.deepEqual(event.recommended, [0]);
+    assert.equal(event.workflow, "specdev-clarification");
   });
 
   it("preserves the model's recommendation and skips recommendations for free-form questions", () => {

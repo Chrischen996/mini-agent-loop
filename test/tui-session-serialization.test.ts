@@ -15,6 +15,7 @@ import {
   toPersistedTodos,
   getResumeMessageCandidates,
   messageBoundaryForSelection,
+  pendingQuestionSnapshotFields,
 } from "../src/tui/session-serialization.ts";
 import type { AgentMessage } from "../src/types.ts";
 import { nextTodoRevision } from "../src/todo.ts";
@@ -161,6 +162,92 @@ describe("TUI session serialization", () => {
     // default, so resuming behaves exactly as before the field existed.
     const restored = restoreTuiSession({ id: "s", createdAt: 1, messages: [] }, "system");
     assert.equal(restored.todoViewMode, undefined);
+  });
+
+  it("restores a pending spec capture so an unanswered clarification can continue", () => {
+    const snapshotFields = pendingQuestionSnapshotFields({
+      question: "Which cache should be used?",
+      title: "Requirement clarification",
+      options: ["Redis", "SQLite"],
+      workflow: "specdev-clarification",
+      cursor: 1,
+      selected: [1],
+    }, { prompt: "Ship the cache layer.", kind: "spec" });
+    const restored = restoreTuiSession({
+      id: "saved-spec-clarification",
+      createdAt: 1,
+      messages: [],
+      ...snapshotFields,
+    }, "system");
+
+    assert.deepEqual(restored.planCapture, { prompt: "Ship the cache layer.", kind: "spec" });
+    assert.equal(restored.pendingQuestion?.workflow, "specdev-clarification");
+    assert.deepEqual(restored.pendingQuestion?.options, ["Redis", "SQLite"]);
+    assert.equal("cursor" in (restored.pendingQuestion ?? {}), false, "view state is rebuilt by the reducer");
+  });
+
+  it("keeps the spec capture when turn start clears the answered question", () => {
+    const fields = pendingQuestionSnapshotFields(
+      { question: "Which cache?", workflow: "specdev-clarification" },
+      { prompt: "Ship the cache layer.", kind: "spec" },
+      { clearPendingQuestion: true },
+    );
+    assert.deepEqual(fields, {
+      pendingSpecCapture: { prompt: "Ship the cache layer." },
+    });
+
+    const restored = restoreTuiSession({
+      id: "answer-turn-interrupted",
+      createdAt: 1,
+      messages: [{ role: "user", content: "<answer>Redis</answer>" }],
+      ...fields,
+    }, "system");
+    assert.equal(restored.pendingQuestion, undefined);
+    assert.deepEqual(restored.planCapture, { prompt: "Ship the cache layer.", kind: "spec" });
+  });
+
+  it("clears both the question and spec capture in a skip snapshot", () => {
+    assert.deepEqual(
+      pendingQuestionSnapshotFields(
+        { question: "Which cache?", workflow: "specdev-clarification" },
+        null,
+        { clearPendingQuestion: true },
+      ),
+      {},
+    );
+  });
+
+  it("does not restore a spec capture when none was persisted", () => {
+    const restored = restoreTuiSession({
+      id: "orphan-spec-capture",
+      createdAt: 1,
+      messages: [],
+    }, "system");
+    assert.equal(restored.pendingQuestion, undefined);
+    assert.equal(restored.planCapture, undefined);
+  });
+
+  it("recovers the clarification marker from older captures that did not persist it", () => {
+    const restored = restoreTuiSession({
+      id: "legacy-spec-clarification",
+      createdAt: 1,
+      messages: [],
+      pendingQuestion: { question: "Which cache?" },
+      pendingSpecCapture: { prompt: "Ship the cache layer." },
+    }, "system");
+
+    assert.equal(restored.pendingQuestion?.workflow, "specdev-clarification");
+  });
+
+  it("does not label ordinary pending questions as specdev clarifications", () => {
+    const restored = restoreTuiSession({
+      id: "ordinary-question",
+      createdAt: 1,
+      messages: [],
+      pendingQuestion: { question: "Which cache?" },
+    }, "system");
+
+    assert.equal(restored.pendingQuestion?.workflow, undefined);
   });
 
   it("ignores a persisted view mode that is not a known mode", () => {

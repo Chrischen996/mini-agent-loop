@@ -35,7 +35,7 @@ export type UseKeyboardHandlerDeps = {
   /** Ctrl+L: clear the visible screen, keep the native scrollback, repaint the frame. */
   clearScreen?: () => void;
   acMode: string | null;
-  state: { busy: boolean; pendingPermission?: unknown; pendingModeRequest?: unknown; pendingQuestion?: { options?: string[]; cursor: number }; phase: string; currentPlan?: { id: string } };
+  state: { busy: boolean; pendingPermission?: unknown; pendingModeRequest?: unknown; pendingQuestion?: { options?: string[]; cursor: number; workflow?: "specdev-clarification" }; phase: string; currentPlan?: { id: string } };
   feedHeight: number;
   handleAutocompleteKey: (key: import("ink").Key & { ch?: string }) => boolean;
   /** Custom-model wizard state; its choice fields (protocol, reasoning, thinking level) show a picker. */
@@ -224,7 +224,7 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     // Model question: the pure `resolveQuestionKey` mapping decides whether the
     // key becomes a decision, is swallowed by the option list, or passes to
     // the prompt (free-form questions need normal typing to reach the input).
-    if (state.pendingQuestion) {
+    if (state.pendingQuestion && !acMode) {
       const outcome = resolveQuestionKey(_ch, key, state.pendingQuestion);
       if (outcome.kind === "decision") {
         suppressInputEchoRef.current = true;

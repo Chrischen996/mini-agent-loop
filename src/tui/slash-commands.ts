@@ -106,7 +106,7 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: "plan-history", usage: "/plan-history", description: "List plan history" },
   { name: "plan-archive", usage: "/plan-archive", description: "Archive the current plan" },
   { name: "specdev", usage: "/specdev [<requirement>]", description: "Requirement workflow: clarify a spec, then a bare /specdev executes it (auto run/continue from saved state)" },
-  { name: "specdev-model", usage: "/specdev-model <model> [url] [key] [--protocol ...]", description: "Set or replace the dedicated coder model used by /specdev, then resume it" },
+  { name: "specdev-model", usage: "/specdev-model <model> [url] [key] [--protocol ...]", description: "Set or replace the dedicated coder model used by /specdev" },
   { name: "copy", usage: "/copy [last|assistant|input|tool|thinking|user|all]", description: "Copy a message or transcript to the clipboard" },
   { name: "search", usage: "/search <text>", description: "Search the in-memory transcript" },
   { name: "skill", usage: "/skill [on|off|list|clear] [name]", description: "Alias of /skills", alias: true },

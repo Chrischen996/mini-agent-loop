@@ -22,6 +22,7 @@ export function createSubagentTaskTools(registry: SubagentTaskRegistry): Tool[] 
       name: "subagent_send",
       displayName: "Send to Sub-agent",
       description: "Queue an additional instruction for a running sub-agent. It is added to the sub-agent conversation before its next model turn.",
+      capabilities: { requiresApproval: true },
       parameters: {
         type: "object",
         properties: {
@@ -103,6 +104,7 @@ export function createSubagentTaskTools(registry: SubagentTaskRegistry): Tool[] 
       name: "subagent_kill",
       displayName: "Stop Sub-agent",
       description: "Cancel one or more running sub-agent tasks owned by this session. Killed tasks do not auto-wake the parent on completion.",
+      capabilities: { executeProcess: true, destructive: true, requiresApproval: true },
       parameters: idListSchema,
       execute: async (args, signal, execution) => {
         if (signal?.aborted) return { content: "Operation aborted.", isError: true };
@@ -124,6 +126,7 @@ export function createSubagentTaskTools(registry: SubagentTaskRegistry): Tool[] 
         "Pending worktree edits are committed first (mini-agent snapshot commit). On conflict the merge is " +
         "aborted and the conflicting files are listed for manual resolution. The worktree is kept for review. " +
         "Tasks that ran without a worktree (or are still active) are reported and skipped.",
+      capabilities: { writeWorkspace: true, executeProcess: true, destructive: true, requiresApproval: true },
       parameters: idListSchema,
       execute: async (args, signal, execution) => {
         if (signal?.aborted) return { content: "Operation aborted.", isError: true };

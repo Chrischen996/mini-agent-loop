@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { imagePart, textPart } from "../src/content.ts";
 import {
   completeChat,
+  buildLlmConfigFromProfile,
   createRequestSignal,
   makeLlmConfig,
   outputTokenCapFromEnv,
@@ -442,6 +443,27 @@ describe("per-model timeout configuration", () => {
     assert.equal(switchedBack.timeoutMs, undefined);
     assert.equal(switchedBack.firstResponseTimeoutMs, undefined);
     assert.equal(switchedBack.streamIdleTimeoutMs, undefined);
+  });
+
+  it("builds role configs with saved profile protocol, thinking level, and timeouts", () => {
+    const configured = buildLlmConfigFromProfile(llm, {
+      model: "openai/gpt-5.2",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "profile-key",
+      protocol: "openai-responses",
+      thinkingLevel: "high",
+      timeoutMs: 12_000,
+      firstResponseTimeoutMs: 14_000,
+      streamIdleTimeoutMs: 16_000,
+    });
+
+    assert.equal(configured.piModel?.api, "openai-responses");
+    assert.equal(configured.piModel?.baseUrl, "https://gateway.example/v1");
+    assert.equal(configured.apiKey, "profile-key");
+    assert.equal(configured.thinkingLevel, "high");
+    assert.equal(configured.timeoutMs, 12_000);
+    assert.equal(configured.firstResponseTimeoutMs, 14_000);
+    assert.equal(configured.streamIdleTimeoutMs, 16_000);
   });
 
   it("switchLlmModel routes a Claude 中转站 through Chat Completions", () => {

@@ -63,6 +63,9 @@ describe("Web UI Tools vs CLI Tools separation", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "mini-agent-web-tools-session-"));
     try {
       const docStore = new DocumentStore(path.join(tempDir, "docs"));
+      // DocumentStore starts its root mkdir in the constructor. Settle that
+      // initialization before the test's synchronous cleanup can race it.
+      await docStore.createSession("sess-123");
       let updatedTodos: unknown = null;
 
       const baseProvider = createWebWorkspaceToolProvider({

@@ -23,7 +23,7 @@ export type ModelSelectOptions = {
    */
   forceSetup?: boolean;
   /** Run a follow-up workflow after the setup form commits. */
-  onComplete?: { kind: "specdev-coder" };
+  onComplete?: { kind: "specdev-coder" } | { kind: "specdev-coder-clarification" };
 };
 
 /**

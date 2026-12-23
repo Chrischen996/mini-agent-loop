@@ -5,6 +5,8 @@ import { withThinkingLevel } from "../think-intensity.ts";
 import { advanceTodoRevisionFloor, isTodoViewMode, nextTodoRevision, type TodoItem, type TodoViewMode } from "../todo.ts";
 import type { AgentMessage } from "../types.ts";
 import type { PersistedSession, PersistedSessionMeta } from "../session-store.ts";
+import { toPersistedQuestion, type AskUserQuestion } from "../communication/ask-user.ts";
+import type { PlanCapture } from "./requirement-commands.ts";
 import {
   findSessionByPrefix,
   formatSessionCandidates,
@@ -233,7 +235,23 @@ export type RestoredTuiSession = {
   todoRevision: number;
   /** Panel view mode saved with the session; absent for older records. */
   todoViewMode?: TodoViewMode;
+  /** Unanswered question, with specdev context reconstructed from its capture. */
+  pendingQuestion?: AskUserQuestion;
+  /** Unfinished `/specdev` clarification context; absent for older sessions. */
+  planCapture?: PlanCapture;
 };
+
+/** Keep an active spec capture durable even after its question is answered. */
+export function pendingQuestionSnapshotFields(
+  question: (AskUserQuestion & { cursor?: number; selected?: readonly number[] }) | undefined,
+  capture: PlanCapture | null,
+  options: { clearPendingQuestion?: boolean } = {},
+): Pick<PersistedSession, "pendingQuestion" | "pendingSpecCapture"> {
+  return {
+    ...(capture?.kind === "spec" ? { pendingSpecCapture: { prompt: capture.prompt } } : {}),
+    ...(!options.clearPendingQuestion && question ? { pendingQuestion: toPersistedQuestion(question) } : {}),
+  };
+}
 
 /** Rebuild the transcript and presentation state shared by all TUI entrypoints. */
 export function restoreTuiSession(
@@ -243,11 +261,23 @@ export function restoreTuiSession(
 ): RestoredTuiSession {
   const todos = fromPersistedTodos(session.todos);
   const todoRevision = session.todoVersion ?? (todos ? nextTodoRevision() : 0);
+  const pendingSpecCapture = typeof session.pendingSpecCapture?.prompt === "string"
+    ? session.pendingSpecCapture
+    : undefined;
   advanceTodoRevisionFloor(todoRevision);
   return {
     history: restoreHistory(session, systemPrompt),
     todos,
     todoRevision,
     todoViewMode: isTodoViewMode(session.todoViewMode) ? session.todoViewMode : undefined,
+    pendingQuestion: session.pendingQuestion
+      ? {
+          ...session.pendingQuestion,
+          ...(pendingSpecCapture ? { workflow: "specdev-clarification" as const } : {}),
+        }
+      : undefined,
+    planCapture: pendingSpecCapture
+      ? { prompt: pendingSpecCapture.prompt, kind: "spec" }
+      : undefined,
   };
 }

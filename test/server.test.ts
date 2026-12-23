@@ -235,6 +235,13 @@ describe("agent server", () => {
       else process.env.MINI_AGENT_PERMISSION_MODE = previous;
     }
   });
+  it("rejects the TUI-only ask mode in server configuration", () => {
+    assert.throws(
+      () => createAgentServer({ llm, tools: [], permissionMode: "ask" as never }),
+      /available only in the interactive TUI/i,
+    );
+  });
+
   it("exposes session permission mode and approval APIs", async () => {
     const app = createAgentServer({
       llm,
@@ -243,7 +250,7 @@ describe("agent server", () => {
       permissionMode: "plan",
     });
     const globalMode = await request(app).get("/api/permission-mode");
-    assert.equal(globalMode.status, 404);
+    assert.equal(globalMode.status, 404, JSON.stringify(globalMode.body));
 
     const created = await request(app).post("/api/sessions");
     const sessionId = (created.body as { id: string }).id;
@@ -268,6 +275,11 @@ describe("agent server", () => {
       .send({ mode: "approval" });
     assert.equal(removedApproval.status, 400);
     assert.match(removedApproval.body.error, /approval.*removed.*plan.*bypass/i);
+    const tuiOnlyAsk = await request(app)
+      .put(`/api/sessions/${sessionId}/permission-mode`)
+      .send({ mode: "ask" });
+    assert.equal(tuiOnlyAsk.status, 400);
+    assert.match(tuiOnlyAsk.body.error, /available only in the interactive TUI/i);
     const decision = await request(app)
       .post(`/api/sessions/${sessionId}/permissions/request-id`)
       .send({ decision: "allow" });

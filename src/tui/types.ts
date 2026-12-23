@@ -19,7 +19,7 @@ export type ModelSetupState = {
    * Post-commit action for workflows that need a dedicated role model before
    * they can continue (currently `/specdev`).
    */
-  onComplete?: { kind: "specdev-coder" };
+  onComplete?: { kind: "specdev-coder" } | { kind: "specdev-coder-clarification" };
   error?: string;
 };
 

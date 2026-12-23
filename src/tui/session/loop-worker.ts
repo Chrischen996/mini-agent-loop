@@ -69,6 +69,10 @@ async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promis
       llm: request.llm,
       tools: remoteTools(request.tools),
       signal: abortController.signal,
+      // Tool execution is delegated to the parent thread's PermissionTurnContext.
+      // This callback makes that host-owned boundary explicit to the loop;
+      // worker turns that need interactive ask mode stay in the main thread.
+      authorizeTool: async () => undefined,
       userContent: request.options.userContent,
       permissionMode: request.options.permissionMode,
       sessionPhase: request.options.sessionPhase,

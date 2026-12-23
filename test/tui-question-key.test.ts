@@ -18,6 +18,24 @@ describe("resolveQuestionKey", () => {
     assert.deepEqual(resolveQuestionKey("", { return: true }, { options: [] }), { kind: "pass" });
   });
 
+  it("passes m/M through for a free-form spec clarification", () => {
+    assert.deepEqual(
+      resolveQuestionKey("m", {}, { options: [], workflow: "specdev-clarification" }),
+      { kind: "pass" },
+    );
+    assert.deepEqual(
+      resolveQuestionKey("M", {}, { workflow: "specdev-clarification" }),
+      { kind: "pass" },
+    );
+  });
+
+  it("opens coder model setup from an option spec clarification", () => {
+    assert.deepEqual(
+      resolveQuestionKey("m", {}, { options: ["Redis", "SQLite"], workflow: "specdev-clarification" }),
+      { kind: "decision", decision: { kind: "change-coder-model" } },
+    );
+  });
+
   it("maps escape to dismiss", () => {
     assert.deepEqual(resolveQuestionKey("", { escape: true }, { options }), {
       kind: "decision",

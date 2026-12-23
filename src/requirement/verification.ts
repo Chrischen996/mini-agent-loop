@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { terminateProcessTree } from "../process-tree.ts";
+import type { PermissionMode } from "../permissions.ts";
 import type { CriterionJudgement } from "./loop.ts";
 
 /** The three required command categories. The model never names a command. */
@@ -53,7 +54,7 @@ export interface VerificationReport {
    * on their own; a `bypass` run that failed or skipped a required command
    * DOES block, regardless of what the reviewer said.
    */
-  permissionMode: "plan" | "bypass";
+  permissionMode: PermissionMode;
   /** Informational: true when the host spawned at least one command. */
   executed: boolean;
 }
@@ -73,7 +74,7 @@ export interface RunVerificationOptions {
    * a reason. This is why the host must not inherit the coder's temporary
    * `bypass`.
    */
-  permissionMode?: "plan" | "bypass";
+  permissionMode?: PermissionMode;
   signal?: AbortSignal;
   timeoutMs?: number;
   streamCapBytes?: number;
@@ -222,7 +223,9 @@ export function verificationGateBlocked(
 export async function runHostVerification(options: RunVerificationOptions): Promise<VerificationReport> {
   const { cwd } = options;
   const commands = options.commands ?? VERIFICATION_COMMANDS;
-  const planMode = options.permissionMode === "plan";
+  // Host verification is not a user-facing tool call. Do not let `ask` turn
+  // into implicit permission to spawn project commands.
+  const planMode = options.permissionMode !== "bypass";
   const timeoutMs = options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const cap = options.streamCapBytes ?? DEFAULT_STREAM_CAP;
   const execute = options.execute ?? defaultCommandExecutor();
@@ -249,7 +252,9 @@ export async function runHostVerification(options: RunVerificationOptions): Prom
       durationMs: 0,
     };
     if (planMode) {
-      result.reason = "permission mode is plan (read-only); the host ran no verification commands";
+      result.reason = options.permissionMode === "ask"
+        ? "permission mode is ask; host verification is not an approved tool call, so no commands were run"
+        : "permission mode is plan (read-only); the host ran no verification commands";
       results.push(result);
       continue;
     }
@@ -277,7 +282,12 @@ export async function runHostVerification(options: RunVerificationOptions): Prom
     executed = true;
     results.push(result);
   }
-  return { cwd, results, permissionMode: planMode ? "plan" : "bypass", executed };
+  return {
+    cwd,
+    results,
+    permissionMode: options.permissionMode ?? "plan",
+    executed,
+  };
 }
 
 /** The default, real executor: spawn a detached process group, stream it with a bounded buffer, kill on timeout/abort. */

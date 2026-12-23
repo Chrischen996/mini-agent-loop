@@ -134,4 +134,36 @@ describe("commitModelSetup applies the Effort-slider thinking level", () => {
     assert.equal(resumed, 1, "the spec workflow resumes after binding");
     assert.equal(modelChanged, 0, "the planning model is not reported as changed");
   });
+
+  it("binds a coder during clarification without resuming execution", async () => {
+    let committed: LlmConfig | undefined;
+    let coder: { role: string; config: LlmConfig } | undefined;
+    let resumed = 0;
+    let modelChanged = 0;
+    await commitModelSetup(
+      { ...SETUP, onComplete: { kind: "specdev-coder-clarification" } },
+      "sk-new",
+      {
+        llm: BASE_LLM,
+        setLlm: (llm) => { committed = llm; },
+        setModelSetup: () => {},
+        setAcMode: () => {},
+        setInput: () => {},
+        setAcIndex: () => {},
+        setProfileListState: () => {},
+        dispatch: (action) => {
+          if (action.type === "MODEL_CHANGED") modelChanged += 1;
+        },
+        historyRef: { current: [] },
+        onRoleConfigured: (role, config) => { coder = { role, config }; },
+        submitSpecdev: () => { resumed += 1; },
+      },
+    );
+
+    assert.equal(committed, undefined, "the planning model stays unchanged");
+    assert.equal(coder?.role, "coder");
+    assert.equal((coder?.config as unknown as { model: string }).model, "gpt-5.2");
+    assert.equal(resumed, 0, "clarification setup must not enter the execution flow");
+    assert.equal(modelChanged, 0, "the planning model is not reported as changed");
+  });
 });

@@ -64,7 +64,7 @@ export type SpecClarificationQuestion = {
  */
 export function decorateSpecClarificationQuestion<T extends SpecClarificationQuestion>(
   event: T,
-): T & { title: string; recommended?: number[] } {
+): T & { title: string; recommended?: number[]; workflow: "specdev-clarification" } {
   const options = event.options ?? [];
   const recommended = event.recommended?.length
     ? event.recommended
@@ -74,6 +74,7 @@ export function decorateSpecClarificationQuestion<T extends SpecClarificationQue
   return {
     ...event,
     title: SPEC_CLARIFICATION_TITLE,
+    workflow: "specdev-clarification",
     ...(recommended ? { recommended } : {}),
   };
 }

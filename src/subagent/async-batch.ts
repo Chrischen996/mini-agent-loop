@@ -207,7 +207,14 @@ export async function submitAsyncBatch(
     completion: Promise.resolve(),
   };
   jobs.set(job.id, job);
-  await persist(job);
+  try {
+    await persist(job);
+  } catch (error) {
+    // Do not leave an in-memory job that may later resume after the caller has
+    // treated submission as failed and refunded its reserved call budget.
+    jobs.delete(job.id);
+    throw error;
+  }
   if (!options.deferExecution) startJob(job, execute);
   return job.id;
 }
@@ -307,6 +314,25 @@ export async function setAsyncBatchWorkerPid(jobId: string, workerPid?: number):
   const job = jobs.get(jobId);
   if (!job) throw new Error(`Unknown subagent job: ${jobId}`);
   job.workerPid = workerPid;
+  await persist(job);
+}
+
+/** Mark work that never passed detached-worker startup as failed and terminal. */
+export async function failAsyncBatchWorker(jobId: string, message: string, ownerSessionId?: string): Promise<void> {
+  await recoverJobs();
+  const job = jobs.get(jobId);
+  if (!job || (ownerSessionId !== undefined && job.ownerSessionId !== ownerSessionId)) {
+    throw new Error(`Unknown subagent job: ${jobId}`);
+  }
+  await refreshPersistedJob(job);
+  if (isTerminal(job)) return;
+  for (const task of job.tasks) {
+    if (task.state === "pending" || task.state === "running") {
+      task.state = "error";
+      task.error = message;
+    }
+  }
+  job.workerPid = undefined;
   await persist(job);
 }
 

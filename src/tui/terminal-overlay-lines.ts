@@ -156,12 +156,24 @@ export function askUserRenderLines(question?: PendingQuestionState, width?: numb
         background: question.cursor === options.length ? "selection" : undefined,
       },
     ));
-    rows.push(panelContentLine("ask-user-hint", "↑/↓ Move  ·  Enter Answer  ·  O Other  ·  Esc Skip", "muted", { width, dim: true }));
+    rows.push(panelContentLine(
+      "ask-user-hint",
+      `↑/↓ Move  ·  Enter Answer  ·  O Other${question.workflow === "specdev-clarification" ? "  ·  M Change coder model" : ""}  ·  Esc Skip`,
+      "muted",
+      { width, dim: true },
+    ));
   } else {
     // Placeholder where the option list goes, so a free-form card reserves the
     // same ASK_USER_BASE_ROWS as the Ink panel (which shows its title row here).
     rows.push(panelContentLine("ask-user-options", "(free-form answer in the prompt)", "muted", { width, dim: true }));
-    rows.push(panelContentLine("ask-user-hint", "Type answer in prompt  ·  Enter send  ·  Esc skip", "muted", { width, dim: true }));
+    rows.push(panelContentLine(
+      "ask-user-hint",
+      question.workflow === "specdev-clarification"
+        ? "Type answer or /specdev-model <model> to switch coder  ·  Enter send  ·  Esc skip"
+        : "Type answer in prompt  ·  Enter send  ·  Esc skip",
+      "muted",
+      { width, dim: true },
+    ));
   }
   if (question.reason) {
     rows.push(panelContentLine("ask-user-reason", question.reason, "muted", { width, dim: true }));
@@ -474,7 +486,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
     return [
       {
         key: "autocomplete-model-setup-title",
-        text: setup.onComplete?.kind === "specdev-coder" ? "Configure spec coder model" : "Configure model",
+        text: setup.onComplete?.kind?.startsWith("specdev-coder") ? "Configure spec coder model" : "Configure model",
         prefix: "⚙ ",
         style: "assistant",
         tone: "running",

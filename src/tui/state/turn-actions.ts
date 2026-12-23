@@ -46,6 +46,10 @@ export function reduceUserMessage(state: TuiState, action: UserMessageAction): T
     lastStreamAt: undefined,
     spinnerMessage: undefined,
     autoContinueCount: 0,
+    // A real user turn is the answer to any pending free-form question. The
+    // option-card path clears explicitly before submitting; this covers text
+    // entered through PromptInput and keeps the old card from lingering.
+    pendingQuestion: undefined,
     // New user turns always re-pin the feed to the latest content.
     scrollOffset: 0,
   };

@@ -154,7 +154,7 @@ describe("launchBackgroundGoal", () => {
       await writeFile(fakeEntry, [
         'import { appendFileSync } from "node:fs";',
         `appendFileSync(${JSON.stringify(path.join(dir, "worker-env.log"))}, JSON.stringify({ argv: process.argv, execArgv: process.execArgv, cwd: process.cwd(), hasSend: typeof process.send }) + "\\n");`,
-        'process.once("message", () => { process.send("ready"); setTimeout(() => process.exit(0), 50); });',
+        'process.once("message", () => { process.send({ type: "ready" }); setTimeout(() => process.exit(0), 50); });',
       ].join("\n") + "\n");
       const launch = await launchBackgroundGoal({
         cwd: repo,
@@ -311,7 +311,9 @@ describe("background goal worker environment", () => {
         tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1,
       });
       const fakeEntry = path.join(dir, "fake-worker.mjs");
-      await writeFile(fakeEntry, 'process.once("message", () => process.exit(0));\n');
+      await writeFile(fakeEntry, [
+        'process.once("message", () => { process.send({ type: "ready" }); setTimeout(() => process.exit(0), 50); });',
+      ].join("\n") + "\n");
       const launch = await launchBackgroundGoal({
         cwd: repo,
         ownerSessionId: "s1",
@@ -337,8 +339,8 @@ describe("background goal concurrency", () => {
       const registry = new SubagentTaskRegistry(repo);
       const fakeEntry = path.join(dir, "fake-worker.mjs");
       await writeFile(fakeEntry, [
+        'process.once("message", () => { process.send({ type: "ready" }); });',
         'await new Promise(() => {});',
-        'process.once("message", () => process.exit(0));',
       ].join("\n") + "\n");
       const taskIds: string[] = [];
       for (const sessionId of ["s1", "s2"]) {

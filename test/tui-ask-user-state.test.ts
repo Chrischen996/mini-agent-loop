@@ -36,11 +36,13 @@ describe("question state", () => {
         question: "Which cache?",
         options: ["Redis", "SQLite"],
         recommended: [1],
+        workflow: "specdev-clarification",
       },
     });
     assert.equal(state.pendingQuestion?.title, "Requirement clarification");
     assert.equal(state.pendingQuestion?.cursor, 1);
     assert.deepEqual(state.pendingQuestion?.recommended, [1]);
+    assert.equal(state.pendingQuestion?.workflow, "specdev-clarification");
   });
 
   it("keeps a free-form question without options", () => {
@@ -50,6 +52,15 @@ describe("question state", () => {
     });
     assert.equal(state.pendingQuestion?.options, undefined);
     assert.match(state.status, /in the prompt/);
+  });
+
+  it("clears a pending question when the user's answer starts a turn", () => {
+    const state = tuiReducer(withQuestion({ options: undefined }), {
+      type: "USER_MESSAGE",
+      text: "Use Redis",
+    });
+    assert.equal(state.pendingQuestion, undefined);
+    assert.equal(state.busy, true);
   });
 
   it("moves the cursor with wrap-around", () => {

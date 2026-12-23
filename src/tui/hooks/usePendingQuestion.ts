@@ -18,6 +18,7 @@ export type QuestionDecision =
   | { kind: "select"; index: number }
   | { kind: "answer"; index?: number }
   | { kind: "other" }
+  | { kind: "change-coder-model" }
   | { kind: "dismiss" };
 
 export type UsePendingQuestionOptions = {
@@ -32,12 +33,14 @@ export type UsePendingQuestionOptions = {
    * an explicit skip must clear it; otherwise a later plain prompt could save
    * an unrelated answer as the requirement spec.
    */
-  onQuestionSkipped?: () => void;
+  onQuestionSkipped?: () => void | Promise<void>;
+  /** Open the dedicated coder model command while retaining the pending card. */
+  onChangeCoderModel?: () => void;
 };
 
 export type PendingQuestionActions = {
   /** Apply one keyboard decision against the pending question. */
-  resolveQuestion: (decision: QuestionDecision) => void;
+  resolveQuestion: (decision: QuestionDecision) => Promise<void>;
 };
 
 /**
@@ -54,7 +57,7 @@ export type PendingQuestionActions = {
  * replayed from a persisted session and the hook stays free of local mirrors.
  */
 export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQuestionActions {
-  const { stateRef, dispatch, handleSubmitRef, onQuestionSkipped } = options;
+  const { stateRef, dispatch, handleSubmitRef, onQuestionSkipped, onChangeCoderModel } = options;
 
   const submitAnswer = useCallback(
     (pending: PendingQuestionState, index: number | undefined) => {
@@ -102,7 +105,7 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
   );
 
   const resolveQuestion = useCallback(
-    (decision: QuestionDecision) => {
+    async (decision: QuestionDecision) => {
       const pending = stateRef.current.pendingQuestion;
       if (!pending) return;
       if (decision.kind === "move") {
@@ -113,9 +116,13 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
         dispatch({ type: "TOGGLE_QUESTION_OPTION", index: decision.index });
         return;
       }
+      if (decision.kind === "change-coder-model") {
+        if (pending.workflow === "specdev-clarification") onChangeCoderModel?.();
+        return;
+      }
       if (decision.kind === "dismiss") {
         dispatch({ type: "CLEAR_QUESTION" });
-        onQuestionSkipped?.();
+        await onQuestionSkipped?.();
         dispatch({
           type: "ADD_NOTICE",
           title: "Question skipped",
@@ -129,7 +136,7 @@ export function usePendingQuestion(options: UsePendingQuestionOptions): PendingQ
       }
       submitAnswer(pending, decision.index);
     },
-    [dispatch, stateRef, submitAnswer, onQuestionSkipped],
+    [dispatch, stateRef, submitAnswer, onQuestionSkipped, onChangeCoderModel],
   );
 
   return { resolveQuestion };

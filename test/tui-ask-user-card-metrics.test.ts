@@ -111,6 +111,14 @@ describe("formatAskUserOptionRow", () => {
     assert.equal(rows[0]?.text.includes("? Requirement clarification"), true);
     assert.equal(rows.find((line) => line.key === "ask-user-question")?.bold, true);
   });
+
+  it("shows the coder model command on a free-form spec clarification", () => {
+    const question = pending({ workflow: "specdev-clarification" });
+    const rows = askUserRenderLines(question, 80);
+    const hint = rows.find((line) => line.key === "ask-user-hint")?.text;
+    assert.match(hint ?? "", /\/specdev-model <model>/);
+    assert.equal(rows.length, askUserCardRows(question));
+  });
 });
 
 describe("recommended options", () => {

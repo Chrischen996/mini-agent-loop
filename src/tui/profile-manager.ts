@@ -181,7 +181,8 @@ export async function commitModelSetup(
     const newLlmConfig = options.thinkingLevel !== undefined
       ? withThinkingLevel(switched, options.thinkingLevel)
       : switched;
-    const bindsSpecdevCoder = setup.onComplete?.kind === "specdev-coder";
+    const bindsSpecdevCoder = setup.onComplete?.kind === "specdev-coder"
+      || setup.onComplete?.kind === "specdev-coder-clarification";
     if (!bindsSpecdevCoder) {
       setLlm(newLlmConfig);
       // Qualified `provider/id` reference: the picker, /context, and the
@@ -226,12 +227,15 @@ export async function commitModelSetup(
     if (bindsSpecdevCoder) {
       deps.onRoleConfigured?.("coder", newLlmConfig);
       await deps.persistSession?.(historyRef.current, llm);
+      const resumesExecution = setup.onComplete?.kind === "specdev-coder";
       dispatch({
         type: "ADD_NOTICE",
         title: "Spec coder model",
-        text: `Bound ${newLlmConfig.provider}/${newLlmConfig.model} to the coder role; resuming /specdev.`,
+        text: resumesExecution
+          ? `Bound ${newLlmConfig.provider}/${newLlmConfig.model} to the coder role; resuming /specdev.`
+          : `Bound ${newLlmConfig.provider}/${newLlmConfig.model} to the coder role; the pending clarification is ready to answer.`,
       });
-      deps.submitSpecdev?.();
+      if (resumesExecution) deps.submitSpecdev?.();
     }
   } catch (error) {
     setModelSetup({ ...setup, apiKey: apiKey.trim(), error: error instanceof Error ? error.message : String(error) });

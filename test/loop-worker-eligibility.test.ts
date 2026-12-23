@@ -24,6 +24,7 @@ test("falls back for turns with main-thread-only behavior", () => {
   assert.equal(shouldUseLoopWorker({ ...base, goalSession: true }), false);
   assert.equal(shouldUseLoopWorker({ ...base, vision: true }), false);
   assert.equal(shouldUseLoopWorker({ ...base, autoCheckpoint: true }), false);
+  assert.equal(shouldUseLoopWorker({ ...base, permissionMode: "ask" }), false);
   assert.equal(shouldUseLoopWorker({ ...base, llm: { ...llm, getApiKey: () => "dynamic" } }), false);
   assert.equal(
     shouldUseLoopWorker({ ...base, runtimeRef: { toolExecutionBroker: new ToolExecutionBroker() } }),

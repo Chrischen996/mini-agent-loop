@@ -18,6 +18,7 @@ export const TODO_EDITOR_DRAFT_HINT = "enter confirm  ·  esc cancel";
 export function permissionModeLabel(mode: PermissionMode): string {
   switch (mode) {
     case "plan": return "Plan mode";
+    case "ask": return "Ask permissions";
     case "bypass": return "Bypass permissions";
   }
 }

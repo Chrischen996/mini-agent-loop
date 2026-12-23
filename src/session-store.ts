@@ -5,223 +5,34 @@ import path from "node:path";
 import { contentAsString } from "./content.ts";
 import { isPermissionMode } from "./permissions.ts";
 import type { AgentMessage } from "./types.ts";
-import type { PermissionMode } from "./permissions.ts";
-import type { ModelThinkingLevel } from "./pi-ai/types.ts";
-import type { ThinkingMode } from "./thinking-policy.ts";
-import type { SessionPhase, ExecutionPlan } from "./plan/types.ts";
-import type { AskUserQuestion } from "./communication/ask-user.ts";
 import { isTodoViewMode } from "./todo.ts";
-import type { TodoItem, TodoStatus, TodoViewMode } from "./todo.ts";
-import type { AgentRunPolicy } from "./loop.ts";
-import type { LlmConfig } from "./llm/config.ts";
-
-export type PersistedTodoItem = {
-  id: string;
-  content: string;
-  activeForm?: string;
-  status: TodoStatus;
-  source?: TodoItem["source"];
-  error?: string;
-};
-
-export type WebRunStatus = "running" | "completed" | "paused" | "interrupted" | "failed";
-export type WebRunReason =
-  | "iteration_limit_reached"
-  /** @deprecated Use `iteration_limit_reached`; retained while old sessions are still read. */
-  | "step_limit"
-  | "budget_exhausted"
-  | "safety_cap_reached"
-  | "context_exhausted"
-  | "stalled"
-  | "waiting_user"
-  | "user_stop"
-  | "disconnected"
-  | "server_restart"
-  | "model_error"
-  | "persistence_error";
-
-export type WebRunBudgetUsage = {
-  tokensUsed?: number;
-  toolCallsUsed?: number;
-  writeCallsUsed?: number;
-  elapsedMs?: number;
-};
-
-export type WebRunState = {
-  runId: string;
-  status: WebRunStatus;
-  reason?: WebRunReason;
-  details?: string;
-  stepsUsed: number;
-  maxSteps: number;
-  budgetUsage?: WebRunBudgetUsage;
-  /** Usage across all allocations in this session, including the current allocation. */
-  cumulativeBudgetUsage?: WebRunBudgetUsage;
-  budgetPolicy?: AgentRunPolicy;
-  budgetMode?: "new" | "remaining";
-  lastFingerprint?: string;
-  checkpointRevision: number;
-  savedAt?: number;
-};
-
-type SessionCreatedEvent = {
-  type: "session_created";
-  sessionId: string;
-  createdAt: number;
-  modelId?: string;
-  thinkingLevel?: ModelThinkingLevel;
-  thinkingMode?: ThinkingMode;
-  permissionMode?: PermissionMode;
-  /** Unanswered model mode request, so a restart keeps the card answerable. */
-  pendingModeRequest?: { mode: PermissionMode; reason: string };
-  /** Unanswered model question, so a restart keeps the card answerable. */
-  pendingQuestion?: AskUserQuestion;
-  skillNames?: string[];
-  phase?: SessionPhase;
-  currentPlan?: ExecutionPlan;
-  todos?: PersistedTodoItem[];
-  todoVersion?: number;
-  /** Todo panel view mode chosen with `/tasks`; restored on resume. */
-  todoViewMode?: TodoViewMode;
-  parentSessionId?: string;
-  forkedFromMessage?: number;
-  forkedFromMessageId?: string;
-  workspaceId?: string;
-  cwd?: string;
-  origin?: ForeignSessionOrigin;
-  modelConfig?: TuiModelConfigSnapshot;
-  subagentModelConfigs?: Record<string, TuiModelConfigSnapshot>;
-  workspaceSnapshot?: { generatedAt: number; content: string };
-};
-
-type SessionSnapshotEvent = {
-  type: "session_snapshot";
-  sessionId: string;
-  createdAt: number;
-  /** Wall-clock time of the latest write; used for resume/recency ordering. */
-  lastActiveAt?: number;
-  modelId?: string;
-  thinkingLevel?: ModelThinkingLevel;
-  thinkingMode?: ThinkingMode;
-  permissionMode?: PermissionMode;
-  /** Unanswered model mode request, so a restart keeps the card answerable. */
-  pendingModeRequest?: { mode: PermissionMode; reason: string };
-  /** Unanswered model question, so a restart keeps the card answerable. */
-  pendingQuestion?: AskUserQuestion;
-  skillNames?: string[];
-  phase?: SessionPhase;
-  currentPlan?: ExecutionPlan | null;
-  messages: AgentMessage[];
-  todos?: PersistedTodoItem[];
-  todoVersion?: number;
-  /** Todo panel view mode chosen with `/tasks`; restored on resume. */
-  todoViewMode?: TodoViewMode;
-  runState?: WebRunState | null;
-  parentSessionId?: string;
-  forkedFromMessage?: number;
-  forkedFromMessageId?: string;
-  workspaceId?: string;
-  cwd?: string;
-  origin?: ForeignSessionOrigin;
-  modelConfig?: TuiModelConfigSnapshot;
-  subagentModelConfigs?: Record<string, TuiModelConfigSnapshot>;
-  workspaceSnapshot?: { generatedAt: number; content: string };
-};
-
-/**
- * Append-only delta on top of the last snapshot/delta. Only messages that
- * were appended are stored; metadata is repeated so a delta is self-describing
- * for fields like pending cards and phase.
- */
-type SessionDeltaEvent = Omit<SessionSnapshotEvent, "type" | "messages"> & {
-  type: "session_delta";
-  appendedMessages: AgentMessage[];
-};
-
-type SessionEvent = SessionCreatedEvent | SessionSnapshotEvent | SessionDeltaEvent;
-
-export type TuiModelConfigSnapshot = Omit<LlmConfig, "getApiKey" | "sessionId"> & {
-  modelId: string;
-};
-
-export type ForeignSessionOrigin = {
-  source: "claude" | "codex";
-  sourceSessionId: string;
-  sourcePath: string;
-  importedAt: number;
-};
-
-export type PersistedSession = {
-  id: string;
-  createdAt: number;
-  /** Wall-clock time of the latest snapshot write (resume/recency ordering). */
-  lastActiveAt?: number;
-  modelId?: string;
-  thinkingLevel?: ModelThinkingLevel;
-  thinkingMode?: ThinkingMode;
-  permissionMode?: PermissionMode;
-  /**
-   * A model-initiated mode request that was still awaiting the user's A/D when
-   * the snapshot was written. Persisted so a restart does not strand the
-   * transcript with a "Requested a switch" tool result and no way to answer it.
-   */
-  pendingModeRequest?: { mode: PermissionMode; reason: string };
-  /**
-   * An unanswered `ask_user` question at snapshot time. Persisted for the same
-   * reason: the transcript shows "Asked the user" and the card must survive a
-   * restart so there is a way to answer it. Only the question content is
-   * stored; the cursor/selection are view state rebuilt on restore.
-   */
-  pendingQuestion?: AskUserQuestion;
-  /** Set when a legacy approval-mode session was safely restored as plan. */
-  permissionModeMigratedFrom?: "approval";
-  /** Currently active Skill names for this session. */
-  skillNames?: string[];
-  /** Current phase of the Plan-Act workflow. */
-  phase?: SessionPhase;
-  /** Currently active execution plan. */
-  currentPlan?: ExecutionPlan;
-  /** Stable project/workspace scope used to prevent cross-project resume. */
-  workspaceId?: string;
-  /** Session-bound project cwd, equivalent to Harness SessionHeader.cwd. */
-  cwd?: string;
-  messages: AgentMessage[];
-  todos?: PersistedTodoItem[];
-  todoVersion?: number;
-  /** Todo panel view mode chosen with `/tasks`; restored on resume. */
-  todoViewMode?: TodoViewMode;
-  runState?: WebRunState | null;
-  parentSessionId?: string;
-  forkedFromMessage?: number;
-  forkedFromMessageId?: string;
-  /** Set when this session was created from a Claude Code or Codex transcript. */
-  origin?: ForeignSessionOrigin;
-  /** TUI-only model connection and role overrides. */
-  modelConfig?: TuiModelConfigSnapshot;
-  subagentModelConfigs?: Record<string, TuiModelConfigSnapshot>;
-  /** Deterministic workspace summary generated once at session start. */
-  workspaceSnapshot?: {
-    generatedAt: number;
-    content: string;
-  };
-};
-
-/**
- * The subset of a persisted session that the write path needs to decide
- * whether it may append (`createdAt`, workspace scope) and what provenance to
- * preserve. Kept free of `messages` so the events-file header cache never
- * retains a second copy of the transcript.
- */
-type SessionRecordHeader = Pick<
+import type {
+  ForeignSessionOrigin,
   PersistedSession,
-  | "id"
-  | "createdAt"
-  | "workspaceId"
-  | "origin"
-  | "parentSessionId"
-  | "forkedFromMessage"
-  | "forkedFromMessageId"
->;
+  PersistedSessionMeta,
+  PersistedTodoItem,
+  SessionDeltaEvent,
+  SessionEvent,
+  SessionRecordHeader,
+  SessionRetentionRecord,
+  SessionSnapshotEvent,
+  SessionStoreOptions,
+  WebRunState,
+} from "./session-store/types.ts";
+
+export type {
+  ForeignSessionOrigin,
+  PendingSpecCapture,
+  PersistedSession,
+  PersistedSessionMeta,
+  PersistedTodoItem,
+  SessionStoreOptions,
+  TuiModelConfigSnapshot,
+  WebRunBudgetUsage,
+  WebRunReason,
+  WebRunState,
+  WebRunStatus,
+} from "./session-store/types.ts";
 
 function sessionHeader(session: PersistedSession): SessionRecordHeader {
   return {
@@ -235,30 +46,6 @@ function sessionHeader(session: PersistedSession): SessionRecordHeader {
   };
 }
 
-/** Lightweight metadata for resume pickers (CLI `--resume`, TUI `/sessions`). */
-export type PersistedSessionMeta = {
-  id: string;
-  createdAt: number;
-  lastActiveAt: number;
-  modelId?: string;
-  /** Whether the transcript contains a user turn; optional for old meta files. */
-  hasUserMessage?: boolean;
-  messageCount: number;
-  parentSessionId?: string;
-  forkedFromMessageId?: string;
-  workspaceId?: string;
-  cwd?: string;
-  preview: string;
-};
-
-type SessionRetentionRecord = {
-  id: string;
-  createdAt: number;
-  lastActiveAt?: number;
-  /** Whether this record should consume one of the retained session slots. */
-  capacityEligible?: boolean;
-};
-
 function isSessionEvent(value: unknown): value is SessionEvent {
   if (!value || typeof value !== "object") return false;
   const event = value as Partial<SessionEvent>;
@@ -269,24 +56,6 @@ function isSessionEvent(value: unknown): value is SessionEvent {
     typeof event.sessionId === "string"
   );
 }
-
-export type SessionStoreOptions = {
-  /** Maximum number of sessions to retain. Default: 100. */
-  maxSessions?: number;
-  /** Session time-to-live in milliseconds. Default: 30 days. */
-  sessionTtlMs?: number;
-  /**
-   * Number of record events (snapshots + deltas) tolerated in `events.jsonl`
-   * before the file is rewritten to keep only the latest snapshot. Mirrors Claude Code's
-   * transcript compaction: append-only writes stay cheap, while the file does
-   * not grow without bound. Default: 20.
-   */
-  compactThreshold?: number;
-  /** Only expose sessions belonging to this workspace when set. */
-  workspaceId?: string;
-  /** Store this workspace under a readable project directory. */
-  projectPath?: string;
-};
 
 const DEFAULT_MAX_SESSIONS = 100;
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000; // 30 days
@@ -630,6 +399,7 @@ export class SessionStore {
       permissionMode: session.permissionMode,
       pendingModeRequest: session.pendingModeRequest,
       pendingQuestion: session.pendingQuestion,
+      pendingSpecCapture: session.pendingSpecCapture,
       skillNames: session.skillNames,
       phase: session.phase,
       currentPlan: session.currentPlan,
@@ -740,6 +510,7 @@ export class SessionStore {
       permissionMode: session.permissionMode,
       pendingModeRequest: session.pendingModeRequest,
       pendingQuestion: session.pendingQuestion,
+      pendingSpecCapture: session.pendingSpecCapture,
       skillNames: session.skillNames,
       phase: session.phase,
       messages: session.messages,
@@ -803,6 +574,7 @@ export class SessionStore {
       // which must clear the older pending card rather than keep it alive.
       pendingModeRequest: parsed.pendingModeRequest,
       pendingQuestion: parsed.pendingQuestion,
+      pendingSpecCapture: parsed.pendingSpecCapture,
       phase: parsed.phase ?? current?.phase,
       currentPlan: parsed.currentPlan === null ? undefined : parsed.currentPlan ?? current?.currentPlan,
       messages,
@@ -856,6 +628,7 @@ export class SessionStore {
             skillNames: parsed.skillNames,
             pendingModeRequest: parsed.pendingModeRequest,
             pendingQuestion: parsed.pendingQuestion,
+            pendingSpecCapture: parsed.pendingSpecCapture,
             phase: parsed.phase,
             currentPlan: parsed.currentPlan,
             messages: [],

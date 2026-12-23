@@ -35,8 +35,6 @@ import { useSessionSubmit } from "./hooks/useSessionSubmit.ts";
 
 import { useSessionRuntimeRefs, TUI_PERMISSION_SESSION_ID } from "./hooks/useSessionRuntimeRefs.ts";
 import { useCommandCascadeContext } from "./hooks/useCommandCascadeContext.ts";
-import { buildTuiSystemPrompt } from "./system-prompt.ts";
-import { assistantContentAsString } from "./messages-utils.ts";
 import { useSmoothScroll } from "./hooks/useSmoothScroll.ts";
 import { useSessionView } from "./hooks/useSessionView.ts";
 import { useSessionEnvironment } from "./hooks/useSessionEnvironment.ts";
@@ -58,9 +56,7 @@ import { useTodosRunCommand } from "./hooks/useTodosRunCommand.ts";
 import { buildSubagentToolsDeps, buildSpecdevSubagentToolsDeps } from "./subagent-tools-deps.ts";
 import { useAutocomplete } from "./hooks/useAutocomplete.ts";
 import { tuiReducer, createInitialState } from "./state.ts";
-import { runAgentLoop, type AgentRuntimeRef } from "../loop.ts";
-import { resolveToolProvider } from "../tools/types.ts";
-import { defaultProfiles } from "../subagent/profiles.ts";
+import type { AgentRuntimeRef } from "../loop.ts";
 import { THINKING_LEVEL_DISPLAY_LABELS } from "../pi-ai/thinking-levels.ts";
 
 import { type Tool } from "../tools/types.ts";
@@ -84,10 +80,10 @@ import { resolveTuiLayoutMode } from "./layout-mode.ts";
 import { bootProbe } from "./boot-trace.ts";
 
 import { resolveAtRefs } from "./at-refs-resolver.ts";
-import { runDirectTool } from "./direct-tool-runner.ts";
 import { addPendingImage, handlePasteImage } from "./image-handler.ts";
 import { SubagentToolsFactory } from "./subagent-tools-factory.ts";
 import { runHostVerification } from "../requirement/verification.ts";
+import { createSessionDirectToolRunner, createSpecAgentTaskRunner } from "./session/agent-execution.ts";
 
 import { useMcpFailureNotice, useMcpStatus } from "./features/mcp-status/index.ts";
 import { useCopyResolvedText } from "./features/clipboard/index.ts";
@@ -370,6 +366,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     onUnmount: disposeBgManager,
   });
 
+  // setInputSafe reads the current overlay mode through this ref. A pending
+  // spec clarification keeps its card open while a model picker/setup overlay
+  // temporarily owns the prompt input.
+  const acModeRef = useRef<AcMode>(null);
+
   const permissionSessionId = TUI_PERMISSION_SESSION_ID;
 
   // ── /tasks run /todos run --parallel runner ───────────────────────────────
@@ -437,7 +438,11 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     // An option-list question owns the keyboard (see `resolveQuestionKey`);
     // a free-form question needs the prompt for typing, so only the option
     // case blocks here, mirroring the mode-request card.
-    if (pendingPermissionRef.current || stateRef.current.pendingModeRequest || stateRef.current.pendingQuestion?.options?.length) return;
+    if (
+      pendingPermissionRef.current
+      || stateRef.current.pendingModeRequest
+      || (stateRef.current.pendingQuestion?.options?.length && !acModeRef.current)
+    ) return;
     // PromptInput ignores Ctrl/Meta chords, so do not swallow the next character.
     suppressInputEchoRef.current = false;
     setInput(sanitizeInput(value));
@@ -453,12 +458,13 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     getSessionManager,
     listSessions,
     resumeSession,
-    importForeign,
     resumeSelectedSession,
+    importForeign,
     persistSessionSnapshot,
     setWorkspaceSnapshot,
     sessionManagerRef,
     sessionSnapshotFields,
+    foregroundCommandRunningRef,
   } = useSessionPersistence({
     cwd,
     projectCwd,
@@ -468,6 +474,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     llmRef,
     historyRef,
     activeTodosRef,
+    planCaptureRef,
     localRoleLlmConfigsRef,
     skillNamesRef,
     thinkingPolicyModeRef,
@@ -557,7 +564,6 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   });
   // Read live acMode inside callbacks whose dependency arrays omit acMode (notably
   // handleSubmit). Prevents stale `null` values that skip picker-scoped behavior.
-  const acModeRef = useRef<AcMode>(acMode);
   acModeRef.current = acMode;
   // Same for the model-setup form state, which the handleSubmit form-flow
   // branches (Base URL → API key → effort) read.
@@ -596,10 +602,16 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     stateRef,
     dispatch,
     handleSubmitRef,
-    onQuestionSkipped: () => {
+    onQuestionSkipped: async () => {
       if (planCaptureRef.current?.kind === "spec") planCaptureRef.current = null;
       specdevSelectionRef.current = undefined;
+      await persistSessionSnapshot(historyRef.current, undefined, { clearPendingQuestion: true });
     },
+    // The clarification card owns the keyboard while it is visible. Open the
+    // model picker directly so the next key reaches model search; the pending
+    // question remains in state and the selection callback below tags setup as
+    // a clarification flow.
+    onChangeCoderModel: () => openModelPicker(),
   });
 
   /**
@@ -607,7 +619,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
    * focus and paste like it does for a mode request. A free-form question is
    * answered by typing, so the prompt must stay active for it.
    */
-  const questionOwnsKeyboard = Boolean(state.pendingQuestion?.options?.length);
+  const questionOwnsKeyboard = Boolean(state.pendingQuestion?.options?.length && !acMode);
 
   useEffect(() => {
     void discoverWorkspaceSkills(cwd).catch(() => { /* non-fatal */ });
@@ -792,19 +804,17 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   const getSpecdevSubagentToolsRef = useRef(getSpecdevSubagentTools);
   getSpecdevSubagentToolsRef.current = getSpecdevSubagentTools;
 
-  const runDirectToolRef = useCallback(async (toolName: string, args: Record<string, unknown>) => {
-    return runDirectTool(toolName, args, {
-      allTools: allToolsRef.current,
-      // The ordinary tool set has no sub-agent tools; the SpecDev
-      // depth-capped factory is the fallback source for `subagent`.
-      extraTools: () => getSpecdevSubagentToolsRef.current(llmRef.current),
-      permissionSessionId,
-      getPermissionManager,
-      abortSignal: abortRef.current.signal,
-      dispatch,
-      runtimeContext: { sessionId: conversationId, workspaceId: projectCwd, cwd },
-    });
-  }, [getPermissionManager, abortRef, conversationId, dispatch, cwd, projectCwd]);
+  const runDirectToolRef = useMemo(() => createSessionDirectToolRunner({
+    getAllTools: () => allToolsRef.current,
+    // The ordinary tool set has no sub-agent tools; SpecDev's depth-capped
+    // factory is the fallback source for `subagent`.
+    getExtraTools: () => getSpecdevSubagentToolsRef.current(llmRef.current),
+    permissionSessionId,
+    getPermissionManager,
+    getAbortSignal: () => abortRef.current.signal,
+    dispatch,
+    getRuntimeContext: () => ({ sessionId: conversationId, workspaceId: projectCwd, cwd }),
+  }), [allToolsRef, getPermissionManager, permissionSessionId, dispatch, conversationId, projectCwd, cwd]);
 
   // ── @file resolver ────────────────────────────────────────────────────────
 
@@ -833,7 +843,6 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
 
   // Slash-command dispatch context. Rebuilt per render so the cascade always
   // sees the live callbacks; `handleSubmit` reads it at submit time.
-  const foregroundCommandRunningRef = useRef(false);
   const specdevSelectionRef = useRef<{ useSubagents?: boolean; modelConfirmed?: boolean; planId?: string; revision?: number } | undefined>(undefined);
   const commandCascadeContext = useCommandCascadeContext({
     cwd,
@@ -881,54 +890,16 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     addPendingImageRef,
     handlePasteImageRef,
     runDirectToolRef,
-    runSpecAgentTask: async (profile, task, permissionMode) => {
-      const abortController = new AbortController();
-      const parentSignal = abortRef.current.signal;
-      const abortFromParent = () => abortController.abort(parentSignal.reason);
-      if (parentSignal.aborted) abortFromParent();
-      else parentSignal.addEventListener("abort", abortFromParent, { once: true });
-      const permissionManager = getPermissionManager();
-      const previousMode = permissionManager.getMode();
-      const requestedMode = profile === "reviewer" ? "plan" : permissionMode;
-      if (permissionManager.getMode() !== requestedMode) {
-        permissionManager.setMode(requestedMode);
-        dispatch({ type: "SET_PERMISSION_MODE", mode: requestedMode });
-      }
-      const permissionTurn = permissionManager.beginTurn(
-        permissionSessionId,
-        (request) => dispatch({ type: "LOOP_EVENT", event: { type: "permission_required", request } }),
-        abortController.signal,
-      );
-      try {
-        const profileConfig = defaultProfiles.find((item) => item.name === profile);
-        const tools = resolveToolProvider(agentToolsRef.current).filter((tool) => {
-          if (!profileConfig) return false;
-          if (!(profileConfig.allowedTools ?? []).includes(tool.name)) return false;
-          if (profile === "reviewer" && ["bash", "write", "edit", "patch", "mkdir", "copy", "move", "delete", "document_edit", "apply_edits"].includes(tool.name)) return false;
-          return true;
-        });
-        const messages = await runAgentLoop(task, {
-          llm: { ...llmRef.current, sessionId: conversationIdRef.current },
-          tools,
-          systemPrompt: buildTuiSystemPrompt(requestedMode, systemPromptContext),
-          permissionMode: requestedMode,
-          permissionTurn,
-          signal: abortController.signal,
-          maxTurns: profileConfig?.maxTurns ?? 20,
-          runtimeContext: { sessionId: conversationIdRef.current, workspaceId: projectCwd, cwd },
-          onEvent: (event) => dispatch({ type: "LOOP_EVENT", event }),
-        });
-        const last = [...messages].reverse().find((message) => message.role === "assistant");
-        return last?.role === "assistant" ? assistantContentAsString(last) : "";
-      } finally {
-        permissionTurn.close();
-        parentSignal.removeEventListener("abort", abortFromParent);
-        if (permissionManager.getMode() !== previousMode) {
-          permissionManager.setMode(previousMode);
-          dispatch({ type: "SET_PERMISSION_MODE", mode: previousMode });
-        }
-      }
-    },
+    runSpecAgentTask: createSpecAgentTaskRunner({
+      getParentSignal: () => abortRef.current.signal,
+      getPermissionManager,
+      permissionSessionId,
+      dispatch,
+      getTools: () => agentToolsRef.current,
+      getLlm: () => ({ ...llmRef.current, sessionId: conversationIdRef.current }),
+      getSystemPromptContext: () => systemPromptContext,
+      getRuntimeContext: () => ({ sessionId: conversationIdRef.current, workspaceId: projectCwd, cwd }),
+    }),
     // P1-4: the host runs the whitelisted test/typecheck/build scripts between
     // the spec coder and reviewer, so a reviewer "all passed" verdict is only
     // honoured when those commands actually passed. The cancel signal is the
@@ -1135,10 +1106,16 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     acceptFile,
     acceptSession: (index) => {
       const session = sessionCandidates[index];
-      if (session) resumeSelectedSession(session.id);
+      if (session) void resumeSelectedSession(session.id);
       clearAc();
     },
-    activateConfiguredProfile: activateConfiguredProfileRef,
+    activateConfiguredProfile: (profileName) => {
+      if (stateRef.current.pendingQuestion?.workflow === "specdev-clarification") {
+        void handleSubmitRef.current(`/model-role coder ${profileName}`);
+        return;
+      }
+      void activateConfiguredProfileRef(profileName);
+    },
     addCustomModel: startAddCustomModel,
     // Keep the sentinel on the Add custom model path even if a prompt submit
     // races with autocomplete state updates and reaches this callback as a
@@ -1148,7 +1125,12 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
         startAddCustomModel();
         return;
       }
-      selectModelRef(reference, {}, { forceSetup: true });
+      selectModelRef(reference, {}, {
+        forceSetup: true,
+        ...(stateRef.current.pendingQuestion?.workflow === "specdev-clarification"
+          ? { onComplete: { kind: "specdev-coder-clarification" as const } }
+          : {}),
+      });
     },
     getDiffFiles: () => diffFilesRef.current,
     recordHistory: (value) => inputHistoryRef.current.add(value),

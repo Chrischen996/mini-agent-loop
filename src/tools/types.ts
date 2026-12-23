@@ -46,7 +46,7 @@ export type ToolResult = {
 export type ToolExecutionOptions = {
   signal?: AbortSignal;
   /** Active permission mode for tools that make nested permission-sensitive calls. */
-  permissionMode?: "plan" | "bypass";
+  permissionMode?: "plan" | "ask" | "bypass";
   /** Session project cwd. Relative filesystem paths resolve from this directory. */
   cwd?: string;
   /** Stable conversation identity for session-owned background work. */

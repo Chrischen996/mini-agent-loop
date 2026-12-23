@@ -63,9 +63,10 @@ To run one task directly instead of opening the interactive terminal:
 mini-agent-loop-run "Summarize the project structure"
 ```
 
-The interactive terminal starts in `plan` mode. Use `Shift+Tab` to switch to
-`bypass` when you want to allow writes and other permitted actions. Provider
-credentials are still required for live model calls.
+The interactive terminal starts in `plan` mode. `Shift+Tab` cycles through
+`plan` → `ask` → `bypass`; press it twice to reach `bypass` when you want to
+allow writes and other permitted actions. Provider credentials are still
+required for live model calls.
 
 For local development:
 
@@ -926,6 +927,14 @@ Bash `timeout` value). Background completion displays the final 4 kB of
 output in the TUI and sends an unconsumed completion result to the agent; a
 task already being awaited by a tool does not trigger a duplicate agent turn.
 
+HTTP orchestration jobs use a separate `/api/sessions/:id/jobs` and `/api/jobs`
+API. The server keeps up to 500 completed, failed, or cancelled job records for
+30 days by default and removes expired or excess terminal records from memory
+and disk; queued and active jobs are preserved. Configure these limits with
+`createAgentServer({ jobRetention: { maxTerminalJobs, maxTerminalAgeMs } })`.
+This policy is independent of `.subagent-tasks/` archival and background-task
+logs.
+
 Sub-agent calls in TUI, the CLI, and persistent server sessions start in the background
 by default and return a `sub_...` task ID. CLI tasks run in detached worker
 processes, so they continue after the one-shot parent command exits. Use
@@ -1179,11 +1188,16 @@ the local `/model` selector. Permission modes are cycled with `Shift+Tab`:
 | Mode | Executes tools? | Asks user? | Typical use |
 | --- | --- | --- | --- |
 | `plan` (default) | Local read-only only; writes/dangerous shell/MCP hard-denied | No approval path | Risk analysis / planning |
+| `ask` (TUI only) | Safe-risk calls auto-allow; medium/high-risk calls execute after approval | Only medium/high-risk calls, once each | Interactive execution with risk-based review |
 | `bypass` | Yes, including MCP | Never | Trusted local runs / CI |
 
 The former `approval` permission mode was removed. It must not be silently
 mapped to `bypass`; use `plan` for safe analysis or the plan workflow for
-reviewing a complete plan before execution.
+reviewing a complete plan before execution. In TUI-only `ask` mode, safe-risk
+calls (such as read-only tools) run without a prompt; medium/high-risk calls
+require a fresh approval bound to that exact call. Approvals are discarded when
+the call is allowed, denied, cancelled, or invalidated. CLI and HTTP reject
+`ask` rather than waiting for an unavailable UI.
 
 In plan mode the agent can call `request_permission_mode` instead of only asking
 in prose. That opens a `⇄ Mode switch requested` card: `A` switches the session
@@ -1350,7 +1364,11 @@ text after `/specdev` is treated as the requirement. The old `/spec`,
    capture is tagged `kind: "spec"` and survives question turns, so answering
    a card continues the same clarification instead of requiring the requirement
    to be retyped. If the model answers in prose with no acceptance criteria,
-   nothing is saved and the notice explains what a spec still needs.
+   nothing is saved and the notice explains what a spec still needs. On a
+   clarification card with choices, press `M` to configure the dedicated coder
+   model. For free-form clarifications, type `/specdev-model <provider/model>`
+   in the prompt. The card stays pending, and answering it continues with the
+   planning model.
 2. **Bare `/specdev`** first asks whether to run directly with the current session
    model or to use coder and reviewer subagents; cancelling or dismissing the card
    starts nothing. When subagents are selected, a second card asks for a saved

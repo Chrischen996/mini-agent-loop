@@ -31,7 +31,8 @@ async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T>): 
   try {
     return await fn(dir);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // Recursive Git fixture teardown can transiently report ENOTEMPTY on macOS.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
 

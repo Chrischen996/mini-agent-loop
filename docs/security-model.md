@@ -7,13 +7,15 @@ same runtime; operators need a single place that states the defaults.
 
 ## 1. Permission modes
 
-Sessions run in two permission modes (`src/permissions.ts`). All entry points
-(CLI, TUI, HTTP) default to **`plan`** unless `MINI_AGENT_PERMISSION_MODE` or an
-explicit option overrides it.
+The permission manager supports three modes (`src/permissions.ts`). All entry
+points (CLI, TUI, HTTP) default to **`plan`** unless an explicit supported mode
+is selected. `ask` is enabled only by the interactive Ink TUI; CLI and HTTP
+reject it and cannot wait for a UI decision.
 
 | Mode | Intent | Behavior |
 |---|---|---|
 | `plan` | Analysis only (default) | Read-only tools run freely. Writes, `validate_workspace`, dangerous shell, and **every** MCP tool are blocked as high risk. |
+| `ask` | Interactive TUI execution | Safe-risk calls auto-allow. Medium/high-risk calls wait for one fresh approval bound to that exact call; network/external-data tools (including GitHub repository open and DeepWiki explain) and unknown extension tools require approval. No approval is remembered or reused. Deny, cancel, abort, session close, mode change, and stale request all fail closed. |
 | `bypass` | Trusted automation | Every tool auto-allows. Path sandboxing inside the tools still applies; user approval does not. |
 
 The former `approval` permission mode was removed. New `approval` values are
@@ -25,9 +27,12 @@ Changing the mode mid-turn aborts the in-flight turn with
 `PermissionModeChangedError` (an `AbortError` subclass), so a turn can never
 straddle two policies.
 
-Mode is inspected and changed over HTTP with
-`GET|PUT /api/sessions/:id/permission-mode`, and pending requests are resolved
-with `POST /api/sessions/:id/permissions/:requestId`.
+`plan` and `bypass` are inspected and changed over HTTP with
+`GET|PUT /api/sessions/:id/permission-mode`. The HTTP mode endpoint rejects
+`ask`; the per-tool `ask` card and its A/D/Enter/Esc decisions are TUI-only.
+An approval is not persisted and cannot outlive its exact tool call. Press `V`
+on the TUI permission card to inspect the full JSON arguments; use the arrow or
+Page Up/Page Down keys to scroll before allowing a call.
 
 ### 1.1 Model-initiated mode requests
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm as removeFs } from "node:fs/promises";
+import { mkdir, mkdtemp, rm as removeFs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -52,6 +52,74 @@ describe("orchestration server APIs", () => {
       assert.equal(status, "completed");
       const session = await request(app).get(`/api/sessions/${sessionId}`);
       assert.equal(session.body.busy, false);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("applies configured retention to completed HTTP jobs", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "orchestration-server-retention-"));
+    try {
+      const app = createAgentServer({
+        llm,
+        dataDir,
+        permissionMode: "bypass",
+        jobRetention: { maxTerminalJobs: 0 },
+        tools: [],
+        chat: async () => ({ role: "assistant", content: "retained only while active" }),
+      });
+      const created = await request(app).post("/api/sessions");
+      const sessionId = (created.body as { id: string }).id;
+      const started = await request(app).post(`/api/sessions/${sessionId}/jobs`).send({ prompt: "run and prune" });
+      assert.equal(started.status, 202);
+      const jobId = (started.body as { job: { id: string } }).job.id;
+
+      let statusCode = 200;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const current = await request(app).get(`/api/jobs/${jobId}`);
+        statusCode = current.status;
+        if (statusCode === 404) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(statusCode, 404);
+      const jobs = await request(app).get(`/api/sessions/${sessionId}/jobs`);
+      assert.deepEqual(jobs.body.jobs, []);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps job routes available when persisted history contains a corrupt record", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "orchestration-server-corrupt-job-"));
+    const privateMarker = "private prompt excerpt";
+    try {
+      const jobsDir = path.join(dataDir, "jobs");
+      await mkdir(jobsDir, { recursive: true });
+      await writeFile(path.join(jobsDir, "broken.json"), `{ "task": "${privateMarker}", !!! }`, "utf8");
+      await writeFile(path.join(jobsDir, "restored-job.json"), JSON.stringify({
+        id: "restored-job",
+        sessionId: "session",
+        kind: "agent_turn",
+        task: "valid restored task",
+        status: "queued",
+        createdAt: 1,
+        updatedAt: 1,
+        events: [{ type: "queued", at: 1 }],
+      }), "utf8");
+      const app = createAgentServer({
+        llm,
+        dataDir,
+        permissionMode: "bypass",
+        tools: [],
+        chat: async () => ({ role: "assistant", content: "unused" }),
+      });
+
+      const restored = await request(app).get("/api/jobs/restored-job");
+      assert.equal(restored.status, 200);
+      assert.equal(restored.body.job.id, "restored-job");
+      const missing = await request(app).get("/api/jobs/broken");
+      assert.equal(missing.status, 404);
+      assert.equal(missing.text.includes(privateMarker), false);
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }
@@ -118,14 +186,16 @@ describe("orchestration server APIs", () => {
       const jobId = (started.body as { job: { id: string } }).job.id;
       let job: { status: string; workOrder?: unknown; reviewReport?: { decision: string } } | undefined;
       // Evidence collection runs a real typecheck. Under the full suite it can
-      // exceed five seconds, so bound the wait by a workflow-sized deadline.
-      for (let attempt = 0; attempt < 3000; attempt += 1) {
+      // exceed the focused-test duration under suite contention. Keep the wait
+      // below node:test's 120-second default while allowing a full typecheck.
+      const deadline = Date.now() + 90_000;
+      while (Date.now() < deadline) {
         const current = await request(app).get(`/api/jobs/${jobId}`);
         job = (current.body as { job: typeof job }).job;
         if (job?.status === "completed" || job?.status === "failed") break;
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      assert.equal(job?.status, "completed");
+      assert.equal(job?.status, "completed", `planner job did not complete: ${JSON.stringify(job)}`);
       assert.ok(job?.workOrder);
       assert.equal(job?.reviewReport?.decision, "pass");
     } finally {

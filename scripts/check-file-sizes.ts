@@ -40,8 +40,10 @@ function argValue(name: string, fallback: string): string {
 }
 
 function gitListFiles(root: string): string[] {
-  // Use git to enumerate tracked files so untracked noise (dist/, coverage/) is skipped.
-  const out = execSync(`git ls-files -- '${root}'`, {
+  // Include tracked and new non-ignored source files. Ignored build/test
+  // artifacts (dist/, coverage/) stay out, while freshly extracted modules
+  // are checked before they have been staged.
+  const out = execSync(`git ls-files --cached --others --exclude-standard -- '${root}'`, {
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
   });

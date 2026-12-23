@@ -13,6 +13,16 @@ export type JobRunnerContext = {
   emit(type: string, message?: string, data?: Record<string, unknown>): Promise<void>;
 };
 
+export type JobRetentionOptions = {
+  /** Maximum number of completed, failed, or cancelled jobs to keep. */
+  maxTerminalJobs?: number;
+  /** Maximum age of terminal jobs in milliseconds. */
+  maxTerminalAgeMs?: number;
+};
+
+const DEFAULT_MAX_TERMINAL_JOBS = 500;
+const DEFAULT_MAX_TERMINAL_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
+
 type ActiveJob = {
   abort: AbortController;
   pauseGate: PauseGate;
@@ -23,8 +33,20 @@ export class JobManager {
   private readonly active = new Map<string, ActiveJob>();
   private readonly mutations = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(job: OrchestrationJob) => void>();
+  private readonly retention: Required<JobRetentionOptions>;
 
-  constructor(private readonly store: JobStore) {}
+  constructor(private readonly store: JobStore, retention: JobRetentionOptions = {}) {
+    this.retention = {
+      maxTerminalJobs: retention.maxTerminalJobs ?? DEFAULT_MAX_TERMINAL_JOBS,
+      maxTerminalAgeMs: retention.maxTerminalAgeMs ?? DEFAULT_MAX_TERMINAL_AGE_MS,
+    };
+    if (!Number.isInteger(this.retention.maxTerminalJobs) || this.retention.maxTerminalJobs < 0) {
+      throw new RangeError("Job retention maxTerminalJobs must be a non-negative integer");
+    }
+    if (!Number.isFinite(this.retention.maxTerminalAgeMs) || this.retention.maxTerminalAgeMs < 0) {
+      throw new RangeError("Job retention maxTerminalAgeMs must be a non-negative finite number");
+    }
+  }
 
   async restore(): Promise<void> {
     for (const job of await this.store.list()) {
@@ -38,6 +60,7 @@ export class JobManager {
       }
       this.jobs.set(job.id, job);
     }
+    await this.pruneTerminalJobs();
   }
 
   onChange(listener: (job: OrchestrationJob) => void): () => void {
@@ -112,7 +135,10 @@ export class JobManager {
     const job = this.require(id);
     const active = this.active.get(id);
     if (!active) {
-      if (job.status === "queued") await this.update(job, "cancelled", "cancelled before start");
+      if (job.status === "queued") {
+        await this.update(job, "cancelled", "cancelled before start");
+        await this.pruneTerminalJobs();
+      }
       return job;
     }
     active.abort.abort(new Error("Job cancelled by user"));
@@ -124,13 +150,21 @@ export class JobManager {
   }
 
   async retry(id: string): Promise<OrchestrationJob> {
-    const job = this.require(id);
-    assertJobTransition(job.status, "queued");
-    job.error = undefined;
-    job.result = undefined;
-    job.completedAt = undefined;
-    await this.update(job, "queued", "queued for retry");
-    return job;
+    let retried: OrchestrationJob | undefined;
+    await this.enqueueMutation(id, async () => {
+      const job = this.jobs.get(id);
+      if (!job) throw new Error(`Orchestration job not found: ${id}`);
+      assertJobTransition(job.status, "queued");
+      job.error = undefined;
+      job.result = undefined;
+      job.completedAt = undefined;
+      job.status = "queued";
+      job.updatedAt = Date.now();
+      await this.appendEventUnsafe(job, { type: "queued", at: job.updatedAt, message: "queued for retry" });
+      retried = job;
+    });
+    if (!retried) throw new Error(`Orchestration job not found: ${id}`);
+    return retried;
   }
 
   private async run(job: OrchestrationJob, active: ActiveJob, runner: JobRunner): Promise<void> {
@@ -156,6 +190,45 @@ export class JobManager {
       }
     } finally {
       this.active.delete(job.id);
+      // A temporary retention-store failure should not turn a successful run into an
+      // unhandled rejection. A later restore or terminal transition can retry pruning.
+      await this.pruneTerminalJobs().catch(() => undefined);
+    }
+  }
+
+  private async pruneTerminalJobs(): Promise<void> {
+    const now = Date.now();
+    const terminalJobs = [...this.jobs.values()].filter((job) =>
+      !this.active.has(job.id) && ["completed", "failed", "cancelled"].includes(job.status),
+    );
+    const cutoff = now - this.retention.maxTerminalAgeMs;
+    const expired = terminalJobs.filter((job) => (job.completedAt ?? job.updatedAt) < cutoff);
+    const recent = terminalJobs
+      .filter((job) => (job.completedAt ?? job.updatedAt) >= cutoff)
+      .sort((a, b) => {
+        const ageOrder = (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt);
+        return ageOrder || b.createdAt - a.createdAt || b.id.localeCompare(a.id);
+      });
+    const toRemove = new Set([
+      ...expired.map((job) => job.id),
+      ...recent.slice(this.retention.maxTerminalJobs).map((job) => job.id),
+    ]);
+
+    for (const id of toRemove) {
+      await this.enqueueMutation(id, async () => {
+        const candidate = terminalJobs.find((job) => job.id === id);
+        const job = this.jobs.get(id);
+        if (
+          !candidate
+          || job !== candidate
+          || this.active.has(id)
+          || !["completed", "failed", "cancelled"].includes(job.status)
+        ) return;
+        await this.store.remove(id);
+        if (this.jobs.get(id) === candidate && ["completed", "failed", "cancelled"].includes(candidate.status)) {
+          this.jobs.delete(id);
+        }
+      });
     }
   }
 

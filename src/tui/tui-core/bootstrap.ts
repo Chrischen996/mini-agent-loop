@@ -4,7 +4,7 @@
 // The shipped Ink TUI and this module both depend on the shared Agent Core.
 
 import type { LlmConfig } from "../../llm/index.ts";
-import { switchLlmModel } from "../../llm/index.ts";
+import { buildLlmConfigFromProfile } from "../../llm/index.ts";
 import {
   loadProfileStoreSync,
   resolveSubagentRoleLlmConfigs,
@@ -275,10 +275,7 @@ export function buildRoleLlmConfigs(parentLlm: LlmConfig): Record<string, LlmCon
   const result: Record<string, LlmConfig> = {};
   for (const [role, profile] of Object.entries(roleProfiles)) {
     try {
-      result[role] = switchLlmModel(parentLlm, profile.model, {
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-      });
+      result[role] = buildLlmConfigFromProfile(parentLlm, profile);
     } catch {
       // profile invalid → skip, subagent falls back to parent model
     }

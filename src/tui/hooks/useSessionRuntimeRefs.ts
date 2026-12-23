@@ -102,7 +102,7 @@ export function useSessionRuntimeRefs(options: UseSessionRuntimeRefsOptions): Se
 
   const getPermissionManager = useCallback(() => {
     return permissionManagerRef.current
-      ?? (permissionManagerRef.current = new PermissionManager("plan"));
+      ?? (permissionManagerRef.current = new PermissionManager("plan", { allowAsk: true }));
   }, []);
 
   // Re-sync refs each render (kept out of effects so callbacks that run during
@@ -121,6 +121,7 @@ export function useSessionRuntimeRefs(options: UseSessionRuntimeRefsOptions): Se
   // Node event loop alive after the UI has gone away.
   useEffect(() => () => {
     abortControllerRef.current.abort("session_unmounted");
+    permissionManagerRef.current?.rejectSession(TUI_PERMISSION_SESSION_ID);
     streamBufferRef.current?.dispose();
     onUnmountRef.current?.();
   }, []);

@@ -34,7 +34,7 @@ export type QuestionKeyOutcome =
 export function resolveQuestionKey(
   ch: string,
   key: Key,
-  pending: { options?: string[] } | undefined,
+  pending: { options?: string[]; workflow?: "specdev-clarification" } | undefined,
 ): QuestionKeyOutcome {
   if (!pending) return { kind: "pass" };
   const options = pending.options ?? [];
@@ -43,6 +43,12 @@ export function resolveQuestionKey(
     return key.escape
       ? { kind: "decision", decision: { kind: "dismiss" } }
       : { kind: "pass" };
+  }
+
+  // Option cards own the keyboard, so M can safely be a SpecDev shortcut
+  // there. Free-form answers must pass every text character through.
+  if ((ch === "m" || ch === "M") && pending.workflow === "specdev-clarification") {
+    return { kind: "decision", decision: { kind: "change-coder-model" } };
   }
 
   if (key.escape) return { kind: "decision", decision: { kind: "dismiss" } };

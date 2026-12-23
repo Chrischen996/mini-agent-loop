@@ -13,6 +13,7 @@ import { PermissionManager } from "../src/permissions.ts";
 import { validateToolArgs } from "../src/validate.ts";
 import { runAgentLoop, type AgentRuntimeRef } from "../src/loop.ts";
 import { ToolExecutionBroker } from "../src/runtime/tool-execution-broker.ts";
+import { acquireGlobalSlot, releaseGlobalSlot } from "../src/subagent/batch-tool.ts";
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -701,6 +702,7 @@ describe("createSubagentTool", () => {
       const tool = createSubagentTool({
         parentLlm: dummyLlm,
         parentTools: [createEchoTool()],
+        authorizeTool: async () => {},
         toolExecutionBroker: broker,
         runtimeContext: {
           taskId: "task-1",
@@ -746,6 +748,7 @@ describe("createSubagentTool", () => {
       await runAgentLoop("second parent turn", {
         llm: dummyLlm,
         tools: [createEchoTool()],
+        authorizeTool: async () => {},
         runtimeRef: parentRuntime,
         toolExecutionBroker: secondBroker,
         chat: createToolThenAnswerChat("echo", { message: "second" }, "second"),
@@ -1704,6 +1707,10 @@ describe("createSubagentTool", () => {
               calls += count;
               return calls;
             },
+            releaseCalls: async (count) => {
+              calls = Math.max(0, calls - count);
+              return calls;
+            },
           },
         },
       };
@@ -1987,6 +1994,28 @@ describe("createSubagentTool", () => {
   // ── Batch tool concurrency ────────────────────────────────────────────────
 
   describe("batch concurrency", () => {
+    it("hands a released global slot directly to its queued waiter", async () => {
+      await acquireGlobalSlot(1);
+      const firstWaiter = acquireGlobalSlot(1);
+      const ownerRelease = Promise.resolve().then(() => releaseGlobalSlot());
+      let lateWaiterAcquired = false;
+      const lateWaiter = Promise.resolve().then(async () => {
+        await acquireGlobalSlot(1);
+        lateWaiterAcquired = true;
+      });
+
+      try {
+        await Promise.all([ownerRelease, firstWaiter]);
+        assert.equal(lateWaiterAcquired, false, "a new caller must not steal the handed-off slot");
+        releaseGlobalSlot();
+        await lateWaiter;
+        assert.equal(lateWaiterAcquired, true);
+      } finally {
+        releaseGlobalSlot();
+        releaseGlobalSlot();
+      }
+    });
+
     it("runs async DAG tasks after dependencies and exposes status/results", async () => {
       const { readAsyncBatch } = await import("../src/subagent/async-batch.ts");
       const order: string[] = [];
@@ -2037,6 +2066,34 @@ describe("createSubagentTool", () => {
       assert.match(executed[0]!, /^one:sub_[a-f0-9-]{36}:/);
       assert.match(executed[1]!, /^two:sub_[a-f0-9-]{36}:Dependency one result:\none result$/);
       assert.match(await readAsyncBatch(jobId, false, "batch-session"), /"status": "completed"/);
+    });
+
+    it("rejects a batch worker with the wrong owner before resuming any tasks", async () => {
+      const { readAsyncBatch, submitAsyncBatch } = await import("../src/subagent/async-batch.ts");
+      let executed = false;
+      let startedChat = false;
+      const jobId = await submitAsyncBatch([
+        { label: "private", task: "must not run" },
+      ], async () => {
+        executed = true;
+        return { content: "unexpected" };
+      }, 1, undefined, { deferExecution: true, ownerSessionId: "owner-a" });
+      const tool = createSubagentBatchTool({
+        parentLlm: dummyLlm,
+        parentTools: [],
+        batchWorkerJobId: jobId,
+        chat: async () => {
+          startedChat = true;
+          return { role: "assistant", content: "unexpected" };
+        },
+      });
+
+      const result = await tool.execute({ mode: "async", action: "wait", jobId }, undefined, { sessionId: "owner-b" });
+
+      assert.equal(result.isError, true);
+      assert.equal(executed, false);
+      assert.equal(startedChat, false);
+      assert.match(await readAsyncBatch(jobId, false, "owner-a"), /"status": "running"/);
     });
 
     it("rejects cyclic async DAGs", async () => {
@@ -2271,6 +2328,20 @@ describe("createSubagentTool", () => {
         2000,
       );
       assert.deepEqual(allocated, [500, 750, 750]);
+    });
+
+    it("caps multiple explicit priority budgets to the remaining total", () => {
+      const allocated = allocateBatchTokenBudgets(
+        [
+          { label: "first", task: "first", tokenBudget: 80 },
+          { label: "second", task: "second", tokenBudget: 80 },
+          { label: "shared", task: "shared" },
+        ],
+        { strategy: "priority" },
+        100,
+      );
+      assert.deepEqual(allocated, [80, 20, 0]);
+      assert.ok(allocated.reduce((sum, budget) => sum + (budget ?? 0), 0) <= 100);
     });
 
     it("allocateBatchTokenBudgets applies perTaskLimit ceiling", () => {

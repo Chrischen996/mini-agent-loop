@@ -6,10 +6,6 @@
       "lines": 2074
     },
     {
-      "path": "src/subagent/tool.ts",
-      "lines": 1714
-    },
-    {
       "path": "src/loop.ts",
       "lines": 1652
     },
@@ -23,7 +19,7 @@
     },
     {
       "path": "src/cli.ts",
-      "lines": 1348
+      "lines": 1322
     },
     {
       "path": "src/pi-ai/api/anthropic-messages.ts",
@@ -32,6 +28,15 @@
     {
       "path": "src/pi-ai/api/openai-completions.ts",
       "lines": 1214
+    },
+    {
+      "path": "src/subagent/tool.ts",
+      "lines": 1203
+    },
+    {
+      "path": "src/tui/AgentSessionApp.tsx",
+      "lines": 1169,
+      "note": "Session composition root; command, view, input, persistence, and agent-execution behavior are delegated to focused hooks and session modules. Keep this file limited to wiring and state ownership."
     },
     {
       "path": "src/pi-ai/api/bedrock-converse-stream.ts",

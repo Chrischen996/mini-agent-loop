@@ -133,6 +133,11 @@ describe("parseCliArgs", () => {
     assert.throws(() => parseCliArgs(["--mode", "auto", "do something"]), /Invalid mode/);
   });
 
+  it("rejects the TUI-only ask mode", () => {
+    assert.throws(() => parseCliArgs(["--mode=ask", "do something"]), /available only in the interactive TUI/i);
+    assert.throws(() => parseCliArgs(["--mode", "ask", "do something"]), /available only in the interactive TUI/i);
+  });
+
   it("explains how to migrate the removed approval mode", () => {
     assert.throws(() => parseCliArgs(["--mode=approval", "do something"]), /approval.*removed.*plan.*bypass/i);
     assert.throws(() => parseCliArgs(["--mode", "approval", "do something"]), /approval.*removed.*plan.*bypass/i);

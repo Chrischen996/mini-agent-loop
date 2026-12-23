@@ -9,11 +9,14 @@
 
 import { SubagentTaskRegistry, type SubagentTaskRecord } from "../subagent/task-registry.ts";
 import { waitForDetachedWorkerStart } from "../subagent/worker-host.ts";
-import type { ParsedCliArgs, CliSubagentWorkerOptions } from "../cli.ts";
+import type { ParsedCliArgs } from "../cli.ts";
+import {
+  SUBAGENT_BATCH_WORKER_JOB_ENV,
+  SUBAGENT_WORKER_OWNER_ENV,
+  SUBAGENT_WORKER_TASK_ENV,
+  type CliSubagentWorkerRuntimeOptions,
+} from "./subagent-worker.ts";
 
-const SUBAGENT_WORKER_TASK_ENV = "MINI_AGENT_SUBAGENT_WORKER_TASK_ID";
-const SUBAGENT_WORKER_OWNER_ENV = "MINI_AGENT_SUBAGENT_WORKER_OWNER_SESSION_ID";
-const SUBAGENT_BATCH_WORKER_JOB_ENV = "MINI_AGENT_SUBAGENT_BATCH_WORKER_JOB_ID";
 const GOAL_WORKER_REGISTRY_ROOT_ENV = "MINI_AGENT_GOAL_WORKER_REGISTRY_ROOT";
 
 /**
@@ -58,7 +61,7 @@ export async function initCliWorkerContext(): Promise<{
  * parsed args unchanged when this is not a worker invocation.
  */
 export function applyCliWorkerOptions(
-  workerOptions: CliSubagentWorkerOptions | undefined,
+  workerOptions: CliSubagentWorkerRuntimeOptions | undefined,
   parsed: ParsedCliArgs,
   isWorker: boolean,
 ): ParsedCliArgs {

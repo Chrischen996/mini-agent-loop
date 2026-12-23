@@ -7,9 +7,10 @@
 import type { ToolName } from "../tools/index.ts";
 import type { ForeignSessionSource } from "../foreign-session.ts";
 import {
-  isPermissionMode,
+  askPermissionModeMessage,
+  isHeadlessPermissionMode,
   removedApprovalModeMessage,
-  type PermissionMode,
+  type HeadlessPermissionMode,
 } from "../permissions.ts";
 import { parseMcpAllowlist } from "../mcp/approval.ts";
 
@@ -21,7 +22,7 @@ export type ParsedCliArgs = {
   allowMcpTools: boolean;
   /** serverId or serverId/toolName entries from repeated --allow-mcp flags. */
   mcpAllowlist: string[];
-  mode: PermissionMode;
+  mode: HeadlessPermissionMode;
   modeExplicit: boolean;
   planOnly: boolean;
   planExecute: boolean;
@@ -59,7 +60,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   let excludeTools: ToolName[] | undefined;
   let allowMcpTools = false;
   const mcpAllowlist: string[] = [];
-  let mode: PermissionMode = "plan";
+  let mode: HeadlessPermissionMode = "plan";
   let modeExplicit = false;
   let planOnly = false;
   let planExecute = false;
@@ -290,10 +291,12 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       if (!next || next.startsWith("--")) {
         throw new Error("--mode requires an argument: plan or bypass");
       }
-      if (!isPermissionMode(next)) {
+      if (!isHeadlessPermissionMode(next)) {
         throw new Error(next === "approval"
           ? removedApprovalModeMessage("Permission mode 'approval'")
-          : "Invalid mode: use 'plan' or 'bypass'");
+          : next === "ask"
+            ? askPermissionModeMessage()
+            : "Invalid mode: use 'plan' or 'bypass'");
       }
       mode = next;
       modeExplicit = true;
@@ -302,10 +305,12 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
     if (arg.startsWith("--mode=")) {
       const value = arg.slice("--mode=".length);
-      if (!isPermissionMode(value)) {
+      if (!isHeadlessPermissionMode(value)) {
         throw new Error(value === "approval"
           ? removedApprovalModeMessage("Permission mode 'approval'")
-          : "Invalid mode: use 'plan' or 'bypass'");
+          : value === "ask"
+            ? askPermissionModeMessage()
+            : "Invalid mode: use 'plan' or 'bypass'");
       }
       mode = value;
       modeExplicit = true;
@@ -371,7 +376,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 
 export function parseCliWorkerArgs(
   argv: string[],
-  worker: { taskId?: string; batchJobId?: string; ownerSessionId?: string; mode?: PermissionMode; goalWorker?: boolean },
+  worker: { taskId?: string; batchJobId?: string; ownerSessionId?: string; mode?: HeadlessPermissionMode; goalWorker?: boolean },
 ): ParsedCliArgs {
   if (!worker.taskId && !worker.batchJobId) return parseCliArgs(argv);
   if (!worker.ownerSessionId) throw new Error("Detached worker has no owning session ID.");

@@ -16,6 +16,7 @@ import {
   listForeignSessions,
 } from "../../foreign-session.ts";
 import type { PersistedSession } from "../../session-store.ts";
+import type { PlanCapture } from "../requirement-commands.ts";
 import type { LlmConfig } from "../../llm/index.ts";
 import type { PermissionManager } from "../../permissions.ts";
 import type { AgentMessage } from "../../types.ts";
@@ -38,6 +39,7 @@ export type SessionRestoreDeps = {
   llmRef: MutableRefObject<LlmConfig>;
   historyRef: MutableRefObject<AgentMessage[]>;
   activeTodosRef: MutableRefObject<TuiState["todoItems"]>;
+  planCaptureRef: MutableRefObject<PlanCapture | null>;
   localRoleLlmConfigsRef: MutableRefObject<Record<string, LlmConfig>>;
   skillNamesRef: MutableRefObject<string[]>;
   thinkingPolicyModeRef: MutableRefObject<ReturnType<typeof loadThinkingModeFromEnv>>;
@@ -76,6 +78,7 @@ export async function resumeSessionInTui(
     llmRef,
     historyRef,
     activeTodosRef,
+    planCaptureRef,
     localRoleLlmConfigsRef,
     skillNamesRef,
     thinkingPolicyModeRef,
@@ -138,6 +141,7 @@ export async function resumeSessionInTui(
     setWorkspaceSnapshot(session.workspaceSnapshot);
     historyRef.current = restored.history;
     activeTodosRef.current = restored.todos;
+    planCaptureRef.current = restored.planCapture ?? null;
     thinkingPolicyModeRef.current = session.thinkingMode ?? loadThinkingModeFromEnv();
     sessionProvenanceRef.current = {
       parentSessionId: session.parentSessionId,
@@ -166,7 +170,7 @@ export async function resumeSessionInTui(
       todoRevision: restored.todoRevision,
       ...(restored.todoViewMode ? { todoViewMode: restored.todoViewMode } : {}),
       ...(session.pendingModeRequest ? { pendingModeRequest: session.pendingModeRequest } : {}),
-      ...(session.pendingQuestion ? { pendingQuestion: session.pendingQuestion } : {}),
+      ...(restored.pendingQuestion ? { pendingQuestion: restored.pendingQuestion } : {}),
     });
     return true;
   } catch (error) {
@@ -193,6 +197,7 @@ export async function importForeignSessionInTui(
     llmRef,
     historyRef,
     activeTodosRef,
+    planCaptureRef,
     localRoleLlmConfigsRef,
     sessionProvenanceRef,
     getSessionManager,
@@ -223,6 +228,7 @@ export async function importForeignSessionInTui(
     sessionProvenanceRef.current = { origin: imported.session.origin };
     historyRef.current = restored.history;
     activeTodosRef.current = restored.todos;
+    planCaptureRef.current = restored.planCapture ?? null;
     getPermissionManager().setMode(permissionMode);
     dispatch({
       type: "RESTORE_SESSION",

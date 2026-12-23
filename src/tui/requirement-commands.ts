@@ -155,6 +155,8 @@ export function parseRequirementCommand(input: string): RequirementCommand | und
 
 export type SpecRunDeps = {
   cwd: string;
+  /** False when the TUI switched conversations after this run started. */
+  isCurrentSession?: () => boolean;
   dispatch: Dispatch<TuiAction>;
   setInput: (value: string) => void;
   historyRef: MutableRefObject<AgentMessage[]>;
@@ -291,6 +293,7 @@ export function appendVerdictToHistory(
  */
 export async function checkCoderModelBinding(deps: SpecRunDeps): Promise<boolean> {
   if (deps.localRoleLlmConfigsRef.current.coder) return true;
+  if (deps.isCurrentSession?.() === false) return false;
   deps.setInput("");
   // Do not overwrite a persisted gap report: the binding can be restored and
   // the saved continuation state must still be available. An existing run that
@@ -307,6 +310,7 @@ export async function checkCoderModelBinding(deps: SpecRunDeps): Promise<boolean
   } catch {
     profileNames = [];
   }
+  if (deps.isCurrentSession?.() === false) return false;
   deps.dispatch({ type: "ADD_NOTICE", title: "Spec", text: missingCoderModelNotice(profileNames) });
   return false;
 }
@@ -443,20 +447,26 @@ export async function runSpecExecution(
   options: SpecRunOptions,
 ): Promise<void> {
   const { dispatch, cwd } = deps;
+  const isCurrentSession = deps.isCurrentSession ?? (() => true);
+  const clearInput = (): void => {
+    if (isCurrentSession()) deps.setInput("");
+  };
   const notify = (title: string, text: string): void => {
-    dispatch({ type: "ADD_NOTICE", title, text });
+    if (isCurrentSession()) dispatch({ type: "ADD_NOTICE", title, text });
   };
 
   let document: PlanDocument | null;
   try {
     document = await loadPlanDocument(cwd);
   } catch (error) {
-    deps.setInput("");
+    if (!isCurrentSession()) return;
+    clearInput();
     notify("Spec error", error instanceof Error ? error.message : String(error));
     return;
   }
+  if (!isCurrentSession()) return;
   if (!document) {
-    deps.setInput("");
+    clearInput();
     notify("Spec", missingSpecNotice());
     return;
   }
@@ -469,7 +479,7 @@ export async function runSpecExecution(
     ? undefined
     : specNotApprovedNotice(document.status);
   if (approvalGate) {
-    deps.setInput("");
+    clearInput();
     notify("Spec", approvalGate);
     return;
   }
@@ -477,6 +487,7 @@ export async function runSpecExecution(
   const useSubagents = options.useSubagents !== false;
   const coderConfig = useSubagents ? deps.localRoleLlmConfigsRef.current.coder : undefined;
   if (useSubagents && !coderConfig) {
+    if (!isCurrentSession()) return;
     await checkCoderModelBinding(deps);
     return;
   }
@@ -490,7 +501,7 @@ export async function runSpecExecution(
         maxRounds: DEFAULT_MAX_ROUNDS,
       };
   if ("stop" in prepared) {
-    deps.setInput("");
+    clearInput();
     notify("Spec", prepared.stop);
     return;
   }
@@ -500,18 +511,18 @@ export async function runSpecExecution(
   // path on the same unchanged spec. The user re-saves the spec (/specdev
   // <requirement>) to start a new lifecycle with a fresh budget.
   if (!options.prepare && document.requirement?.repairUsed === true) {
-    deps.setInput("");
+    clearInput();
     notify("Spec", specRepairBudgetExhaustedNotice());
     return;
   }
   const { criteria, startRound, maxRounds } = prepared;
   if (criteria.length === 0) {
-    deps.setInput("");
+    clearInput();
     notify("Spec", specWithoutCriteriaNotice());
     return;
   }
 
-  deps.setInput("");
+  clearInput();
   const requirement = document.prompt;
   // P1-6: the run is bound to THIS document identity (id + revision). If the
   // spec is edited or replaced mid-run, the outcome belongs to the old spec
@@ -538,6 +549,7 @@ export async function runSpecExecution(
     maxRounds,
     phase: "running",
   }));
+  if (!isCurrentSession()) return;
 
   const permissionManager = deps.getPermissionManager();
   const previousMode: PermissionMode = permissionManager.getMode();
@@ -595,6 +607,7 @@ export async function runSpecExecution(
       ...(deps.runAgentTask ? { runAgentTask: deps.runAgentTask } : {}),
       verify,
     });
+    if (!isCurrentSession()) return;
     const described = describeResult(result, criteria);
     // P1-6: if the spec was edited or replaced while the run was in flight,
     // this verdict belongs to the old document. Discard it instead of
@@ -609,10 +622,13 @@ export async function runSpecExecution(
       );
       return;
     }
+    if (!isCurrentSession()) return;
     await persistLoopOutcome(cwd, result);
+    if (!isCurrentSession()) return;
     appendVerdictToHistory(deps, requirement, criteria, described);
     notify(described.title, `${described.summary}\n\n${described.detail}`);
   } catch (error) {
+    if (!isCurrentSession()) return;
     const message = error instanceof Error ? error.message : String(error);
     const described = {
       status: "cancelled" as const,
@@ -634,6 +650,7 @@ export async function runSpecExecution(
       );
       return;
     }
+    if (!isCurrentSession()) return;
     appendVerdictToHistory(deps, requirement, criteria, described);
     await persistRequirementState(cwd, (state) => ({
       ...state,
@@ -643,12 +660,12 @@ export async function runSpecExecution(
     notify(described.title, `${described.summary}\n\n${described.detail}`);
   } finally {
     // Restore on every exit path: success, failure, cancellation.
-    if (permissionManager.getMode() !== previousMode) {
+    if (isCurrentSession() && permissionManager.getMode() !== previousMode) {
       permissionManager.setMode(previousMode);
       dispatch({ type: "SET_PERMISSION_MODE", mode: previousMode });
     }
     try {
-      await deps.persistSessionSnapshot(deps.historyRef.current);
+      if (isCurrentSession()) await deps.persistSessionSnapshot(deps.historyRef.current);
     } catch {
       // Persistence is best-effort; the verdict is already in memory.
     }

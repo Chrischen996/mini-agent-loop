@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { MAX_IN_MEMORY_MESSAGES, MAX_PERSISTED_BYTES, MAX_PERSISTED_MESSAGES } from "../session/limits.ts";
 export { MAX_IN_MEMORY_MESSAGES } from "../session/limits.ts";
 import { importForeignSessionInTui, resumeSessionInTui, type SessionRestoreDeps } from "../session/session-restore.ts";
-import { toPersistedTodos } from "../session-serialization.ts";
+import { pendingQuestionSnapshotFields, toPersistedTodos } from "../session-serialization.ts";
 import { SessionManager } from "../../session-manager.ts";
 import type { PersistedSession } from "../../session-store.ts";
+import type { PlanCapture } from "../requirement-commands.ts";
 import type { LlmConfig } from "../../llm/index.ts";
 import type { ThinkingMode } from "../../thinking-policy.ts";
 import type { AgentMessage } from "../../types.ts";
@@ -14,7 +15,7 @@ import type { Dispatch, MutableRefObject } from "react";
 import type { PermissionManager } from "../../permissions.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import { serializeTuiModelConfig } from "../model-isolation.ts";
-import { toPersistedQuestion } from "../../communication/ask-user.ts";
+import { runSessionSwitchWhileForegroundIdle } from "../session/session-switch-guard.ts";
 
 /**
  * Per-message serialized byte sizes, cached by object identity.
@@ -46,6 +47,7 @@ export type UseSessionPersistenceOptions = {
   llmRef: MutableRefObject<LlmConfig>;
   historyRef: MutableRefObject<AgentMessage[]>;
   activeTodosRef: MutableRefObject<TuiState["todoItems"]>;
+  planCaptureRef: MutableRefObject<PlanCapture | null>;
   localRoleLlmConfigsRef: MutableRefObject<Record<string, LlmConfig>>;
   skillNamesRef: MutableRefObject<string[]>;
   thinkingPolicyModeRef: MutableRefObject<ThinkingMode>;
@@ -65,12 +67,13 @@ export type UseSessionPersistenceOptions = {
 export function useSessionPersistence(options: UseSessionPersistenceOptions) {
   const {
     cwd, projectCwd, agentId, conversationIdRef, stateRef, llmRef, historyRef,
-    activeTodosRef, localRoleLlmConfigsRef, skillNamesRef, thinkingPolicyModeRef,
+    activeTodosRef, planCaptureRef, localRoleLlmConfigsRef, skillNamesRef, thinkingPolicyModeRef,
     sessionProvenanceRef, workspaceSnapshotRef, dispatch, systemPromptContext,
     getPermissionManager, setConversationId, setLlm, setSkillNames, onWorkspaceChange,
     startupSessionRequest, setInput,
   } = options;
   const sessionManagerRef = useRef<SessionManager | null>(null);
+  const foregroundCommandRunningRef = useRef(false);
   const getSessionManager = useCallback(() => {
     if (!sessionManagerRef.current) {
       sessionManagerRef.current = new SessionManager({ workspaceId: projectCwd, sessionId: conversationIdRef.current });
@@ -85,14 +88,14 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
 
   const sessionRestoreDeps = useMemo<SessionRestoreDeps>(() => ({
     cwd, projectCwd, agentId, dispatch, systemPromptContext, stateRef, llmRef,
-    historyRef, activeTodosRef, localRoleLlmConfigsRef, skillNamesRef,
+    historyRef, activeTodosRef, planCaptureRef, localRoleLlmConfigsRef, skillNamesRef,
     thinkingPolicyModeRef, sessionProvenanceRef, workspaceSnapshotRef,
     getSessionManager, getPermissionManager, setConversationId, setWorkspaceSnapshot,
     setLlm, setSkillNames, onWorkspaceChange,
   }), [
     agentId, cwd, dispatch, getPermissionManager, getSessionManager, onWorkspaceChange,
     projectCwd, setConversationId, setLlm, setSkillNames, systemPromptContext,
-    stateRef, llmRef, historyRef, activeTodosRef, localRoleLlmConfigsRef,
+    stateRef, llmRef, historyRef, activeTodosRef, planCaptureRef, localRoleLlmConfigsRef,
     skillNamesRef, thinkingPolicyModeRef, sessionProvenanceRef, workspaceSnapshotRef,
     setWorkspaceSnapshot,
   ]);
@@ -115,11 +118,22 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
     }
     void resumeSession(startupSessionRequest.sessionId ?? "", startupSessionRequest.fork);
   }, [resumeSession, startupSessionRequest, setInput]);
-  const resumeSelectedSession = useCallback((sessionId: string) => {
-    void resumeSession(sessionId);
-  }, [resumeSession]);
+  const resumeSelectedSession = useCallback(async (sessionId: string) => {
+    await runSessionSwitchWhileForegroundIdle(
+      foregroundCommandRunningRef,
+      dispatch,
+      setInput,
+      () => {
+        setInput("");
+        return resumeSession(sessionId);
+      },
+    );
+  }, [dispatch, resumeSession, setInput]);
 
-  const sessionSnapshotFields = useCallback((modelOverride?: LlmConfig) => {
+  const sessionSnapshotFields = useCallback((
+    modelOverride?: LlmConfig,
+    options: { clearPendingQuestion?: boolean } = {},
+  ) => {
     const current = stateRef.current;
     const model = modelOverride ?? llmRef.current;
     return {
@@ -133,7 +147,7 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
       thinkingMode: thinkingPolicyModeRef.current,
       permissionMode: getPermissionManager().getMode(),
       ...(current.pendingModeRequest ? { pendingModeRequest: current.pendingModeRequest } : {}),
-      ...(current.pendingQuestion ? { pendingQuestion: toPersistedQuestion(current.pendingQuestion) } : {}),
+      ...pendingQuestionSnapshotFields(current.pendingQuestion, planCaptureRef.current, options),
       skillNames: [...skillNamesRef.current],
       phase: current.phase,
       currentPlan: current.currentPlan,
@@ -146,9 +160,13 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
       ...sessionProvenanceRef.current,
       workspaceSnapshot: workspaceSnapshotRef.current,
     };
-  }, [cwd, getPermissionManager, stateRef, llmRef, conversationIdRef, localRoleLlmConfigsRef, thinkingPolicyModeRef, skillNamesRef, activeTodosRef, sessionProvenanceRef, workspaceSnapshotRef]);
+  }, [cwd, getPermissionManager, stateRef, llmRef, conversationIdRef, localRoleLlmConfigsRef, thinkingPolicyModeRef, skillNamesRef, activeTodosRef, planCaptureRef, sessionProvenanceRef, workspaceSnapshotRef]);
 
-  const persistSessionSnapshot = useCallback(async (messages: AgentMessage[], modelConfig?: LlmConfig) => {
+  const persistSessionSnapshot = useCallback(async (
+    messages: AgentMessage[],
+    modelConfig?: LlmConfig,
+    options?: { clearPendingQuestion?: boolean },
+  ) => {
     try {
       workspaceSnapshotRef.current ??= systemPromptContext.workspaceSnapshot;
       const inMemory = messages.length > MAX_IN_MEMORY_MESSAGES ? messages.slice(-MAX_IN_MEMORY_MESSAGES) : messages;
@@ -170,11 +188,22 @@ export function useSessionPersistence(options: UseSessionPersistenceOptions) {
         }
         if (drop > 0) trimmed = trimmed.slice(drop);
       }
-      await getSessionManager().save({ ...sessionSnapshotFields(modelConfig), messages: trimmed });
+      await getSessionManager().save({ ...sessionSnapshotFields(modelConfig, options), messages: trimmed });
     } catch (error) {
       dispatch({ type: "ADD_NOTICE", title: "Session save failed", text: error instanceof Error ? error.message : String(error) });
     }
   }, [dispatch, getSessionManager, sessionSnapshotFields, systemPromptContext, workspaceSnapshotRef]);
 
-  return { sessionManagerRef, getSessionManager, listSessions, resumeSession, importForeign, resumeSelectedSession, persistSessionSnapshot, sessionSnapshotFields, setWorkspaceSnapshot };
+  return {
+    sessionManagerRef,
+    getSessionManager,
+    listSessions,
+    resumeSession,
+    importForeign,
+    resumeSelectedSession,
+    persistSessionSnapshot,
+    sessionSnapshotFields,
+    setWorkspaceSnapshot,
+    foregroundCommandRunningRef,
+  };
 }

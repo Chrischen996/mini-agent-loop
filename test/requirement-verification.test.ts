@@ -99,6 +99,18 @@ describe("host verification — runner", () => {
     assert.ok(report.results.every((r) => r.status === "skipped" && !!r.reason));
   });
 
+  it("does not treat ask mode as permission to run host verification commands", async () => {
+    let spawned = 0;
+    const report = await runHostVerification({
+      cwd: "/w",
+      permissionMode: "ask",
+      execute: async () => { spawned += 1; return { stdout: "", stderr: "", exitCode: 0, durationMs: 0 }; },
+    });
+    assert.equal(spawned, 0);
+    assert.equal(report.permissionMode, "ask");
+    assert.ok(report.results.every((result) => result.status === "skipped"));
+  });
+
   it("marks a missing script as skipped and a failing command as failed (bypass)", async () => {
     const report = await runHostVerification({
       cwd: "/does-not-exist",
