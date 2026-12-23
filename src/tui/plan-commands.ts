@@ -15,6 +15,13 @@ import {
 } from "../plan/index.ts";
 import { lastAssistantMessage, assistantContentAsString } from "./messages-utils.ts";
 import { switchPermissionMode } from "./permission-utils.ts";
+import { parseAcceptanceCriteria } from "../requirement/spec.ts";
+import { isAskUserToolName } from "../communication/ask-user.ts";
+import {
+  specNotSavedNotice,
+  specSavedNotice,
+  type PlanCapture,
+} from "./requirement-commands.ts";
 
 export type PlanOverrideResult = {
   displayText: string;
@@ -27,9 +34,11 @@ export type PlanTurnOverrideDeps = {
   cwd: string;
   dispatch: (action: TuiAction) => void;
   setInput: (value: string) => void;
-  planCaptureRef: { current: { prompt: string } | null };
+  planCaptureRef: { current: PlanCapture | null };
   execCaptureRef: { current: { mode: "run" | "retry" } | null };
   permissionManager: import("../permissions.ts").PermissionManager;
+  /** Text the user typed, for the transcript row when `trimmed` was expanded. */
+  displayInput?: string;
 };
 
 /**
@@ -40,7 +49,7 @@ export async function parsePlanTurnOverride(
   trimmed: string,
   deps: PlanTurnOverrideDeps,
 ): Promise<PlanOverrideResult | null | undefined> {
-  const { cwd, dispatch, setInput, planCaptureRef, execCaptureRef, permissionManager } = deps;
+  const { cwd, dispatch, setInput, planCaptureRef, execCaptureRef, permissionManager, displayInput } = deps;
 
   // /plan-show /plan-approve /plan-reject /plan-history /plan-archive — no agent turn
   if (trimmed === "/plan-show") {
@@ -51,7 +60,8 @@ export async function parsePlanTurnOverride(
         dispatch({ type: "SET_TODO_PLAN", plan: undefined });
         dispatch({ type: "ADD_NOTICE", title: "Plan", text: "No saved plan. Use /plan <task> to generate one." });
       } else {
-        dispatch({ type: "SET_TODO_PLAN", plan: doc });
+        // A display refresh of an already-saved plan: keep the live checklist.
+        dispatch({ type: "REFRESH_TODO_PLAN", plan: doc });
         dispatch({ type: "ADD_NOTICE", title: "Current plan", text: formatPlanDocumentPreview(doc) });
       }
     } catch (err) {
@@ -64,7 +74,8 @@ export async function parsePlanTurnOverride(
     setInput("");
     try {
       const doc = await approveCurrentPlan(cwd, "user");
-      dispatch({ type: "SET_TODO_PLAN", plan: doc });
+      // Approving only changes the document status; the running checklist stays.
+      dispatch({ type: "REFRESH_TODO_PLAN", plan: doc });
       dispatch({
         type: "ADD_NOTICE",
         title: "Plan approved",
@@ -110,8 +121,9 @@ export async function parsePlanTurnOverride(
   if (trimmed === "/plan-archive") {
     setInput("");
     try {
-      const { archivedPath, document } = await archiveCurrentPlan(cwd);
-      dispatch({ type: "SET_TODO_PLAN", plan: document });
+      const { archivedPath, document } = await archiveCurrentPlan(cwd, { clearCurrent: true });
+      // The plan no longer backs the Todo panel once archived.
+      dispatch({ type: "SET_TODO_PLAN", plan: undefined });
       dispatch({
         type: "ADD_NOTICE",
         title: "Plan archived",
@@ -132,7 +144,7 @@ export async function parsePlanTurnOverride(
       try {
         const doc = await loadPlanDocument(cwd);
         if (doc) {
-          dispatch({ type: "SET_TODO_PLAN", plan: doc });
+          dispatch({ type: "REFRESH_TODO_PLAN", plan: doc });
           dispatch({ type: "ADD_NOTICE", title: "Current plan", text: formatPlanDocumentPreview(doc) });
         } else {
           dispatch({ type: "ADD_NOTICE", title: "Plan", text: "Usage: /plan <task>" });
@@ -147,8 +159,9 @@ export async function parsePlanTurnOverride(
     if (switchPermissionMode(permissionManager, "plan")) {
       dispatch({ type: "SET_PERMISSION_MODE", mode: "plan" });
     }
+    const taskDisplay = (displayInput ?? trimmed).trim().replace(/^\/plan\s+/i, "");
     return {
-      displayText: `/plan ${task}`,
+      displayText: `/plan ${taskDisplay || task}`,
       prompt: task + PLAN_ONLY_SUFFIX,
       forceMode: "plan",
     };
@@ -182,7 +195,7 @@ export async function parsePlanTurnOverride(
       dispatch({ type: "SET_PERMISSION_MODE", mode: "bypass" });
     }
     return {
-      displayText: trimmed,
+      displayText: displayInput ?? trimmed,
       prompt: `Execute the approved plan.${executionPromptSuffix}`,
       forceMode: "bypass",
       restoreMode: previousMode,
@@ -194,7 +207,7 @@ export async function parsePlanTurnOverride(
 
 export type FinalizePlanDeps = {
   cwd: string;
-  planCaptureRef: { current: { prompt: string } | null };
+  planCaptureRef: { current: PlanCapture | null };
   history: AgentMessage[];
   succeeded: boolean;
   dispatch: (action: TuiAction) => void;
@@ -204,12 +217,33 @@ export async function finalizePlanCapture(deps: FinalizePlanDeps): Promise<void>
   const { cwd, planCaptureRef, history, succeeded, dispatch } = deps;
   const capture = planCaptureRef.current;
   if (!capture) return;
-  planCaptureRef.current = null;
-  if (!succeeded) return;
+  if (!succeeded) {
+    planCaptureRef.current = null;
+    return;
+  }
   const lastAssistant = lastAssistantMessage(history);
+  // A spec clarification turn ends by asking a card question. Keep the capture
+  // alive so the answer's next turn can continue clarifying or emit the spec;
+  // consuming it here would strand the original requirement with no capture.
+  if (
+    capture.kind === "spec"
+    && lastAssistant?.role === "assistant"
+    && lastAssistant.toolCalls?.some((call) => isAskUserToolName(call.name))
+  ) {
+    return;
+  }
+  planCaptureRef.current = null;
   const answer = assistantContentAsString(lastAssistant);
   if (!answer.trim()) {
     dispatch({ type: "ADD_NOTICE", title: "Plan", text: "The agent did not return savable plan content." });
+    return;
+  }
+  // A `/spec` turn that only asked clarifying questions has no acceptance
+  // criteria yet. Saving it would create a plan whose criteria list is empty,
+  // and a bare `/specdev` would then have nothing to judge. Leave the workspace
+  // untouched and tell the user what a spec still needs.
+  if (capture.kind === "spec" && parseAcceptanceCriteria(answer).length === 0) {
+    dispatch({ type: "ADD_NOTICE", title: "Spec", text: specNotSavedNotice() });
     return;
   }
   try {
@@ -217,8 +251,10 @@ export async function finalizePlanCapture(deps: FinalizePlanDeps): Promise<void>
     dispatch({ type: "SET_TODO_PLAN", plan: doc });
     dispatch({
       type: "ADD_NOTICE",
-      title: "Plan saved",
-      text: `id=${doc.id} status=${doc.status}\n\n${formatPlanDocumentPreview(doc)}\n\nUse /plan-approve to approve it, then /plan-run to execute.`,
+      title: capture.kind === "spec" ? "Spec saved" : "Plan saved",
+      text: capture.kind === "spec"
+        ? `id=${doc.id} status=${doc.status}\n\n${formatPlanDocumentPreview(doc)}\n\n${specSavedNotice()}`
+        : `id=${doc.id} status=${doc.status}\n\n${formatPlanDocumentPreview(doc)}\n\nUse /plan-approve to approve it, then /plan-run to execute.`,
     });
   } catch (err) {
     dispatch({

@@ -15,6 +15,7 @@ import {
   resolveAutocompleteNav,
   sessionListCommand,
 } from "../src/tui/autocomplete.ts";
+import { shouldAcceptAutocompleteOnEnter } from "../src/tui/input-utils.ts";
 import { SLASH_COMMANDS } from "../src/tui/slash-commands.ts";
 
 describe("autocomplete index helpers", () => {
@@ -52,6 +53,15 @@ describe("autocomplete mode helpers", () => {
     assert.equal(isOverlayAcMode("profile-list"), true);
     assert.equal(isOverlayAcMode("command"), true);
     assert.equal(isOverlayAcMode(null), false);
+  });
+
+  it("classifies background-task and workspace-diff pickers as input overlays", () => {
+    const modes = ["background-task-list", "background-task-actions", "workspace-diff-files"] as never[];
+    for (const mode of modes) {
+      assert.equal(isPickerAcMode(mode), true);
+      assert.equal(isOverlayAcMode(mode), true);
+      assert.equal(shouldAcceptAutocompleteOnEnter(mode), true);
+    }
   });
 });
 
@@ -188,6 +198,69 @@ describe("autocomplete keyboard mapping", () => {
     );
   });
 
+  it("switches between configured models and the full catalog with left and right arrows", () => {
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { rightArrow: true }, 1, {
+        ...lengths,
+        configuredModels: 2,
+        modelPickerSection: "configured",
+      }),
+      { type: "toggle-model-section", section: "catalog" },
+    );
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { leftArrow: true }, 1, {
+        ...lengths,
+        configuredModels: 2,
+        modelPickerSection: "catalog",
+      }),
+      { type: "toggle-model-section", section: "configured" },
+    );
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { tab: true }, 0, {
+        ...lengths,
+        configuredModels: 2,
+        modelPickerSection: "configured",
+      }),
+      { type: "ignore" },
+    );
+  });
+
+  it("deletes the highlighted configured model on Ctrl+D and ignores it on the catalog side", () => {
+    // Ctrl+D in a terminal arrives as the EOT control char with key.ctrl set.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ctrl: true, ch: "\u0004" }, 0, {
+        ...lengths,
+        configuredModels: 2,
+        modelPickerSection: "configured",
+      }),
+      { type: "delete-configured-model" },
+    );
+    // kitty-protocol terminals may surface the literal character.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ctrl: true, ch: "d" }, 0, {
+        ...lengths,
+        modelPickerSection: "configured",
+      }),
+      { type: "delete-configured-model" },
+    );
+    // Catalog side has nothing saved: falls through to a no-op.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ctrl: true, ch: "\u0004" }, 0, {
+        ...lengths,
+        modelPickerSection: "catalog",
+      }),
+      { type: "none" },
+    );
+    // Without ctrl it is not a delete.
+    assert.deepEqual(
+      resolveAutocompleteNav("model-picker", { ch: "d" }, 0, {
+        ...lengths,
+        modelPickerSection: "configured",
+      }),
+      { type: "none" },
+    );
+  });
+
   it("owns sticky overlay keys so App shortcuts do not fire", () => {
     assert.deepEqual(
       resolveAutocompleteNav("model-setup", { upArrow: true }, 0, lengths),
@@ -216,6 +289,18 @@ describe("autocomplete keyboard mapping", () => {
     assert.deepEqual(
       resolveAutocompleteNav(null, { tab: true }, 0, lengths),
       { type: "none" },
+    );
+  });
+
+  it("navigates and closes the workbench pickers", () => {
+    const mode = "background-task-list" as never;
+    assert.deepEqual(
+      resolveAutocompleteNav(mode, { downArrow: true }, 0, { ...lengths, tasks: 2 }),
+      { type: "move", index: 1 },
+    );
+    assert.deepEqual(
+      resolveAutocompleteNav(mode, { escape: true }, 0, { ...lengths, tasks: 2 }),
+      { type: "cancel" },
     );
   });
 });

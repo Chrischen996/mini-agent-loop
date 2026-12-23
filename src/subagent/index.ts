@@ -32,6 +32,16 @@
  */
 
 export { createSubagentTool, createSubagentBatchTool, allocateBatchTokenBudgets } from "./tool.ts";
+export { planGrowthWaves, validateGrowthRequest, MAX_GROWTH_WAVES, MAX_GROWTH_TOTAL_CHILDREN } from "./growth.ts";
+export type { GrowthPlan, GrowthPlanOptions } from "./growth.ts";
+export { claimAsyncBatchWorker, failAsyncBatchWorker, getAsyncBatchWorkerOptions, pendingAsyncBatchJobs, readAsyncBatch, resumeAsyncBatches, setAsyncBatchWorkerPid, submitAsyncBatch, validateAsyncDag, waitAsyncBatch } from "./async-batch.ts";
+export { SubagentTaskRegistry, createSubagentTaskId } from "./task-registry.ts";
+export type { SubagentTaskRecord, SubagentTaskStatus, SubagentWaitResult } from "./task-registry.ts";
+export { createSubagentTaskTools } from "./task-tools.ts";
+export { resolveSubagentWorktree, subagentWorktreeHint } from "./worktree.ts";
+export type { SubagentWorktreeOutcome, ResolveSubagentWorktreeOptions } from "./worktree.ts";
+export { gcSubagentWorktrees } from "./worktree-gc.ts";
+export type { SubagentWorktreeGcResult, GcSubagentWorktreesOptions } from "./worktree-gc.ts";
 
 export {
   buildCoordinatorPromptFragment,
@@ -47,6 +57,7 @@ export {
 export {
   defaultProfiles,
   researcherProfile,
+  webResearcherProfile,
   coderProfile,
   reviewerProfile,
 } from "./profiles.ts";
@@ -65,7 +76,27 @@ export type {
 
 export { calculateSubagentCost } from "./cost.ts";
 
+export type { GlobalBudgetState } from "../loop.ts";
+
 export type {
   AutoSubagentDecision,
   AutoSubagentOptions,
 } from "./auto.ts";
+
+export {
+  ARCHIVE_DIR,
+  DEFAULT_ARCHIVE_DAYS,
+  ARCHIVABLE_STATUSES,
+  archiveTerminalRecords,
+  archiveMonth,
+  listArchivedRecords,
+  restoreArchivedTask,
+  resolveArchiveDays,
+} from "./archive.ts";
+export type {
+  ArchiveCandidate,
+  ArchiveOptions,
+  ArchiveResult,
+  ArchiveSkip,
+  ArchivedRecord,
+} from "./archive.ts";

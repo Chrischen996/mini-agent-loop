@@ -13,6 +13,7 @@ import {
   markPlanExecutionResult,
   preparePlanForExecution,
   rejectCurrentPlan,
+  updatePlanDocument,
 } from "../src/plan/index.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -92,6 +93,28 @@ describe("plan workflow", () => {
       assert.equal(edited.status, "pending");
       assert.equal(edited.approvedBy, undefined);
       assert.equal(edited.rawMarkdown, "1. New step");
+    });
+  });
+
+  it("edit clears the spec requirement state (fresh lifecycle, repair budget reset)", async () => {
+    await withTempDir(async (dir) => {
+      await createAndSavePlan(dir, "task", "1. Old", { autoApprove: true, approvedBy: "user" });
+      await updatePlanDocument(dir, (doc) => {
+        doc.requirement = {
+          task: "task",
+          criteria: ["criterion"],
+          round: 3,
+          maxRounds: 2,
+          phase: "gap-report",
+          repairUsed: true,
+        };
+      });
+      assert.equal((await loadPlanDocument(dir))?.requirement?.repairUsed, true, "precondition");
+
+      await editCurrentPlan(dir, "1. New step");
+      const loaded = await loadPlanDocument(dir);
+      assert.equal(loaded?.requirement, undefined, "editing the spec clears the requirement state");
+      assert.equal(loaded?.status, "pending", "the edited plan must be re-approved");
     });
   });
 

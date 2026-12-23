@@ -38,4 +38,16 @@ describe("buildModelPrompt", () => {
     assert.equal(result.thinkingLevel, null);
     assert.equal(result.thinkingMode, "adaptive");
   });
+
+  it("prefers expanded modelText while the display prompt keeps the typed text", () => {
+    const result = buildModelPrompt({
+      prompt: "explain @notes.txt",
+      modelText: "explain @notes.txt\n\n[File: notes.txt]\nfile body",
+      referencedPaths: [],
+      hasImages: false,
+    });
+    assert.equal(result.displayPrompt, "explain @notes.txt");
+    assert.match(result.modelPrompt, /File: notes\.txt/);
+    assert.match(result.modelPrompt, /file body/);
+  });
 });

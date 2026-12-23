@@ -2,7 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   createInitialState,
-  preserveScrollOnAppend,
   tuiReducer,
 } from "../src/tui/state.ts";
 import { createPlanDocument } from "../src/plan/document.ts";
@@ -20,11 +19,47 @@ describe("TUI sidebar state", () => {
     state = tuiReducer(state, { type: "SET_TODO_PLAN", plan });
     assert.equal(state.todoPlan?.id, plan.id);
 
+    // `/clear` starts a fresh conversation, so the previous plan must not keep
+    // backing the panel; only the display preference survives the reset.
     state = tuiReducer(state, { type: "RESET" });
+    assert.equal(state.todoPlan, undefined);
+
+    state = tuiReducer(state, { type: "SET_TODO_PLAN", plan });
     assert.equal(state.todoPlan?.id, plan.id);
 
     state = tuiReducer(state, { type: "SET_TODO_PLAN", plan: undefined });
     assert.equal(state.todoPlan, undefined);
+  });
+
+  it("refreshes the plan without dropping the live TodoWrite checklist", () => {
+    const plan = createPlanDocument({
+      prompt: "task",
+      rawMarkdown: "1. Read src/a.ts",
+      cwd: "/tmp",
+    });
+    const todos: TodoItem[] = [{
+      id: "todo-1",
+      content: "Read files",
+      activeForm: "Reading files",
+      status: "in_progress",
+      source: "model",
+    }];
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "SET_TODO_ITEMS", todos, revision: nextTodoRevision() });
+    const revisionBefore = state.todoRevision;
+
+    // `/plan-show` and `/plan-approve` only re-read the same document; the
+    // running checklist and its revision guard must survive that.
+    state = tuiReducer(state, { type: "REFRESH_TODO_PLAN", plan });
+
+    assert.equal(state.todoPlan?.id, plan.id);
+    assert.equal(state.todoItems?.[0]?.content, "Read files");
+    assert.equal(state.todoRevision, revisionBefore, "a refresh must not advance the guard");
+
+    // Replace semantics still clear the checklist for a genuinely new plan.
+    state = tuiReducer(state, { type: "SET_TODO_PLAN", plan });
+    assert.equal(state.todoItems, undefined);
+    assert.ok(state.todoRevision > revisionBefore);
   });
 
   it("stores TodoWrite updates and ignores older revisions", () => {
@@ -315,6 +350,31 @@ describe("TUI sidebar state", () => {
     }
   });
 
+  it("finishes validate_workspace and clears the active tool for the activity row", () => {
+    let state = createInitialState("test-model");
+    const call = { id: "validate-1", name: "validate_workspace", arguments: {} };
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "tool_start", call },
+    });
+    assert.equal(state.activeToolId, "validate-1");
+
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "tool_end",
+        call,
+        result: { content: "Validation: PASS", isError: false },
+      },
+    });
+
+    assert.equal(state.toolById["validate-1"]?.status, "done");
+    assert.equal(state.toolCards[0]?.status, "done");
+    assert.equal(state.steps[0]?.status, "done");
+    assert.equal(state.activeToolId, undefined, "the activity row must stop showing the finished tool");
+    assert.equal(state.status, "Post-edit verification passed");
+  });
+
   it("clears sidebar state when the conversation is reset", () => {
     let state = createInitialState("test-model");
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "Do work" });
@@ -331,23 +391,32 @@ describe("TUI sidebar state", () => {
 
   it("cycles permission mode with TOGGLE_PERMISSION_MODE", () => {
     let state = createInitialState("test-model");
-    // Default is plan; order is plan -> bypass
+    // Default is plan; the interactive TUI cycles plan -> ask -> bypass.
     assert.equal(state.permissionMode, "plan");
 
-    // plan -> bypass
+    state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
+    assert.equal(state.permissionMode, "ask");
+    assert.equal(state.status, "Ready");
+
     state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     assert.equal(state.permissionMode, "bypass");
-    assert.equal(state.status, "Permission mode: Bypass permissions");
+    assert.equal(state.status, "Ready");
 
     // bypass -> plan
     state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     assert.equal(state.permissionMode, "plan");
-    assert.equal(state.status, "Permission mode: Plan mode");
+    assert.equal(state.status, "Ready");
+
+    state = tuiReducer(state, { type: "SET_STATUS", status: "Permission mode: Bypass permissions" });
+    state = tuiReducer(state, { type: "SET_PERMISSION_MODE", mode: "bypass" });
+    assert.equal(state.permissionMode, "bypass");
+    assert.equal(state.status, "Ready");
   });
 
   it("preserves permission mode on RESET", () => {
     let state = createInitialState("test-model");
-    // plan -> bypass
+    // plan -> ask -> bypass
+    state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     state = tuiReducer(state, { type: "TOGGLE_PERMISSION_MODE" });
     assert.equal(state.permissionMode, "bypass");
 
@@ -404,7 +473,7 @@ describe("TUI sidebar state", () => {
     assert.equal(state.messages[state.messages.length - 1]?.kind, "error");
   });
 
-  it("keeps the turn busy across an automatic max-turn continuation", () => {
+  it("pauses at an explicit turn limit until the user continues", () => {
     let state = createInitialState("test-model");
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "Continue the task" });
     state = tuiReducer(state, {
@@ -412,8 +481,14 @@ describe("TUI sidebar state", () => {
       event: { type: "max_turns", maxTurns: 30, messages: [] },
     });
 
-    assert.equal(state.busy, true);
-    assert.match(state.status, /Turn limit reached \(30\), continuing…/);
+    assert.equal(state.busy, false);
+    assert.equal(state.taskStatus, "paused");
+    const notice = state.messages.at(-1);
+    assert.equal(notice?.kind, "notice");
+    assert.match(notice?.kind === "notice" ? notice.text : "", /Run stopped by its safety cap\..*\n.*\/continue/);
+
+    state = tuiReducer(state, { type: "CONTINUE_TURN" });
+    assert.equal(state.taskTitle, "Continue the task");
 
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
@@ -437,8 +512,30 @@ describe("TUI sidebar state", () => {
 
     assert.equal(state.streamingText, "");
     assert.equal(state.streamingReasoning, "");
+    assert.equal(state.streamRetryCommittedText, undefined);
     assert.equal(state.status, "Incomplete reasoning, retrying (1)…");
     assert.equal(state.busy, true);
+  });
+
+  it("preserves the committed answer prefix for document-stream retries", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Answer this" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "committed prefix\nopen tail" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "attempt_reset", reason: "stream_truncated", attempt: 1 },
+    });
+
+    assert.equal(state.streamingText, "");
+    assert.equal(state.streamingReasoning, "");
+    assert.equal(state.streamRetryCommittedText, "committed prefix\n");
+    assert.equal(state.busy, true);
+
+    state = tuiReducer(state, { type: "CLEAR_STREAM_RETRY_BASELINE" });
+    assert.equal(state.streamRetryCommittedText, undefined);
   });
 
   it("clears transient output and shows timeout retry status", () => {
@@ -446,7 +543,7 @@ describe("TUI sidebar state", () => {
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "Answer this" });
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
-      event: { type: "assistant_delta", kind: "answer", text: "stale" },
+      event: { type: "assistant_delta", kind: "answer", text: "committed prefix\nopen tail" },
     });
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
@@ -462,8 +559,389 @@ describe("TUI sidebar state", () => {
 
     assert.equal(state.streamingText, "");
     assert.equal(state.streamingReasoning, "");
+    assert.equal(state.streamRetryCommittedText, "committed prefix\n");
     assert.equal(state.status, "Request timed out, retrying (1/1)…");
     assert.equal(state.busy, true);
+  });
+
+  it("keeps the retry dedup baseline through a pure-text assistant seal", () => {
+    // Pure-text turn: no tool card seals between attempt_reset and the
+    // final assistant event. The seal effect reads the baseline from state,
+    // so the reducer must NOT clear it when the retried stream finalizes.
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Answer this" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "frozen first draft\n" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "attempt_reset", reason: "stream_truncated", attempt: 1 },
+    });
+    assert.equal(state.streamRetryCommittedText, "frozen first draft\n");
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: { role: "assistant", content: "frozen first draft\ncomplete answer" },
+      },
+    });
+    // Sealed the message but the dedup baseline must survive until the
+    // seal effect consumes and clears it.
+    assert.equal(state.messages.at(-1)?.kind, "assistant");
+    assert.equal(state.streamRetryCommittedText, "frozen first draft\n");
+
+    // Terminal events and the next user turn reset it.
+    state = tuiReducer(state, { type: "LOOP_EVENT", event: { type: "done", messages: [] } });
+    assert.equal(state.streamRetryCommittedText, undefined);
+  });
+
+  it("does not duplicate a streamed assistant seal after tool activity", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Inspect then answer" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "same answer" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: { role: "assistant", content: "", toolCalls: [{ id: "call_1", name: "read", arguments: {} }] },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "tool_start", call: { id: "call_1", name: "read", arguments: {} } },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "tool_end", call: { id: "call_1", name: "read", arguments: {} }, result: { content: "file" } },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "same answer" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "same answer" } },
+    });
+
+    assert.equal(
+      state.messages.filter((message) => message.kind === "assistant" && message.text === "same answer").length,
+      1,
+    );
+  });
+
+  it("replaces a reasoning-only seal with the completed assistant", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Explain the code" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "reasoning", text: "first inspect the architecture" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "" } },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: { role: "assistant", content: "Here is the architecture" },
+      },
+    });
+
+    const assistants = state.messages.filter((message) => message.kind === "assistant");
+    assert.equal(assistants.length, 1);
+    assert.equal(assistants[0]?.text, "Here is the architecture");
+    assert.equal(
+      assistants[0]?.kind === "assistant" ? assistants[0].reasoning : undefined,
+      "first inspect the architecture",
+    );
+  });
+
+  it("replaces a reasoning-only seal after a subagent card", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Research then answer" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "reasoning", text: "delegate first" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "call_1", name: "subagent", arguments: { task: "Research" } }],
+        },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "tool_start",
+        call: { id: "call_1", name: "subagent", arguments: { task: "Research" } },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "SUBAGENT_EVENT",
+      event: {
+        type: "subagent_start",
+        id: "sub_1",
+        task: "Research",
+        depth: 1,
+        runtime: {
+          model: "test-model",
+          provider: "test",
+          baseUrl: "http://localhost",
+          thinkingMode: "fixed",
+          modelSwitchSucceeded: true,
+        },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "SUBAGENT_EVENT",
+      event: {
+        type: "subagent_end",
+        id: "sub_1",
+        result: "research result",
+        success: true,
+        depth: 1,
+        turns: 1,
+        totalTokens: 10,
+        runtime: {
+          model: "test-model",
+          provider: "test",
+          baseUrl: "http://localhost",
+          thinkingMode: "fixed",
+          modelSwitchSucceeded: true,
+        },
+        autoDelegationInherited: false,
+      },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "tool_end",
+        call: { id: "call_1", name: "subagent", arguments: { task: "Research" } },
+        result: { content: "research result" },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: { role: "assistant", content: "Final research answer" },
+      },
+    });
+
+    const assistants = state.messages.filter((message) => message.kind === "assistant");
+    assert.equal(assistants.length, 1);
+    assert.equal(assistants[0]?.kind === "assistant" ? assistants[0].text : undefined, "Final research answer");
+    assert.equal(
+      assistants[0]?.kind === "assistant" ? assistants[0].reasoning : undefined,
+      "delegate first",
+    );
+    assert.ok(state.messages.some((message) => message.kind === "subagent_call" && message.id === "sub_1"));
+  });
+
+  it("shifts reasoning focus when replacing a reasoning-only seal", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Research then answer" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "reasoning", text: "delegate first" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "" } },
+    });
+    state = tuiReducer(state, { type: "TOGGLE_MESSAGE_THINKING", index: 1 });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "Final answer" } },
+    });
+
+    assert.equal(state.messages.filter((message) => message.kind === "assistant").length, 1);
+    assert.deepEqual(state.expandedThinking, [1]);
+    assert.equal(state.focusedMessageIndex, 1);
+  });
+
+  it("remaps reasoning focus after removing a placeholder before subagent cards", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Research then answer" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "reasoning", text: "delegate first" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: { role: "assistant", content: "" },
+      },
+    });
+    state = tuiReducer(state, { type: "TOGGLE_MESSAGE_THINKING", index: 1 });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "call_1", name: "subagent", arguments: { task: "Research" } }],
+        },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "SUBAGENT_EVENT",
+      event: {
+        type: "subagent_start",
+        id: "sub_1",
+        task: "Research",
+        depth: 1,
+        runtime: {
+          model: "test-model",
+          provider: "test",
+          baseUrl: "http://localhost",
+          thinkingMode: "fixed",
+          modelSwitchSucceeded: true,
+        },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: {
+        type: "assistant",
+        message: { role: "assistant", content: "Final answer" },
+      },
+    });
+
+    const finalAssistantIndex = state.messages.findIndex(
+      (message) => message.kind === "assistant" && message.text === "Final answer",
+    );
+    assert.ok(finalAssistantIndex > 0);
+    assert.deepEqual(state.expandedThinking, [finalAssistantIndex]);
+    assert.equal(state.focusedMessageIndex, finalAssistantIndex);
+    assert.equal(
+      state.subagentIndexById["sub_1"],
+      state.messages.findIndex((message) => message.kind === "subagent_call" && message.id === "sub_1"),
+      "the fast prune path must keep the subagent index aligned after removing a placeholder",
+    );
+    assert.equal(
+      state.subagentChange?.index,
+      state.subagentIndexById["sub_1"],
+      "the dynamic change marker follows the shifted card",
+    );
+  });
+
+  it("keeps reasoning supplied only by the completed assistant event", () => {
+    const state = tuiReducer(
+      createInitialState("test-model"),
+      {
+        type: "LOOP_EVENT",
+        event: {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: "Final answer",
+            thinking: [{ type: "thinking", thinking: "provider reasoning" }],
+          },
+        },
+      },
+    );
+
+    const assistant = state.messages.find((message) => message.kind === "assistant");
+    assert.equal(assistant?.kind === "assistant" ? assistant.text : undefined, "Final answer");
+    assert.equal(
+      assistant?.kind === "assistant" ? assistant.reasoning : undefined,
+      "provider reasoning",
+    );
+  });
+
+  it("allows the same assistant text in a later turn", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "First question" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "same answer" } },
+    });
+    state = tuiReducer(state, { type: "LOOP_EVENT", event: { type: "done", messages: [] } });
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Repeat it exactly" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "same answer" } },
+    });
+
+    assert.equal(
+      state.messages.filter((message) => message.kind === "assistant" && message.text === "same answer").length,
+      2,
+    );
+  });
+
+  it("clears the pending seal on manual cancellation", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Stop this turn" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "partial answer" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "partial answer" } },
+    });
+    state = tuiReducer(state, { type: "CANCEL_GENERATION" });
+
+    assert.equal(state.streamSealPending, undefined);
+  });
+
+  it("clears the pending seal before continuation and automatic continuation", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Continue this turn" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "first answer" } },
+    });
+
+    state = tuiReducer(state, { type: "CONTINUE_TURN" });
+    assert.equal(state.streamSealPending, undefined);
+
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "second answer" } },
+    });
+    state = tuiReducer(state, { type: "AUTO_CONTINUE", count: 1, max: 2 });
+    assert.equal(state.streamSealPending, undefined);
+  });
+
+  it("keeps the existing dedup baseline on a second truncation", () => {
+    // While the baseline is set, the commit effect is suppressed, so the
+    // retried stream's text never reaches the scrollback. A second
+    // truncation must keep the original baseline rather than mixing in
+    // uncommitted re-streamed text.
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "Answer this" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "frozen first draft\n" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "attempt_reset", reason: "stream_truncated", attempt: 1 },
+    });
+    assert.equal(state.streamRetryCommittedText, "frozen first draft\n");
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "second draft\nopen tail" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "attempt_reset", reason: "stream_truncated", attempt: 2 },
+    });
+    assert.equal(state.streamRetryCommittedText, "frozen first draft\n");
   });
 
   it("reports automatic continuation without resetting context token usage", () => {
@@ -514,14 +992,8 @@ describe("TUI sidebar state", () => {
     assert.equal(state.scrollOffset, 0);
   });
 
-  it("preserveScrollOnAppend keeps history stable while scrolled up", () => {
-    assert.equal(preserveScrollOnAppend(0, 2), 0); // pinned to bottom
-    assert.equal(preserveScrollOnAppend(2, 2), 4); // 2 + 2 added rows
-    assert.equal(preserveScrollOnAppend(2, 0), 2); // no new rows
-    assert.equal(preserveScrollOnAppend(5, 0), 5); // no new rows
-  });
 
-  it("preserves upward scroll when assistant and tool messages append", () => {
+  it("leaves append anchoring to the measured viewport in the App layer", () => {
     let state = createInitialState("test-model");
     for (let i = 0; i < 3; i++) {
       state = tuiReducer(state, { type: "USER_MESSAGE", text: `turn ${i}` });
@@ -536,7 +1008,9 @@ describe("TUI sidebar state", () => {
     state = tuiReducer(state, { type: "SCROLL_BY", delta: 2 });
     assert.equal(state.scrollOffset, 2);
 
-    // Assistant finalizes a new message ("reply" = 1 margin + 1 text line = 2 rows).
+    // The reducer must not add guessed row counts: App.tsx measures the full
+    // transcript height and adds the exact delta once after render. Guessing
+    // here as well would double the compensation for every appended message.
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
       event: {
@@ -545,10 +1019,8 @@ describe("TUI sidebar state", () => {
       },
     });
     assert.equal(state.messages.length, 4);
-    assert.equal(state.scrollOffset, 4); // 2 + 2 rows (margin + text)
+    assert.equal(state.scrollOffset, 2);
 
-    // Tool cards also append into history and must preserve viewport.
-    // tool_call has no text field so estimateNewMessageRows gives 1+1=2.
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
       event: {
@@ -557,15 +1029,14 @@ describe("TUI sidebar state", () => {
       },
     });
     assert.equal(state.messages.length, 5);
-    assert.equal(state.scrollOffset, 6); // 4 + 2 rows
+    assert.equal(state.scrollOffset, 2);
 
-    // Errors append too ("boom" = 1 margin + 1 text line = 2 rows).
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
       event: { type: "error", message: "boom" },
     });
     assert.equal(state.messages.length, 6);
-    assert.equal(state.scrollOffset, 8); // 6 + 2 rows
+    assert.equal(state.scrollOffset, 2);
   });
 
   it("adds help and other notices as renderable messages", () => {
@@ -575,5 +1046,93 @@ describe("TUI sidebar state", () => {
       text: "/help show help",
     });
     assert.deepEqual(state.messages.at(-1), { kind: "notice", title: "Help", text: "/help show help" });
+  });
+
+  it("retains the full transcript without a fixed message cap", () => {
+    let state = createInitialState("test-model");
+    for (let index = 0; index < 500; index += 1) {
+      state = tuiReducer(state, { type: "ADD_NOTICE", text: `history-${index}` });
+    }
+
+    // The UI transcript is not truncated at a fixed message count; the earliest
+    // message is still present so the user can scroll all the way back.
+    assert.equal(state.messages.length, 500);
+    const first = state.messages[0];
+    assert.equal(first?.kind, "notice");
+    if (first?.kind === "notice") assert.equal(first.text, "history-0");
+    const last = state.messages.at(-1);
+    assert.equal(last?.kind, "notice");
+    if (last?.kind === "notice") assert.equal(last.text, "history-499");
+  });
+
+  it("carries an explicit scroll intent only until the jump is applied", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 7, intent: "explicit" });
+    assert.equal(state.scrollOffset, 7);
+    assert.equal(state.explicitScrollIntent, true);
+
+    // The measurement that follows the jump keeps the intent alive even when
+    // the max offset is unchanged; dropping it here would re-enable the growth
+    // compensation and shift the target.
+    state = tuiReducer(state, { type: "SET_MAX_SCROLL_OFFSET", offset: 40, explicitIntent: true });
+    assert.equal(state.explicitScrollIntent, true);
+    assert.equal(state.maxScrollOffset, 40);
+
+    state = tuiReducer(state, { type: "CLEAR_EXPLICIT_SCROLL_INTENT" });
+    assert.equal(state.explicitScrollIntent, undefined);
+
+    // A manual scroll also clears it and clamps against the measured range.
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 9, intent: "explicit" });
+    state = tuiReducer(state, { type: "SCROLL_BY", delta: 1 });
+    assert.equal(state.explicitScrollIntent, undefined);
+    assert.equal(state.scrollOffset, 10);
+
+    // A plain jump is not explicit, and returning to the bottom clears any
+    // leftover intent.
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 3 });
+    assert.equal(state.explicitScrollIntent, undefined);
+    state = tuiReducer(state, { type: "SCROLL_TO", offset: 5, intent: "explicit" });
+    state = tuiReducer(state, { type: "SCROLL_TO_BOTTOM" });
+    assert.equal(state.scrollOffset, 0);
+    assert.equal(state.explicitScrollIntent, undefined);
+  });
+
+  it("keeps the earliest user message reachable in a very long session", () => {
+    let state = createInitialState("test-model");
+    // Simulate a long session: many user/assistant turn pairs. The offload
+    // threshold (`transcriptOffloadThreshold`, default 0) drops oldest
+    // entries from memory but always preserves the first user prompt, so the
+    // conversation origin stays scroll-reachable — matching Antigravity-style
+    // history instead of the old hard 500-message truncation.
+    for (let turn = 0; turn < 1500; turn += 1) {
+      state = tuiReducer(state, { type: "USER_MESSAGE", text: `user-${turn}` });
+      state = tuiReducer(state, {
+        type: "LOOP_EVENT",
+        event: { type: "assistant", message: { role: "assistant", content: `assistant-${turn}` } },
+      });
+    }
+
+    // Offload is disabled by default (threshold 0), so the entire 1500-turn
+    // transcript (3000 messages + the initial state) stays resident — scrolling
+    // is physically continuous like Antigravity with no reconstruction gap.
+    assert.ok(state.messages.length >= 3000, `transcript retained in memory, got ${state.messages.length}`);
+    const firstUser = state.messages.find((m) => m.kind === "user");
+    assert.ok(firstUser !== undefined, "earliest user prompt preserved");
+    if (firstUser && firstUser.kind === "user") assert.equal(firstUser.text, "user-0");
+    // The most recent turn is always present (bottom-anchored scroll).
+    const last = state.messages.at(-1);
+    assert.ok(last !== undefined);
+    if (last && last.kind === "assistant") assert.equal(last.text, "assistant-1499");
+  });
+
+  it("keeps the active run status when a notice arrives", () => {
+    const running = tuiReducer(createInitialState("test-model"), { type: "USER_MESSAGE", text: "working" });
+    const state = tuiReducer({ ...running, status: "Running command" }, {
+      type: "ADD_NOTICE",
+      title: "Background task completed",
+      text: "build: completed",
+    });
+    assert.equal(state.busy, true);
+    assert.equal(state.status, "Running command");
   });
 });

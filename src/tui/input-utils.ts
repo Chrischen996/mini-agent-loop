@@ -1,3 +1,5 @@
+import { isTokenStart, takeAtPath } from "../at-refs.ts";
+
 /** Strip terminal control chars while keeping newlines, tabs, and Unicode text. */
 export function sanitizeInput(value: string): string {
   return value
@@ -10,9 +12,6 @@ export type FileAcTrigger = {
   fragment: string;
   replaceFn: (chosen: string) => string;
 };
-
-/** Path atom: letters (incl. CJK), digits, and common filename punctuation. */
-const PATH_ATOM_RE = /[\p{L}\p{N}._/\\()+\-]+/uy;
 
 export function extractFileAcTrigger(input: string): FileAcTrigger | null {
   const atTrigger = extractAtFileAcTrigger(input);
@@ -54,16 +53,7 @@ export function extractBareFileAcTrigger(input: string): FileAcTrigger | null {
 }
 
 /** Collect every @path token; skip email-like word@word. */
-export function parseAtRefs(input: string): string[] {
-  const refs: string[] = [];
-  for (let i = 0; i < input.length; i++) {
-    if (input[i] !== "@" || !isTokenStart(input, i)) continue;
-    const path = takeAtPath(input, i + 1);
-    if (path) refs.push(path);
-    i += path.length;
-  }
-  return refs;
-}
+export { parseAtRefs } from "../at-refs.ts";
 
 export type AcMode =
   | "command"
@@ -72,9 +62,14 @@ export type AcMode =
   | "model-picker"
   | "session-list"
   | "resume-messages"
+  | "background-task-list"
+  | "background-task-actions"
+  | "effort-picker"
+  | "workspace-diff-files"
   | "model-setup"
   | "profile-name"
   | "profile-list"
+  | "custom-model-setup"
   | "multi-agent-model"
   | "multi-agent-mode"
   | "multi-agent-roles"
@@ -97,28 +92,40 @@ export type PromptPlaceholderContext = {
  * the idle composer, so each empty field shows a useful hint.
  */
 export function promptPlaceholder(context: PromptPlaceholderContext = {}): string {
-  if (context.busy) return "Working; type a message to queue";
+  if (context.busy) return "Working; Enter queues \u00b7 Ctrl+Enter or /now steers";
   switch (context.acMode) {
     case "model-picker":
       return "Search models";
     case "model-setup":
+      if (context.modelSetupField === "deleteConfirm") return "y to delete this model, n to cancel";
+      if (context.modelSetupField === "protocol") return "Request/response format: ↑↓ choose Model default, Chat Completions, Responses, or Messages";
       return context.modelSetupField === "baseUrl"
         ? "Enter Base URL"
         : "Enter API key (or leave blank for env)";
     case "profile-name":
       return "Enter a profile name (for example coding-fast)";
+    case "custom-model-setup":
+      if (context.modelSetupField === "provider") return "Enter a provider id (for example my-gateway)";
+      if (context.modelSetupField === "baseUrl") return "Enter Base URL";
+      if (context.modelSetupField === "apiKey") return "Enter API key";
+      if (context.modelSetupField === "protocol") return "Default request/response format: ↑↓ Chat Completions, Responses, or Messages, Enter confirm";
+      if (context.modelSetupField === "modelId") return "Enter model id (optional; Enter discovers models from /models)";
+      if (context.modelSetupField === "reasoning") return "Reasoning? ↑↓ No/Yes, Enter confirm (or type no/yes/all/list)";
+      if (context.modelSetupField === "displayName") return "Enter a custom model name (optional; Enter keeps the provider id)";
+      if (context.modelSetupField === "thinkingLevel") return "Default thinking level: ↑↓ off or an enabled level, Enter confirm";
+      return "Default thinking level: off, minimal, low, medium, high, xhigh, max, or ultra";
     case "profile-list":
       return "↑↓ select profile, Enter activate";
     case "multi-agent-model":
-      return "输入模型 ID (如 deepseek/deepseek-v4-flash) 或直接 Enter 使用当前模型";
+      return "Enter a model ID (e.g. deepseek/deepseek-v4-flash), or press Enter to use the current model";
     case "multi-agent-mode":
-      return "选择模式: 1) planner_worker_reviewer  2) agent_turn — 输入编号后按 Enter";
+      return "Choose a mode: 1) planner_worker_reviewer  2) agent_turn — enter a number and press Enter";
     case "multi-agent-roles":
-      return "为每个子角色选择模型（0=继承主模型，1..n=已有 profile，n+1=新建）";
+      return "Choose a model for each role (0=inherit main model, 1..n=existing profiles, n+1=create new)";
     case "multi-agent-role-new":
-      return "新建模型配置：输入 modelId → baseUrl → apiKey";
+      return "New model profile: enter modelId → baseUrl → apiKey";
     case "multi-agent-task":
-      return "描述你的任务，Enter 启动多智能体";
+      return "Describe the task and press Enter to start the multi-agent workflow";
     default:
       return "Message, /command, or @file reference";
   }
@@ -131,7 +138,10 @@ export function shouldAcceptAutocompleteOnEnter(acMode: AcMode): boolean {
     || acMode === "model"
     || acMode === "model-picker"
     || acMode === "session-list"
-    || acMode === "resume-messages";
+    || acMode === "resume-messages"
+    || acMode === "background-task-list"
+    || acMode === "background-task-actions"
+    || acMode === "workspace-diff-files";
 }
 
 function extractAtFileAcTrigger(input: string): FileAcTrigger | null {
@@ -152,39 +162,3 @@ function extractAtFileAcTrigger(input: string): FileAcTrigger | null {
   return null;
 }
 
-function isTokenStart(input: string, index: number): boolean {
-  return index === 0 || /\s/.test(input[index - 1]!);
-}
-
-/** Read one @ref: first atom, then space-separated pieces that still look like a path. */
-function takeAtPath(input: string, start: number): string {
-  const first = matchPathAtom(input, start);
-  if (!first) return "";
-  let end = start + first.length;
-
-  while (end < input.length && isSpace(input[end]!)) {
-    let next = end + 1;
-    while (next < input.length && isSpace(input[next]!)) next++;
-    const atom = matchPathAtom(input, next);
-    if (!atom || !isPathContinuation(atom)) break;
-    end = next + atom.length;
-  }
-
-  return input.slice(start, end);
-}
-
-function matchPathAtom(input: string, start: number): string {
-  if (start >= input.length) return "";
-  PATH_ATOM_RE.lastIndex = start;
-  const match = PATH_ATOM_RE.exec(input);
-  return match && match.index === start ? match[0] : "";
-}
-
-/** Continue after a space only for filename-like pieces, not English words. */
-function isPathContinuation(atom: string): boolean {
-  return /[./\\()+]|\P{ASCII}/u.test(atom);
-}
-
-function isSpace(ch: string): boolean {
-  return ch === " " || ch === "\t";
-}

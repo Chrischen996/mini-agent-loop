@@ -32,7 +32,7 @@
 - `src/server.ts` 已有 HTTP session、NDJSON 流式消息、session 持久化、fork、rewind、计划 API 和权限 API。
 - `src/session-store.ts` 已使用 JSONL snapshot 持久化 session。
 - `src/skills/` 已支持 `skills/`、`.grok/skills/`、`.claude/skills/` 和用户目录 Skills 发现与激活。
-- `src/plan-act/` 和 `src/plan/` 已有计划生成、审批、执行、状态转换、文件审计和失败记录。
+- `src/plan/` 已有计划生成、审批、执行、状态转换、文件审计和失败记录（原 `src/plan-act/` 已于 2026-12-04 并入）。
 - `src/git/workflow.ts` 已有 checkpoint、undo 和 isolated branch 基础能力。
 
 ### 2.2 当前明确的缺口
@@ -1029,8 +1029,7 @@ src/workflow/finalizer.ts
 修改：
 
 ```text
-src/plan-act/state-machine.ts
-src/plan-act/plan-executor.ts
+src/plan/phase.ts
 src/plan/workflow.ts
 src/validation.ts
 src/git/workflow.ts

@@ -3,8 +3,24 @@ import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import type { LlmConfig } from "../llm/config.ts";
 import { getThinkingLevelChoices } from "../think-intensity.ts";
 import { permissionModeLabel, statusLabel, thinkingLevelLabel } from "./claude-style.ts";
+import { thinkingLevelToDisplay } from "../think-intensity.ts";
 import { TUI_COLORS as C } from "./theme.ts";
 import { terminalStringWidth, truncateTerminalPath } from "./terminal-width.ts";
+
+/**
+ * Rows the bordered status bar occupies: top border, one content row, bottom
+ * border.
+ *
+ * The chrome budget (`getMessageFeedHeight`) subtracts this number, so it
+ * must equal what the status bar actually paints. The component is NOT
+ * height-forced — it renders at its natural content height — which means
+ * this constant can drift from the renderer again if a segment ever wraps
+ * onto a second row. `test/tui-frame-budget-parity.test.ts` renders the bar
+ * at several widths and fails if the two disagree. Lives here (a pure
+ * module) rather than in the component so the headless render model shares
+ * the same number.
+ */
+export const STATUS_BAR_ROWS = 3;
 
 /**
  * One shared description of the stable status chrome.
@@ -24,6 +40,7 @@ export type StatusSegmentRole =
   | "status"
   | "mcp"
   | "queued"
+  | "goal"
   | "cache";
 
 export type StatusSegment = {
@@ -46,7 +63,11 @@ export type StatusLineInput = {
   queuedCount?: number;
   /** Compact MCP connection summary, for example `MCP 2 ready`. */
   mcpStatus?: string;
+  /** Compact goal status segment, for example `Goal 12K/50K`. */
+  goalStatus?: string;
   cacheReadTokens?: number;
+  /** Tokens written to the prompt cache this turn (cache miss/write). */
+  cacheWriteTokens?: number;
   promptTokens?: number;
   /** Total row budget. Optional segments are dropped when the row would not fit. */
   width?: number;
@@ -87,6 +108,11 @@ export function formatTokenCount(value: number): string {
 
 export function permissionModeColor(mode: PermissionMode): string {
   return mode === "plan" ? C.planMode : mode === "bypass" ? C.error : C.info;
+}
+
+function displayThinkingLevel(value: string): string {
+  const canonical = thinkingLevelLabel(value);
+  return thinkingLevelToDisplay(canonical as ModelThinkingLevel) ?? canonical;
 }
 
 /** Labels that describe live work and must not be echoed on an idle prompt. */
@@ -189,7 +215,7 @@ export function buildStatusSegments(input: StatusLineInput): StatusSegment[] {
   const modeLabel = permissionModeLabel(input.permissionMode);
   const mode: ContentSegment = { role: "mode", text: modeLabel, color: permissionModeColor(input.permissionMode), dim: true };
 
-  const thinking = input.thinkingLevel === undefined ? undefined : thinkingLevelLabel(String(input.thinkingLevel));
+  const thinking = input.thinkingLevel === undefined ? undefined : displayThinkingLevel(String(input.thinkingLevel));
   const showThinking = Boolean(thinking) && (input.width === undefined || input.width >= STATUS_THINKING_MIN_WIDTH);
   const thinkingSegment: ContentSegment | undefined = showThinking && thinking
     ? { role: "thinking", text: thinking, color: C.thinking }
@@ -204,19 +230,45 @@ export function buildStatusSegments(input: StatusLineInput): StatusSegment[] {
     ? { role: "context", text: contextUsage, color: C.muted, dim: true }
     : undefined;
 
-  const cacheLabel = input.cacheReadTokens !== undefined && input.cacheReadTokens > 0
-    ? input.promptTokens !== undefined && input.promptTokens > 0
-      ? `Cache ${Math.round((input.cacheReadTokens / input.promptTokens) * 100)}% (${formatTokenCount(input.cacheReadTokens)})`
-      : `Cache ${formatTokenCount(input.cacheReadTokens)}`
+  // Calibration invariant: only render a Cache readout when numerator and
+  // denominator are paired (both present and positive). Without a prompt
+  // count the percentage would be wrong and a bare token count would show a
+  // stale numerator from a different turn. The percentage is clamped to
+  // 0-100 because OpenAI-compatible gateways have been seen to report
+  // cached_tokens larger than prompt_tokens.
+  const cacheReadTokens = input.cacheReadTokens !== undefined && input.cacheReadTokens > 0
+    ? input.cacheReadTokens
     : undefined;
+  const cacheWriteTokens = input.cacheWriteTokens !== undefined && input.cacheWriteTokens > 0
+    ? input.cacheWriteTokens
+    : undefined;
+  const cacheHitRate = cacheReadTokens !== undefined
+    && input.promptTokens !== undefined
+    && input.promptTokens > 0
+    ? Math.min(100, Math.max(0, Math.round((cacheReadTokens / input.promptTokens) * 100)))
+    : undefined;
+  // A read hit renders as a percentage. A write-only turn (the first turn of
+  // a session, or a re-write after invalidation) has no hit rate yet; showing
+  // its write volume distinguishes "cache is warming" from "cache is off".
+  const cacheLabel = cacheHitRate !== undefined && cacheReadTokens !== undefined
+    ? `Cache ${cacheHitRate}% (${formatTokenCount(cacheReadTokens)})`
+    : cacheReadTokens === undefined && cacheWriteTokens !== undefined
+      ? `Cache W ${formatTokenCount(cacheWriteTokens)}`
+      : undefined;
   const showCache = Boolean(cacheLabel) && (input.width === undefined || input.width >= STATUS_CACHE_MIN_WIDTH);
 
-  const tailLabel = idleStatusTail(input.status, input.busy, [modeLabel, ...(thinking ? [thinking] : [])]);
+  const normalizedThinking = thinkingLevelLabel(String(input.thinkingLevel ?? ""));
+  const tailLabel = idleStatusTail(input.status, input.busy, [
+    modeLabel,
+    ...(showThinking && normalizedThinking ? [normalizedThinking] : []),
+    ...(showThinking && thinking ? [thinking] : []),
+  ]);
 
   // Ordered from most to least important; the fitter drops from the end.
   const optional: ContentSegment[] = [
     ...(tailLabel ? [{ role: "status", text: tailLabel, color: C.muted, dim: true } satisfies ContentSegment] : []),
     ...(input.mcpStatus ? [{ role: "mcp", text: input.mcpStatus, color: input.mcpStatus.includes("error") ? C.error : C.muted, dim: true } satisfies ContentSegment] : []),
+    ...(input.goalStatus ? [{ role: "goal", text: input.goalStatus, color: C.running, dim: true } satisfies ContentSegment] : []),
     ...((input.queuedCount ?? 0) > 0 ? [{ role: "queued", text: `${input.queuedCount} queued`, color: C.running, dim: true } satisfies ContentSegment] : []),
     ...(showCache && cacheLabel ? [{ role: "cache", text: cacheLabel, color: C.info, dim: true } satisfies ContentSegment] : []),
   ];

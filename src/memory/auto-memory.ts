@@ -49,8 +49,6 @@ const EXTRACTION_SYSTEM_PROMPT = [
   "Return [] when there is nothing worth remembering.",
 ].join("\n");
 
-type ExtractionAction = "add" | "forget";
-
 type ExtractionItem = {
   key?: unknown;
   content?: unknown;

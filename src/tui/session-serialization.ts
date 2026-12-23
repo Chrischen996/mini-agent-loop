@@ -2,9 +2,11 @@ import { restoreAgentHistory } from "../loop.ts";
 import { contentAsString } from "../content.ts";
 import { switchLlmModel, type LlmConfig } from "../llm/index.ts";
 import { withThinkingLevel } from "../think-intensity.ts";
-import { nextTodoRevision, type TodoItem } from "../todo.ts";
+import { advanceTodoRevisionFloor, isTodoViewMode, nextTodoRevision, type TodoItem, type TodoViewMode } from "../todo.ts";
 import type { AgentMessage } from "../types.ts";
 import type { PersistedSession, PersistedSessionMeta } from "../session-store.ts";
+import { toPersistedQuestion, type AskUserQuestion } from "../communication/ask-user.ts";
+import type { PlanCapture } from "./requirement-commands.ts";
 import {
   findSessionByPrefix,
   formatSessionCandidates,
@@ -15,6 +17,7 @@ export { findSessionByPrefix, formatSessionCandidates, resolveSessionByPrefix };
 export type StartupSessionRequest = {
   sessionId?: string;
   resume: boolean;
+  continueSession: boolean;
   fork: boolean;
 };
 
@@ -25,8 +28,8 @@ export type SessionPickerState = {
   loading: boolean;
 };
 
-/** Navigation hint for the Ink session picker. */
-export const SESSION_PICKER_HINT = "Tab fill /resume  ·  Enter resume selected  ↑↓ navigate  Esc close";
+/** Keep the session picker contract identical across Ink and ANSI renderers. */
+export const SESSION_PICKER_HINT = "Enter/Tab resume selected  ·  ↑↓ navigate  ·  Esc close";
 
 export function createSessionPickerState(
   command: SessionPickerState["command"],
@@ -61,18 +64,35 @@ export function parseResumeCommand(value: string): { prefix: string } | undefine
   return match ? { prefix: match[1]?.trim() ?? "" } : undefined;
 }
 
-/** Parse startup session flags for the Ink TUI and headless callers. */
+export type ForeignResumeCommand = {
+  source: "claude" | "codex";
+  reference: string;
+};
+
+export function parseForeignResumeCommand(value: string): ForeignResumeCommand | undefined {
+  const match = value.trim().match(/^\/?resume-(claude|codex)(?:\s+(.*))?$/i);
+  if (!match) return undefined;
+  return {
+    source: match[1]!.toLowerCase() as ForeignResumeCommand["source"],
+    reference: match[2]?.trim() ?? "",
+  };
+}
+
+/** Parse startup session flags shared by the ANSI, legacy, and Ink entrypoints. */
 export function getStartupSessionRequest(
   argv: readonly string[] = process.argv.slice(2),
   env: { MINI_AGENT_SESSION_ID?: string } = process.env,
 ): StartupSessionRequest {
   let sessionId = env.MINI_AGENT_SESSION_ID?.trim() || undefined;
+  let explicitSessionId = false;
   let resume = Boolean(sessionId);
+  let continueSession = false;
   let fork = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--continue") {
       resume = true;
+      continueSession = true;
       continue;
     }
     if (arg === "--fork-session") {
@@ -87,6 +107,7 @@ export function getStartupSessionRequest(
       const next = argv[index + 1];
       if (next && !next.startsWith("--")) {
         sessionId = next.trim() || undefined;
+        explicitSessionId = Boolean(sessionId);
         index += 1;
       }
       continue;
@@ -94,9 +115,15 @@ export function getStartupSessionRequest(
     if (arg?.startsWith("--resume=")) {
       resume = true;
       sessionId = arg.slice("--resume=".length).trim() || undefined;
+      explicitSessionId = Boolean(sessionId);
     }
   }
-  return { sessionId, resume, fork };
+  return {
+    sessionId: continueSession && !explicitSessionId ? undefined : sessionId,
+    resume,
+    continueSession,
+    fork,
+  };
 }
 
 /** A normal TUI launch starts a new session; restore only when explicitly requested. */
@@ -129,15 +156,7 @@ export function toPersistedTodos(
 ): PersistedSession["todos"] {
   if (!items) return undefined;
   return items.map((item) => ({
-    id: item.id,
-    content: item.content,
-    activeForm: item.activeForm,
-    // The wire format predates TUI-only failed/skipped states.
-    status: item.status === "completed"
-      ? "completed" as const
-      : item.status === "in_progress"
-        ? "in_progress" as const
-        : "pending" as const,
+    ...item,
   }));
 }
 
@@ -147,11 +166,9 @@ export function fromPersistedTodos(
 ): TodoItem[] | undefined {
   if (!items) return undefined;
   return items.map((item) => ({
-    id: item.id,
-    content: item.content,
+    ...item,
     activeForm: item.activeForm ?? item.content,
-    status: item.status,
-    source: "model" as const,
+    source: item.source ?? "model",
   }));
 }
 
@@ -216,7 +233,25 @@ export type RestoredTuiSession = {
   history: AgentMessage[];
   todos?: TodoItem[];
   todoRevision: number;
+  /** Panel view mode saved with the session; absent for older records. */
+  todoViewMode?: TodoViewMode;
+  /** Unanswered question, with specdev context reconstructed from its capture. */
+  pendingQuestion?: AskUserQuestion;
+  /** Unfinished `/specdev` clarification context; absent for older sessions. */
+  planCapture?: PlanCapture;
 };
+
+/** Keep an active spec capture durable even after its question is answered. */
+export function pendingQuestionSnapshotFields(
+  question: (AskUserQuestion & { cursor?: number; selected?: readonly number[] }) | undefined,
+  capture: PlanCapture | null,
+  options: { clearPendingQuestion?: boolean } = {},
+): Pick<PersistedSession, "pendingQuestion" | "pendingSpecCapture"> {
+  return {
+    ...(capture?.kind === "spec" ? { pendingSpecCapture: { prompt: capture.prompt } } : {}),
+    ...(!options.clearPendingQuestion && question ? { pendingQuestion: toPersistedQuestion(question) } : {}),
+  };
+}
 
 /** Rebuild the transcript and presentation state shared by all TUI entrypoints. */
 export function restoreTuiSession(
@@ -225,9 +260,24 @@ export function restoreTuiSession(
   restoreHistory: SessionHistoryRestorer = (value, prompt) => restoreAgentHistory(value.messages, prompt),
 ): RestoredTuiSession {
   const todos = fromPersistedTodos(session.todos);
+  const todoRevision = session.todoVersion ?? (todos ? nextTodoRevision() : 0);
+  const pendingSpecCapture = typeof session.pendingSpecCapture?.prompt === "string"
+    ? session.pendingSpecCapture
+    : undefined;
+  advanceTodoRevisionFloor(todoRevision);
   return {
     history: restoreHistory(session, systemPrompt),
     todos,
-    todoRevision: session.todoVersion ?? (todos ? nextTodoRevision() : 0),
+    todoRevision,
+    todoViewMode: isTodoViewMode(session.todoViewMode) ? session.todoViewMode : undefined,
+    pendingQuestion: session.pendingQuestion
+      ? {
+          ...session.pendingQuestion,
+          ...(pendingSpecCapture ? { workflow: "specdev-clarification" as const } : {}),
+        }
+      : undefined,
+    planCapture: pendingSpecCapture
+      ? { prompt: pendingSpecCapture.prompt, kind: "spec" }
+      : undefined,
   };
 }

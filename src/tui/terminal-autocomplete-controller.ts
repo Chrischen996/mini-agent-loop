@@ -3,8 +3,14 @@ import { listCandidates } from "./file-completion.ts";
 import { modelChoices } from "./model-command.ts";
 import type { ModelRef } from "../models.ts";
 import type { PersistedSessionMeta } from "../session-store.ts";
-import type { ModelSetupState, PendingProfileSetup, ProfileListState, RoleSetupState } from "./types.ts";
+import type { CustomModelSetupState, ModelSetupState, PendingProfileSetup, ProfileListState, RoleSetupState, ProfileSummary } from "./types.ts";
+import {
+  filterConfiguredModelProfiles,
+  loadConfiguredModelProfiles,
+  type ModelPickerSection,
+} from "./model-picker.ts";
 import type { ResumeMessageCandidate } from "./session-serialization.ts";
+import { MODEL_PROTOCOL_CHOICES } from "./model-protocol-choices.ts";
 import { type AcMode, type FileAcTrigger } from "./input-utils.ts";
 import {
   currentAutocompleteNavIndex,
@@ -20,12 +26,15 @@ export type TerminalAutocompleteState = {
   commands: CommandDef[];
   files: string[];
   models: string[];
+  configuredModels: ProfileSummary[];
+  modelPickerSection: ModelPickerSection;
   sessions: PersistedSessionMeta[];
   resumeMessages?: ResumeMessageCandidate[];
   modelContextWindows: Record<string, number>;
   modelQuery: string;
   fileFragment: string;
   modelSetup?: ModelSetupState;
+  customModelSetup?: CustomModelSetupState;
   pendingProfileSetup?: PendingProfileSetup;
   profileListState?: ProfileListState;
   roleSetup?: RoleSetupState;
@@ -44,6 +53,11 @@ export type TerminalAutocompleteOptions = {
   commands?: readonly CommandDef[];
   listSessionIds?: () => Promise<string[]>;
   listSessions?: () => Promise<PersistedSessionMeta[]>;
+  /**
+   * Delete a highlighted saved profile from the model picker's Configured
+   * models section (Ctrl+D). Resolve `true` to refresh the list in place.
+   */
+  onModelPickerDeleteConfigured?: (name: string) => Promise<boolean>;
 };
 
 const EMPTY_STATE: TerminalAutocompleteState = {
@@ -52,12 +66,15 @@ const EMPTY_STATE: TerminalAutocompleteState = {
   commands: [],
   files: [],
   models: [],
+  configuredModels: [],
+  modelPickerSection: "catalog",
   sessions: [],
   resumeMessages: [],
   modelContextWindows: {},
   modelQuery: "",
   fileFragment: "",
   modelSetup: undefined,
+  customModelSetup: undefined,
   pendingProfileSetup: undefined,
   profileListState: undefined,
   roleSetup: undefined,
@@ -74,6 +91,9 @@ export class TerminalAutocompleteController {
   private requestId = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly options: TerminalAutocompleteOptions;
+  private configuredModels: ProfileSummary[] = [];
+  private modelPickerLoadId = 0;
+  private modelPickerSectionPinned = false;
 
   constructor(options: TerminalAutocompleteOptions) {
     this.options = options;
@@ -168,7 +188,15 @@ export class TerminalAutocompleteController {
     if (resolution.kind === "sticky") return;
     if (resolution.kind === "model-picker") {
       const choices = modelChoices(resolution.query);
-      this.setState({ ...EMPTY_STATE, mode: "model-picker", modelQuery: resolution.query, models: choices.references, modelContextWindows: choices.contextWindows });
+      const configuredModels = filterConfiguredModelProfiles(this.configuredModels, resolution.query);
+      // Default to the catalog ("All models") section so Enter on a fresh
+      // picker always re-enters the credential form; saved profiles activate
+      // only after an explicit left-arrow switch to the configured section.
+      const modelPickerSection: ModelPickerSection = this.modelPickerSectionPinned
+        ? this.state.modelPickerSection
+        : "catalog";
+      const activeCount = modelPickerSection === "configured" ? configuredModels.length : choices.references.length;
+      this.setState({ ...EMPTY_STATE, mode: "model-picker", modelQuery: resolution.query, models: choices.references, configuredModels, modelPickerSection, modelContextWindows: choices.contextWindows, index: Math.min(this.state.index, Math.max(0, activeCount - 1)) });
       return;
     }
     if (resolution.kind === "command") {
@@ -200,6 +228,9 @@ export class TerminalAutocompleteController {
     if (this.timer) clearTimeout(this.timer);
     this.requestId += 1;
     this.fileTrigger = null;
+    this.modelPickerLoadId += 1;
+    this.configuredModels = [];
+    this.modelPickerSectionPinned = false;
     this.setState({ ...EMPTY_STATE });
   }
 
@@ -207,12 +238,51 @@ export class TerminalAutocompleteController {
     this.setState({ ...EMPTY_STATE, mode: "resume-messages", resumeMessages: [...messages] });
   }
 
-  openModelPicker(query = "", models?: ModelRef[]): void {
+  openModelPicker(query = "", models?: ModelRef[], section?: ModelPickerSection): void {
     const choices = modelChoices(query, models);
+    const requestId = ++this.modelPickerLoadId;
+    // Match the hook: an explicit section (e.g. reopening right after the
+    // add-custom-model save path) pins the picker there; a bare open keeps the
+    // catalog default.
+    this.modelPickerSectionPinned = section !== undefined;
     // Match Ink's openModelPicker: keep a bare query so empty input displays
     // the `Search models` placeholder rather than `/model `.
     this.options.setInput(query);
-    this.setState({ ...EMPTY_STATE, mode: "model-picker", modelQuery: query, models: choices.references, modelContextWindows: choices.contextWindows });
+    this.setState({ ...EMPTY_STATE, mode: "model-picker", modelQuery: query, models: choices.references, modelContextWindows: choices.contextWindows, modelPickerSection: section ?? "catalog" });
+    void loadConfiguredModelProfiles().then((profiles) => {
+      if (requestId !== this.modelPickerLoadId || this.state.mode !== "model-picker") return;
+      this.configuredModels = profiles;
+      const configuredModels = filterConfiguredModelProfiles(profiles, this.state.modelQuery);
+      this.setState({
+        ...this.state,
+        configuredModels,
+        // Keep the requested section (matching the sync branch above): a bare
+        // open lands on the catalog; an explicit section stays pinned.
+        modelPickerSection: this.modelPickerSectionPinned
+          ? this.state.modelPickerSection
+          : "catalog",
+        index: 0,
+      });
+    });
+  }
+
+  /**
+   * Reload the Configured models list in place after a profile mutation
+   * (deletion, or the add-custom-model save path reopens the picker).
+   */
+  refreshConfiguredModels(): void {
+    if (this.state.mode !== "model-picker") return;
+    const requestId = ++this.modelPickerLoadId;
+    void loadConfiguredModelProfiles().then((profiles) => {
+      if (requestId !== this.modelPickerLoadId || this.state.mode !== "model-picker") return;
+      this.configuredModels = profiles;
+      const configuredModels = filterConfiguredModelProfiles(profiles, this.state.modelQuery);
+      this.setState({
+        ...this.state,
+        configuredModels,
+        index: Math.min(this.state.index, Math.max(0, configuredModels.length - 1)),
+      });
+    });
   }
 
   openModelSetup(setup: ModelSetupState): void {
@@ -259,6 +329,13 @@ export class TerminalAutocompleteController {
   handleKey(key: AutocompleteNavKey): boolean {
     const state = this.state;
 
+    if (state.mode === "model-setup" && state.modelSetup?.field === "protocol" && (key.upArrow || key.downArrow)) {
+      const current = state.modelSetup.protocolIndex ?? 0;
+      const next = Math.min(Math.max(current + (key.upArrow ? -1 : 1), 0), MODEL_PROTOCOL_CHOICES.length - 1);
+      if (next !== current) this.setState({ ...state, modelSetup: { ...state.modelSetup, protocolIndex: next } });
+      return true;
+    }
+
     // Role-setup wizard has its own 2D navigation (role × profile + "new model").
     if (state.mode === "role-setup" && state.roleSetup) {
       const rs = state.roleSetup;
@@ -291,7 +368,11 @@ export class TerminalAutocompleteController {
     const action = resolveAutocompleteNav(state.mode, key, navIndex, {
       commands: state.argumentCandidates?.length ?? state.commands.length,
       files: state.files.length,
-      models: state.models.length,
+      models: state.mode === "model-picker" && state.modelPickerSection === "configured"
+        ? state.configuredModels.length
+        : state.models.length,
+      configuredModels: this.configuredModels.length,
+      modelPickerSection: state.modelPickerSection,
       profiles: state.profileListState?.profiles.length ?? 0,
       sessions: state.mode === "resume-messages" ? (state.resumeMessages?.length ?? 0) : state.sessions.length,
     });
@@ -326,15 +407,33 @@ export class TerminalAutocompleteController {
         return true;
       }
       case "accept-model": {
+        if (state.mode === "model-picker" && state.modelPickerSection === "configured") {
+          const profile = state.configuredModels[state.index];
+          if (profile) this.options.setInput(`/model ${profile.model}`);
+          this.clear();
+          return true;
+        }
         const chosen = state.models[state.index];
         if (chosen) this.options.setInput(`/model ${chosen}`);
         this.clear();
         return true;
       }
+      case "toggle-model-section":
+        this.modelPickerSectionPinned = true;
+        this.setState({ ...state, modelPickerSection: action.section, index: 0 });
+        return true;
       case "accept-session": {
         const session = state.sessions[state.index];
         if (session) this.options.setInput(`/resume ${session.id}`);
         this.clear();
+        return true;
+      }
+      case "delete-configured-model": {
+        const profile = state.configuredModels[state.index];
+        if (!profile) return true;
+        void this.options.onModelPickerDeleteConfigured?.(profile.name).then((succeeded) => {
+          if (succeeded) this.refreshConfiguredModels();
+        });
         return true;
       }
       case "cancel":

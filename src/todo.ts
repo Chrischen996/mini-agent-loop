@@ -12,6 +12,13 @@ export function nextTodoRevision(): number {
   return todoRevisionCounter;
 }
 
+/** Keep newly generated revisions newer than the version restored from disk. */
+export function advanceTodoRevisionFloor(revision: number): void {
+  if (Number.isSafeInteger(revision) && revision > todoRevisionCounter) {
+    todoRevisionCounter = revision;
+  }
+}
+
 export function isTodoRevisionNewer(currentRevision: number | undefined, incomingRevision: number): boolean {
   return incomingRevision > (currentRevision ?? 0);
 }
@@ -35,6 +42,17 @@ export type TodoItem = {
 };
 
 export type TodoViewMode = "hidden" | "compact" | "expanded";
+
+/**
+ * Type guard for a persisted view mode.
+ *
+ * The value round-trips through a JSON session file, so a hand-edited or
+ * forward-written record can carry anything; anything unrecognized must fall
+ * back to the caller's default instead of throwing during a resume.
+ */
+export function isTodoViewMode(value: unknown): value is TodoViewMode {
+  return value === "hidden" || value === "compact" || value === "expanded";
+}
 
 export function normalizeTodoText(value: string): string {
   return value.replace(/\s+/g, " ").trim();

@@ -46,6 +46,30 @@ export type PlanExecutionState = {
   baseline?: PlanExecutionBaseline;
 };
 
+export type PlanRequirementState = {
+  task: string;
+  criteria: string[];
+  round: number;
+  maxRounds: number;
+  phase: RequirementPhase;
+  /**
+   * Whether the single post-budget repair round for this spec lifecycle has
+   * been reserved. Absent on documents written before the field existed, and
+   * read back as `false`, so a legacy gap report still gets its one repair
+   * round. Once `true` it is never cleared until the spec is re-edited (a
+   * fresh lifecycle), which resets the whole requirement state.
+   */
+  repairUsed?: boolean;
+  judgements?: CriterionJudgementSnapshot[];
+};
+
+/** A stored judgement keeps only the fields the preview and verdict need. */
+export type CriterionJudgementSnapshot = {
+  criterion: string;
+  passed: boolean;
+  evidence: string;
+};
+
 export type PlanDocument = {
   version: 2;
   id: string;
@@ -59,7 +83,25 @@ export type PlanDocument = {
   updatedAt: string;
   cwd: string;
   execution?: PlanExecutionState;
+  /** Spec-loop progress for `/specdev`; absent for plain plans. */
+  requirement?: PlanRequirementState;
+  /**
+   * Monotonic spec revision. Bumped on every spec edit so a running
+   * execution can detect that the spec it started from has been replaced
+   * and refuse to write its outcome back onto the newer document.
+   * Absent on documents written before the field existed (reads as 0).
+   */
+  revision?: number;
 };
+
+/** Phases a spec run can report; mirrors `src/requirement/session.ts`. */
+export type RequirementPhase =
+  | "needs-approval"
+  | "needs-coder-model"
+  | "running"
+  | "done"
+  | "gap-report"
+  | "cancelled";
 
 /** Legacy v1 plan file shape (still written for compatibility). */
 export type PlanFile = {
@@ -94,7 +136,12 @@ export function createPlanDocument(input: {
   status?: PlanStatus;
   approvedBy?: string;
   id?: string;
+  requirement?: PlanRequirementState;
 }): PlanDocument {
+  // A freshly created plan starts a new spec lifecycle: any carried
+  // requirement state (from a previous spec) must not leak into it, so the
+  // repair-round reservation in particular is cleared.
+  const requirement = input.requirement ? { ...input.requirement, repairUsed: false } : undefined;
   const now = new Date().toISOString();
   const summary = parsePlan(input.prompt, input.rawMarkdown);
   return {
@@ -109,7 +156,24 @@ export function createPlanDocument(input: {
     createdAt: now,
     updatedAt: now,
     cwd: input.cwd,
+    requirement,
+    revision: 0,
   };
+}
+
+/**
+ * Whether a saved plan represents work that is still in flight.
+ *
+ * The Todo panel is a projection of the *current* session's work, so mounting
+ * it from whatever happens to sit on disk is wrong: a plan left behind by a
+ * previous conversation (pending, approved-and-idle, completed, rejected) is
+ * history, not an active checklist. Only `executing` survives a restart as
+ * something the panel should show, because it is the one status that means a
+ * run was cut off mid-way. Everything else stays readable through
+ * `/plan-show` without occupying rows in a brand-new terminal.
+ */
+export function isPlanInFlight(doc: PlanDocument): boolean {
+  return doc.status === "executing";
 }
 
 export function planDocumentToSummary(doc: PlanDocument): PlanSummary {

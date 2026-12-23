@@ -7,7 +7,7 @@
  * context.
  */
 
-import type { AgentRuntimeRef, LoopEvent } from "../loop.ts";
+import type { AgentRuntimeRef, GlobalBudgetState, LoopEvent } from "../loop.ts";
 import type { RuntimeExecutionContext } from "../runtime/policy-types.ts";
 import type { ToolExecutionAuditEvent, ToolExecutionBroker } from "../runtime/tool-execution-broker.ts";
 import type { ChatFn, LlmConfig } from "../llm/index.ts";
@@ -17,6 +17,7 @@ import type { PermissionMode, PermissionTurnContext } from "../permissions.ts";
 import type { Tool } from "../tools/types.ts";
 import type { ThinkingMode } from "../thinking-policy.ts";
 import type { AgentMessage } from "../types.ts";
+import type { SubagentTaskRegistry } from "./task-registry.ts";
 
 // ─── Subagent configuration ─────────────────────────────────────────────────
 
@@ -101,8 +102,16 @@ export type SubagentToolOptions = {
    * When set, each subagent checks against the budget before running.
    */
   globalTokenBudget?: number;
+  /**
+   * Global call budget shared across all subagents (parent + children):
+   * the total number of subagent launches allowed before further launches
+   * are rejected. Panels (batch waves) that cannot be covered by the
+   * remaining call budget are rejected before any child launches
+   * (Grok Build `agent_budget` semantics).
+   */
+  agentBudgetCalls?: number;
   /** Internal shared state used by nested subagents and batch siblings. */
-  globalBudgetState?: { used: number; limit: number };
+  globalBudgetState?: GlobalBudgetState;
   /**
    * Callback to deduct tokens from the global budget and check limits.
    * Called with accumulated tokens after each assistant event.
@@ -115,8 +124,44 @@ export type SubagentToolOptions = {
   globalConcurrencyLimit?: number;
   /** Full tool set available to the parent; subagent picks a subset. */
   parentTools: ToolProvider;
+  /** Shared task registry for background lifecycle and transcript recovery. */
+  taskRegistry?: SubagentTaskRegistry;
+  /** Start a detached worker for background tasks when the client supports it. */
+  launchBackgroundTask?: (input: {
+    taskId: string;
+    ownerSessionId?: string;
+    args: SubagentArgs;
+  }) => Promise<void>;
+  /** Start a detached worker that owns a persisted asynchronous batch job. */
+  launchAsyncBatch?: (input: { jobId: string; ownerSessionId?: string; workerOptions?: Record<string, unknown> }) => Promise<void>;
+  /** Job ID being executed by the current detached batch worker. */
+  batchWorkerJobId?: string;
+  /** CLI options persisted with async jobs for restart fidelity. */
+  batchWorkerOptions?: Record<string, unknown>;
+  /** Internal task ID executed by a detached worker process. */
+  workerTaskId?: string;
+  /** Max time a foreground subagent may block before continuing in the background. */
+  subagentAwaitBudgetMs?: number;
   /** Pre-defined subagent profiles. */
   profiles?: SubagentProfile[];
+  /**
+   * Base directory for `isolation: "worktree"` subagents: dedicated git
+   * worktrees are created under it (via the parent's GitWorkflow).
+   * Default: `$MINI_AGENT_WORKTREE_DIR` or `~/.mini-agent/worktrees`.
+   */
+  worktreeBaseDir?: string;
+  /**
+   * Directory of the owning git repository that sources `isolation:
+   * "worktree"` worktrees. Defaults to the parent's project cwd.
+   */
+  worktreeSourceCwd?: string;
+  /**
+   * Per-session subagent concurrency cap (Grok Build coordinator admission,
+   * session scope): at most this many subagents of one owning session run
+   * at a time across all processes; extra spawns wait for a free slot.
+   * The global limit (MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT) applies on top.
+   */
+  sessionConcurrencyLimit?: number;
   /** Preprocessors inherited by the subagent. */
   preprocessors?: MessagePreprocessor[];
   /** Cancellation signal propagated to the subagent. */
@@ -138,6 +183,8 @@ export type SubagentToolOptions = {
   permissionTurn?: PermissionTurnContext;
   /** Resolve the current parent turn while the tool is reused across turns. */
   getPermissionTurn?: () => PermissionTurnContext | undefined;
+  /** Create a same-policy permission turn that can outlive the parent turn. */
+  getBackgroundPermissionTurn?: () => PermissionTurnContext;
   /** Mutable parent runtime updated by the shared agent loop. */
   parentRuntime?: AgentRuntimeRef;
   /** Runtime identity and policy propagated to child tool execution. */
@@ -159,13 +206,23 @@ export type SubagentToolOptions = {
    * @example { researcher: llmConfigFromProfile, coder: llmConfigFromProfile }
    */
   roleLlmConfigs?: Record<string, import("../llm/index.ts").LlmConfig>;
+  /** Conversation-specific role models override global bindings and profile defaults. */
+  sessionRoleLlmConfigs?: Record<string, import("../llm/index.ts").LlmConfig>;
 };
 
 // ─── Tool call arguments (what the LLM sends) ───────────────────────────────
 
 export type SubagentArgs = {
+  /** Internal stable task ID supplied by a persisted batch job. */
+  taskId?: string;
+  /** Internal marker for a batch whose call slots were reserved atomically. */
+  _callBudgetReserved?: boolean;
   /** The task / prompt to send to the subagent. */
   task: string;
+  /** Return immediately with a task ID. Defaults to true when a registry is configured. */
+  runInBackground?: boolean;
+  /** Continue a completed subagent transcript under the same task ID. */
+  resumeFrom?: string;
   /**
    * Name of a pre-defined profile to use.
    * When omitted, `systemPrompt` / `tools` / `maxTurns` can be set ad-hoc.
@@ -213,6 +270,15 @@ export type SubagentArgs = {
    */
   inheritContextHistory?: boolean;
   /**
+   * Filesystem isolation for this subagent: "none" (default, shared
+   * workspace) or "worktree" (the child runs inside a dedicated Git
+   * worktree, so its edits never touch the parent workspace until the
+   * branch is merged). Ignored for nested subagents and when the child
+   * has no git repository to base a worktree on; creation failures
+   * fall back to the shared workspace instead of hard-failing.
+   */
+  isolation?: SubagentIsolationMode;
+  /**
    * Optional parent message history to pass to the subagent when
    * `inheritContextHistory` is true. Used internally by the subagent tool.
    */
@@ -221,14 +287,25 @@ export type SubagentArgs = {
   tokenBudget?: number;
 };
 
+/**
+ * Filesystem isolation modes for subagents (Grok Build-style task isolation).
+ * "none" keeps the child in the parent workspace; "worktree" gives it a
+ * dedicated git worktree whose branch can be reviewed and merged separately.
+ */
+export type SubagentIsolationMode = "none" | "worktree";
+
 // ─── Parallel subagent batch arguments ───────────────────────────────────────
 
 /**
  * A single task within a parallel batch.
  */
 export type SubagentBatchTask = {
+  /** Internal marker for a batch whose call slots were reserved atomically. */
+  _callBudgetReserved?: boolean;
   /** Unique label for this task within the batch. */
   label: string;
+  /** Labels that must complete successfully before this task starts. */
+  dependsOn?: string[];
   /** The task / prompt for this subagent. */
   task: string;
   /** Profile name to use. */
@@ -249,6 +326,8 @@ export type SubagentBatchTask = {
   skillNames?: string[];
   /** Whether to inherit the parent's current message history. */
   inheritContextHistory?: boolean;
+  /** Filesystem isolation override for this batch task ("worktree" = dedicated git worktree). */
+  isolation?: SubagentIsolationMode;
   /** Optional token budget limit for this specific batch task. */
   tokenBudget?: number;
 };
@@ -257,8 +336,21 @@ export type SubagentBatchTask = {
  * Arguments for the `subagent_batch` tool — runs multiple subagents in parallel.
  */
 export type SubagentBatchArgs = {
-  /** Array of tasks to run in parallel. */
-  tasks: SubagentBatchTask[];
+  /** Use async actions to submit and inspect a process-local DAG job. */
+  mode?: "sync" | "async";
+  action?: "submit" | "status" | "result" | "wait";
+  jobId?: string;
+  waitTimeoutMs?: number;
+  /** Array of tasks to run in parallel or as a dependency graph. */
+  tasks?: SubagentBatchTask[];
+  /** Compile a bounded, parent-planned growth DAG into `tasks`. */
+  growth?: {
+    rootTask: string;
+    growthFactor: number;
+    maxWaves: number;
+    maxTotalChildren: number;
+    isolation?: "none" | "worktree";
+  };
   /**
    * Maximum concurrent subagents. When undefined or 0, all tasks run
    * concurrently (original behavior). When set, batches are processed
@@ -269,7 +361,8 @@ export type SubagentBatchArgs = {
    * Budget allocation strategy for parallel tasks.
    * "equal" – divide remaining global budget evenly across tasks.
    * "priority" – use task.tokenBudget when provided, otherwise fall back to equal share.
-   * "dynamic" – currently treated like "equal" (runtime rebalancing reserved for later).
+   * "dynamic" – wave-level rebalancing: the remaining global token budget is
+   * re-split evenly at the start of each dependency wave (sync batches only).
    */
   budgetAllocation?: {
     strategy: "equal" | "priority" | "dynamic";
@@ -320,6 +413,7 @@ export type SubagentCost = {
 export type SubagentErrorKind =
   | "timeout"
   | "api"
+  | "rate_limit"
   | "compaction"
   | "max_turns"
   | "abort"
@@ -355,12 +449,21 @@ export type SubagentEvent =
       depth: number;
     }
   | {
+      type: "subagent_backgrounded";
+      id: string;
+      task: string;
+      depth: number;
+      ownerSessionId?: string;
+    }
+  | {
       type: "subagent_end";
       /** Unique id for this subagent invocation. */
       id: string;
       result: string;
-      /** Whether the subagent finished normally. */
+      /** Whether the subagent finished normally (no truncation or fallback). */
       success: boolean;
+      /** Present when the subagent returned a usable but incomplete result. */
+      partial?: boolean;
       depth: number;
       turns: number;
       /** Cumulative token usage across all turns (0 when unavailable). */
@@ -375,4 +478,8 @@ export type SubagentEvent =
       errors?: Array<{ message: string; kind: SubagentErrorKind }>;
       /** Whether auto-delegation was inherited from the parent (false = deliberate isolation). */
       autoDelegationInherited: boolean;
+      /** Isolated git worktree the sub-agent executed in (worktree isolation). */
+      worktreePath?: string;
+      /** Branch of the isolated worktree; merge it to bring changes into the main checkout. */
+      worktreeBranch?: string;
     };

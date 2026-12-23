@@ -3,7 +3,16 @@ import { fileURLToPath } from "node:url";
 import { imagePart, textPart } from "../content.ts";
 import { resolveWorkspacePath } from "../workspace.ts";
 import type { ContentPart, ImageMimeType } from "../types.ts";
-import type { Tool, ToolResult } from "../tools/types.ts";
+import { resolveToolProvider, type Tool, type ToolProvider, type ToolResult, type ToolExecutionOptions } from "../tools/types.ts";
+import {
+  searchWithFallback,
+  setBuiltinSearchProvider,
+} from "./search-providers.ts";
+import type {
+  SearchOptions as ProviderSearchOptions,
+  SearchResponse as ProviderSearchResponse,
+  McpSearchAuthorization,
+} from "./search-providers.ts";
 
 const MAX_RESULT_CHARS = 30_000;
 const MAX_SEARCH_QUERIES = 8;
@@ -34,6 +43,25 @@ type SearchResponse = {
   provider?: string;
   inlineContent?: ExtractedContent[];
 };
+
+function toProviderSearchResponse(response: SearchResponse): ProviderSearchResponse {
+  return {
+    answer: response.answer,
+    results: response.results,
+    ...(response.provider ? { provider: response.provider } : {}),
+    ...(response.inlineContent
+      ? {
+          inlineContent: response.inlineContent.map((content) => ({
+            url: content.url,
+            ...(content.title ? { title: content.title } : {}),
+            ...(content.content ? { content: content.content } : {}),
+            ...(content.status !== undefined ? { status: content.status } : {}),
+            ...(content.error ? { error: content.error } : {}),
+          })),
+        }
+      : {}),
+  };
+}
 
 type StoredQuery = {
   query: string;
@@ -97,6 +125,8 @@ export type WebAccessModuleLoader = () => Promise<WebAccessModules>;
 
 export type WebAccessToolOptions = {
   moduleLoader?: WebAccessModuleLoader;
+  mcpTools?: ToolProvider;
+  mcpApproval?: McpSearchAuthorization;
 };
 
 type WebAccessStorageModules = Pick<WebAccessModules, "generateId" | "storeResult" | "getResult">;
@@ -175,6 +205,27 @@ function providerSelection(value: unknown): unknown {
   if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
   if (Array.isArray(value)) return stringList(value, "provider", 20).map((entry) => entry.toLowerCase());
   throw new Error("provider must be a provider name or a non-empty provider array");
+}
+
+/** Read the persisted search config (if any) to inject a Tavily/Brave/Exa key. */
+function loadSearchConfig(): { provider?: string; apiKey?: string; baseUrl?: string } {
+  const config = loadSearchConfigSync();
+  if (!config) return {};
+  return {
+    ...(config.provider ? { provider: config.provider } : {}),
+    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+    ...(config.baseUrl ? { baseUrl: config.baseUrl } : {}),
+  };
+}
+
+/** Set an env var for the duration of a call, restoring the previous value after. */
+function installTemporaryEnv(key: string, value: string): () => void {
+  const prev = process.env[key];
+  process.env[key] = value;
+  return () => {
+    if (prev === undefined) delete process.env[key];
+    else process.env[key] = prev;
+  };
 }
 
 function makeToolResult(content: string, isError = false): ToolResult {
@@ -438,6 +489,18 @@ function createModuleAccessors(options: WebAccessToolOptions): WebAccessModuleAc
   };
 }
 
+import { loadSearchConfigSync } from "../search-config/index.ts";
+
+export {
+  createDuckDuckGoProvider,
+  createMcpSearchProvider,
+  createBuiltinProvider,
+  clearSearchProviderCache,
+  type SearchProviderName,
+  type SearchProviderConfig,
+  type SearchOptions,
+} from "./search-providers.ts";
+
 export function createWebAccessTools(cwd: string, options: WebAccessToolOptions = {}): Tool[] {
   const resolvedCwd = path.resolve(cwd);
   const modules = createModuleAccessors(options);
@@ -449,7 +512,7 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
     source: WEB_SOURCE,
     annotations: { readOnlyHint: true, openWorldHint: true },
     parameters: searchSchema(),
-    async execute(rawArgs, signal) {
+    async execute(rawArgs, signal, execution?: ToolExecutionOptions) {
       const args = asRecord(rawArgs);
       try {
         throwIfAborted(signal);
@@ -458,21 +521,48 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
         const numResults = optionalNumber(args.numResults, "numResults", 1, 20);
         const recencyFilter = optionalRecency(args.recencyFilter);
         const domainFilter = args.domainFilter === undefined ? undefined : stringList(args.domainFilter, "domainFilter", 50);
-        const provider = providerSelection(args.provider);
+        const searchConfig = loadSearchConfig();
+        const provider = providerSelection(args.provider) ?? searchConfig.provider;
         const includeContent = args.includeContent === true;
-        const search = await modules.search();
+        // Persisted search config (e.g. Tavily key from ~/.mini-agent/search.json).
+        const needsKey = provider === "tavily" || provider === "brave" || provider === "exa";
+        const envVar = provider === "tavily"
+          ? "TAVILY_API_KEY"
+          : provider === "brave" ? "BRAVE_API_KEY" : "EXA_API_KEY";
+        // Inject the persisted key for the duration of this call only. The
+        // underlying module reads its credential from the environment, and
+        // mutating it globally would leak the key to unrelated requests.
+        const restoreEnv = needsKey && searchConfig.apiKey
+          ? installTemporaryEnv(envVar, searchConfig.apiKey)
+          : undefined;
+        // Set the built-in provider so the three-layer registry can fall back to it.
+        setBuiltinSearchProvider(async (q, opts: ProviderSearchOptions) => {
+          const mod = await modules.search();
+          return toProviderSearchResponse(await mod(q, {
+            ...(opts.numResults !== undefined ? { numResults: opts.numResults } : {}),
+            ...(opts.recencyFilter ? { recencyFilter: opts.recencyFilter } : {}),
+            ...(opts.domainFilter ? { domainFilter: opts.domainFilter } : {}),
+            ...(opts.signal ? { signal: opts.signal } : {}),
+          }));
+        });
         const queryResults: StoredQuery[] = [];
         const inlineContent: ExtractedContent[] = [];
+        try {
         for (const query of queryValues) {
           throwIfAborted(signal);
           try {
-            const response = await search(query, {
+            const response = await searchWithFallback(query, {
               ...(numResults !== undefined ? { numResults } : {}),
               ...(recencyFilter ? { recencyFilter } : {}),
               ...(domainFilter ? { domainFilter } : {}),
-              ...(provider !== undefined ? { provider } : {}),
-              includeContent,
+              ...(typeof provider === "string"
+                ? { provider: provider as import("./search-providers.ts").SearchProviderName }
+                : {}),
               signal,
+            }, {
+              tools: resolveToolProvider(options.mcpTools ?? []),
+              authorize: options.mcpApproval,
+              permissionMode: execution?.permissionMode,
             });
             queryResults.push({
               query,
@@ -481,11 +571,20 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
               error: null,
               provider: response.provider,
             });
-            inlineContent.push(...(response.inlineContent ?? []));
+            inlineContent.push(...(response.inlineContent ?? []).map((content) => ({
+              url: content.url,
+              title: content.title ?? "",
+              content: content.content ?? "",
+              error: content.error ?? null,
+              ...(content.status !== undefined ? { status: content.status } : {}),
+            })));
           } catch (error) {
             if (isAbortError(error)) throw error;
             queryResults.push({ query, answer: "", results: [], error: errorMessage(error) });
           }
+        }
+        } finally {
+          restoreEnv?.();
         }
         const successful = queryResults.filter((entry) => !entry.error);
         if (successful.length === 0) {
@@ -529,13 +628,13 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
     source: WEB_SOURCE,
     annotations: { readOnlyHint: true, openWorldHint: true },
     parameters: fetchSchema(),
-    async execute(rawArgs, signal) {
+    async execute(rawArgs, signal, execution?: ToolExecutionOptions) {
       const args = asRecord(rawArgs);
       try {
         throwIfAborted(signal);
         const urls = stringList(args.urls ?? args.url, "url", MAX_FETCH_URLS);
         if (urls.length === 0) return makeToolResult("url or urls is required", true);
-        await validateFetchTargets(urls, resolvedCwd);
+        await validateFetchTargets(urls, execution?.cwd ?? resolvedCwd);
         const mode = args.mode === undefined ? undefined : args.mode;
         if (mode !== undefined && mode !== "readable" && mode !== "raw") {
           return makeToolResult('mode must be "readable" or "raw"; answer mode is not available in the native adapter', true);

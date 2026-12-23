@@ -236,4 +236,55 @@ describe("TurnRunner kernel", () => {
     assert.equal(runner.getHistory().at(-1)?.role, "tool");
     void store;
   });
+
+  it("builds fresh history from the boot prompt context (workspace snapshot + agentsMd)", async () => {
+    const { store } = makeStore();
+    const runner = new TurnRunner({
+      store,
+      llm: testLlm(),
+      tools: () => [],
+      permissionManager: new PermissionManager("bypass"),
+      permissionSessionId: "kernel-snapshot",
+      chat: async () => ({ role: "assistant", content: "ok" }),
+      systemPromptContext: {
+        agentsMd: "Headless repo instructions.",
+        workspaceSnapshot: { generatedAt: 1_700_000_000_000, content: "git: main abc1234\nREADME.md\n" },
+      },
+    });
+
+    const system = runner.getHistory()[0];
+    assert.equal(system?.role, "system");
+    const prompt = String(system?.content ?? "");
+    assert.match(prompt, /Headless repo instructions\./);
+    assert.match(prompt, /### Workspace Snapshot/);
+    assert.match(prompt, /git: main abc1234/);
+    assert.match(prompt, /Read current files before editing/);
+    // The snapshot sits before the [MODE] marker so an in-place mode rewrite
+    // cannot drop it (same invariant as the loop path).
+    const markerIndex = prompt.indexOf("[MODE]");
+    const snapshotIndex = prompt.indexOf("### Workspace Snapshot");
+    assert.ok(markerIndex > 0, "mode marker present for bypass mode");
+    assert.ok(snapshotIndex > 0 && snapshotIndex < markerIndex, "snapshot precedes the [MODE] marker");
+
+    // resetHistory keeps the same baseline.
+    runner.resetHistory("plan");
+    const resetPrompt = String(runner.getHistory()[0]?.content ?? "");
+    assert.match(resetPrompt, /### Workspace Snapshot/);
+    assert.match(resetPrompt, /mode=plan/);
+  });
+
+  it("falls back to the bare default prompt without a boot context", () => {
+    const { store } = makeStore();
+    const runner = new TurnRunner({
+      store,
+      llm: testLlm(),
+      tools: () => [],
+      permissionManager: new PermissionManager("plan"),
+      permissionSessionId: "kernel-plain",
+      chat: async () => ({ role: "assistant", content: "ok" }),
+    });
+    const prompt = String(runner.getHistory()[0]?.content ?? "");
+    assert.doesNotMatch(prompt, /### Workspace Snapshot/);
+    assert.doesNotMatch(prompt, /request_permission_mode/, "headless prompt must not advertise the confirmation card");
+  });
 });

@@ -18,24 +18,15 @@
 import type {
   TuiState,
   TuiAction,
-  ChatMessage,
-  ThinkingDisplayMode,
-  PermissionMode,
-  SessionPhase,
-  ImageAttachment,
-  PendingPermissionState,
-  WorkflowStep,
-  TaskSummaryStatus,
 } from "../state.ts";
-import type { ExecutionPlan } from "../../plan-act/types.ts";
-import type { PlanDocument } from "../../plan/document.ts";
-import type { TodoItem, TodoViewMode } from "../../todo.ts";
 import { tuiReducer, createInitialState } from "../state.ts";
 
 // ── Slice 1: transcript ───────────────────────────────────────────────
 export type TranscriptSlice = Pick<
   TuiState,
   | "messages"
+  | "transcriptOffloadThreshold"
+  | "transcriptOffloadNotified"
   | "subagentById"
   | "toolById"
   | "subagentIndexById"
@@ -92,11 +83,14 @@ export type RuntimeSlice = Pick<
   | "turnStartedAt"
   | "lastStreamAt"
   | "busy"
+  | "autoContinueCount"
   | "modelName"
   | "usedTokens"
   | "contextTokens"
   | "cacheReadTokens"
   | "spinnerMessage"
+  | "streamRetryCommittedText"
+  | "streamSealPending"
 >;
 
 // ── Slice 7: view (presentation-only, no agent semantics) ────────────
@@ -105,6 +99,7 @@ export type ViewSlice = Pick<
   | "expandedThinking"
   | "focusedMessageIndex"
   | "scrollOffset"
+  | "explicitScrollIntent"
   | "maxScrollOffset"
   | "pendingImages"
 >;
@@ -132,7 +127,7 @@ const SLICE_KEYS: Array<[
   readonly (keyof TuiState)[],
 ]> = [
   ["transcript", [
-    "messages", "subagentById", "toolById", "subagentIndexById",
+    "messages", "transcriptOffloadThreshold", "transcriptOffloadNotified", "subagentById", "toolById", "subagentIndexById",
     "toolIndexById", "subagentRevision", "toolRevision",
     "subagentChange", "toolChange", "activeToolId", "contextCompactions",
   ]],
@@ -142,13 +137,15 @@ const SLICE_KEYS: Array<[
   ]],
   ["todos", ["todos", "todoPlan", "todoItems", "todoRevision", "todoViewMode"]],
   ["plan", ["phase", "currentPlan"]],
-  ["permission", ["permissionMode", "pendingPermission"]],
+  ["permission", ["permissionMode", "pendingPermission", "pendingModeRequest"]],
   ["runtime", [
     "streamingText", "streamingReasoning", "streamingTextParts",
     "streamingReasoningParts", "turnStartedAt", "lastStreamAt", "busy",
-    "modelName", "usedTokens", "contextTokens", "cacheReadTokens", "spinnerMessage",
+    "autoContinueCount", "modelName", "usedTokens", "contextTokens",
+    "cacheReadTokens", "spinnerMessage",
+    "streamRetryCommittedText", "streamSealPending",
   ]],
-  ["view", ["expandedThinking", "focusedMessageIndex", "scrollOffset", "maxScrollOffset", "pendingImages"]],
+  ["view", ["expandedThinking", "focusedMessageIndex", "scrollOffset", "explicitScrollIntent", "maxScrollOffset", "pendingImages"]],
   ["notices", ["status", "thinkingMode"]],
 ];
 
@@ -250,13 +247,7 @@ export function transcriptSliceReducer(
   return projectToSlices(full).transcript;
 }
 
-export type {
-  ChatMessage,
-  ThinkingDisplayMode,
-  PermissionMode,
-  SessionPhase,
-} from "../state.ts";
-export type { ExecutionPlan } from "../../plan-act/types.ts";
+export type { ExecutionPlan } from "../../plan/types.ts";
 export type { PlanDocument } from "../../plan/document.ts";
 export type { TodoItem, TodoViewMode } from "../../todo.ts";
 export type {

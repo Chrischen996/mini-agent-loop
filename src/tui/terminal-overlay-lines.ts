@@ -1,14 +1,30 @@
-import type { ExecutionPlan } from "../plan-act/types.ts";
-import type { PendingPermissionState } from "./state.ts";
+import type { ExecutionPlan } from "../plan/types.ts";
+import type { PendingModeRequestState, PendingPermissionState, PendingQuestionState } from "./state.ts";
+import {
+  askUserCardRows,
+  askUserOptionRows,
+  formatAskUserOptionRow,
+  formatAskUserOtherRow,
+} from "./ask-user-card-metrics.ts";
 import type { RenderLine } from "./render-lines.ts";
+import { PICKER_HEADING_PREFIX } from "./render-lines.ts";
+import {
+  assertCardBudget,
+  panelBottomLine,
+  panelContentLine,
+  panelTopLine,
+  type PanelTone,
+} from "./card-frame.ts";
 import type { TerminalAutocompleteState } from "./terminal-autocomplete-controller.ts";
 import type { TodoEditorState } from "./todo-editor.ts";
 import { PICKER_SELECTED_MARKER, PICKER_UNSELECTED_MARKER, TODO_EDITOR_DRAFT_HINT, TODO_EDITOR_SELECT_HINT, permissionRiskLabel, toolArgumentSummary } from "./claude-style.ts";
-import { terminalStringWidth } from "./terminal-width.ts";
 import { toolVisualName } from "./tool-lines.ts";
+import { ADD_CUSTOM_MODEL_ROW, configuredModelDetailText, configuredModelRowText, modelSetupLabel } from "./model-picker.ts";
 import { executionStepStatusToTodoStatus, todoIcon } from "./todo-format.ts";
 import { SESSION_PICKER_HINT } from "./session-serialization.ts";
 import { commandUsageColumn } from "./slash-commands.ts";
+import { modeRequestLabel } from "./mode-request.ts";
+import { MODEL_PROTOCOL_CHOICES } from "./model-protocol-choices.ts";
 import {
   modelNameColumn,
   modelNameLabel,
@@ -22,69 +38,38 @@ import {
   sessionRowContent,
 } from "./picker-window.ts";
 import { formatContextWindow } from "./status-line.ts";
+import { customModelChoiceOptions } from "./features/model-profile/add-custom-model.ts";
 
-type PanelTone = RenderLine["tone"];
+// Re-export the card chrome primitives so existing importers (tests,
+// terminal-render-model) keep resolving through this module while the single
+// implementation lives in card-frame.ts.
+export { panelTopLine, panelContentLine, panelBottomLine, type PanelTone } from "./card-frame.ts";
 
-function clipPanelText(value: string, width: number): string {
-  if (terminalStringWidth(value) <= width) return value;
-  let result = "";
-  let used = 0;
-  for (const grapheme of value) {
-    const next = terminalStringWidth(grapheme);
-    if (used + next > Math.max(0, width - 1)) break;
-    result += grapheme;
-    used += next;
-  }
-  return `${result}…`;
-}
+/**
+ * Row budget for the cards that render between the feed and the input row.
+ *
+ * Derived from the render functions themselves instead of a hand-written
+ * number: `useSessionLayout` used to reserve 4 rows for a 6-row card, so the
+ * frame overflowed by two rows every time a permission request appeared.
+ * Both the Ink components and these headless rows are top border + 4 content
+ * rows + bottom border.
+ */
+export const PERMISSION_CARD_ROWS = 6;
+export const MODE_REQUEST_CARD_ROWS = 6;
 
-/** Shared full-width card rows used by permission, plan, and tool panels. */
-export function panelTopLine(key: string, title: string, width?: number, tone?: PanelTone): RenderLine {
-  if (width === undefined) return { key, text: title, prefix: "╭─ ", style: "border", tone, bold: true };
-  const safeWidth = Math.max(12, width);
-  const caption = `─ ${clipPanelText(title, safeWidth - 6)} `;
-  const fill = Math.max(1, safeWidth - 2 - terminalStringWidth(caption));
-  return { key, text: `╭${caption}${"─".repeat(fill)}╮`, style: "border", tone, bold: true };
-}
-
-export function panelContentLine(
-  key: string,
-  text: string,
-  style: RenderLine["style"],
-  options: { width?: number; tone?: PanelTone; dim?: boolean; bold?: boolean; strikethrough?: boolean } = {},
-): RenderLine {
-  if (options.width === undefined) {
-    return {
-      key,
-      text,
-      prefix: "│  ",
-      style,
-      tone: options.tone,
-      dim: options.dim,
-      bold: options.bold,
-      strikethrough: options.strikethrough,
-    };
-  }
-  const safeWidth = Math.max(12, options.width);
-  const payloadWidth = Math.max(1, safeWidth - 4);
-  const clipped = clipPanelText(text, payloadWidth);
-  const padding = " ".repeat(Math.max(0, payloadWidth - terminalStringWidth(clipped)));
-  return {
-    key,
-    text: `${clipped}${padding} │`,
-    prefix: "│ ",
-    style,
-    tone: options.tone,
-    dim: options.dim,
-    bold: options.bold,
-    strikethrough: options.strikethrough,
-  };
-}
-
-export function panelBottomLine(key: string, width?: number): RenderLine {
-  if (width === undefined) return { key, text: "", prefix: "╰─ ", style: "border", dim: true };
-  const safeWidth = Math.max(12, width);
-  return { key, text: `╰${"─".repeat(safeWidth - 2)}╯`, style: "border", dim: true };
+/**
+ * Exact row count for the plan approval card.
+ *
+ * The card is variable: top + summary + up to 4 steps + optional "more" row +
+ * risks + options + keys + bottom. Reserving a flat 3 rows under-reserved by
+ * eight, so the frame overflowed (and Ink clears the whole screen on overflow)
+ * every time a plan went up for review.
+ */
+export function planApprovalCardRows(plan: ExecutionPlan | undefined): number {
+  if (!plan) return 0;
+  const stepRows = Math.min(plan.steps.length, 4) + (plan.steps.length > 4 ? 1 : 0);
+  // top + summary + steps + risks + options + keys + bottom
+  return 6 + stepRows;
 }
 
 /**
@@ -98,7 +83,7 @@ export function permissionPanelRenderLines(request?: PendingPermissionState, wid
   const target = argument ? ` (${argument})` : "";
   const risk = permissionRiskLabel(request.risk);
   const tone: PanelTone = request.risk === "high" ? "error" : "running";
-  return [
+  const rows = [
     panelTopLine("permission-top", `⚠ Permission required`, width, tone),
     panelContentLine("permission-title", `${toolVisualName(request.tool)}${target}`, "assistant", { width, tone, bold: true }),
     panelContentLine("permission-risk", `Risk: ${risk}`, "muted", { width, dim: true }),
@@ -106,6 +91,95 @@ export function permissionPanelRenderLines(request?: PendingPermissionState, wid
     panelContentLine("permission-options", `❯ A Allow  ·  D/Enter Deny  ·  Esc cancel`, "assistant", { width, tone: "running", bold: true }),
     panelBottomLine("permission-bottom", width),
   ];
+  return assertCardBudget("permission", rows, PERMISSION_CARD_ROWS);
+}
+
+/**
+ * Headless row model for the model-initiated mode-switch card.
+ *
+ * Same 6-row footprint as the permission card so both renderers reserve the
+ * same feed height (see `useSessionLayout.permissionRows`).
+ */
+export function modeRequestRenderLines(request?: PendingModeRequestState, width?: number): RenderLine[] {
+  if (!request) return [];
+  const rows = [
+    panelTopLine("mode-request-top", `⇄ Mode switch requested`, width, "running"),
+    panelContentLine("mode-request-target", modeRequestLabel(request.mode), "assistant", { width, tone: "running", bold: true }),
+    panelContentLine("mode-request-reason", request.reason, "muted", { width, dim: true }),
+    panelContentLine("mode-request-options", `❯ A Switch  ·  D/Enter/Esc keep current`, "assistant", { width, tone: "running", bold: true }),
+    panelContentLine("mode-request-hint", "The model asked; nothing changes until you accept.", "muted", { width, dim: true }),
+    panelBottomLine("mode-request-bottom", width),
+  ];
+  return assertCardBudget("mode request", rows, MODE_REQUEST_CARD_ROWS);
+}
+
+/**
+ * Terminal row model for the `ask_user` question card.
+ *
+ * One row per option (windowed by `askUserOptionRows`) so the height matches
+ * the Ink panel exactly; `askUserCardRows` is the single source of truth the
+ * layout budget reserves. A mismatch here overflows the frame and Ink clears
+ * the screen, so the rendered count is asserted against the budget.
+ */
+export function askUserRenderLines(question?: PendingQuestionState, width?: number): RenderLine[] {
+  if (!question) return [];
+  const options = question.options ?? [];
+  const rows: RenderLine[] = [
+    panelTopLine("ask-user-top", `? ${question.title ?? "Question"}`, width, "running"),
+    panelContentLine("ask-user-question", question.question, "assistant", { width, bold: true }),
+  ];
+  if (options.length > 0) {
+    const { start, end } = askUserOptionRows(options, question.cursor);
+    rows.push(panelContentLine("ask-user-options", "Choose an option", "muted", { width, dim: true }));
+    for (let index = start; index < end; index += 1) {
+      rows.push(panelContentLine(
+        `ask-user-option-${index}`,
+        formatAskUserOptionRow(
+          options[index]!,
+          index,
+          index === question.cursor,
+          question.multiSelect,
+          question.selected.includes(index),
+          question.recommended?.includes(index) ?? false,
+        ),
+        "assistant",
+        { width, bold: index === question.cursor, background: index === question.cursor ? "selection" : undefined },
+      ));
+    }
+    rows.push(panelContentLine(
+      "ask-user-other",
+      formatAskUserOtherRow(question.cursor === options.length, options.length),
+      "assistant",
+      {
+        width,
+        bold: question.cursor === options.length,
+        background: question.cursor === options.length ? "selection" : undefined,
+      },
+    ));
+    rows.push(panelContentLine(
+      "ask-user-hint",
+      `↑/↓ Move  ·  Enter Answer  ·  O Other${question.workflow === "specdev-clarification" ? "  ·  M Change coder model" : ""}  ·  Esc Skip`,
+      "muted",
+      { width, dim: true },
+    ));
+  } else {
+    // Placeholder where the option list goes, so a free-form card reserves the
+    // same ASK_USER_BASE_ROWS as the Ink panel (which shows its title row here).
+    rows.push(panelContentLine("ask-user-options", "(free-form answer in the prompt)", "muted", { width, dim: true }));
+    rows.push(panelContentLine(
+      "ask-user-hint",
+      question.workflow === "specdev-clarification"
+        ? "Type answer or /specdev-model <model> to switch coder  ·  Enter send  ·  Esc skip"
+        : "Type answer in prompt  ·  Enter send  ·  Esc skip",
+      "muted",
+      { width, dim: true },
+    ));
+  }
+  if (question.reason) {
+    rows.push(panelContentLine("ask-user-reason", question.reason, "muted", { width, dim: true }));
+  }
+  rows.push(panelBottomLine("ask-user-bottom", width));
+  return assertCardBudget("ask_user", rows, askUserCardRows(question));
 }
 
 /** Terminal row model for the same plan approval summary rendered by Ink. */
@@ -142,7 +216,7 @@ export function planApprovalRenderLines(plan?: ExecutionPlan, width?: number): R
     panelContentLine("plan-keys", "A approve  ·  R reject", "muted", { width, dim: true }),
     panelBottomLine("plan-bottom", width),
   );
-  return rows;
+  return assertCardBudget("plan approval", rows, planApprovalCardRows(plan));
 }
 
 /**
@@ -171,6 +245,7 @@ export function todoEditorRenderLines(state?: TodoEditorState, width?: number): 
           bold: selected,
           dim: !selected && todo.status === "completed",
           strikethrough: todo.status === "completed",
+          background: selected ? "selection" : undefined,
         },
       ));
     }
@@ -226,7 +301,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       pickerPageItems("resume-messages", candidates.length, maxItems),
     );
     const rows: RenderLine[] = [
-      { key: "autocomplete-resume-title", text: pickerTitleText("resume-messages"), prefix: "⌘ ", style: "muted", bold: true },
+      { key: "autocomplete-resume-title", text: pickerTitleText("resume-messages"), prefix: PICKER_HEADING_PREFIX, style: "muted", bold: true },
     ];
     if (candidates.length === 0) {
       rows.push({ key: "autocomplete-resume-empty", text: "No selectable messages", style: "muted", tone: "running", dim: true });
@@ -257,7 +332,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       {
         key: "autocomplete-session-title",
         text: state.sessionCommand === "resume" ? "Resume sessions" : "Saved sessions",
-        prefix: "⌘ ",
+        prefix: PICKER_HEADING_PREFIX,
         style: "muted",
         bold: true,
       },
@@ -301,10 +376,57 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
 
   const argumentPalette = Boolean(state.argumentCandidates && state.argumentPrefix);
   // The headless command palette uses Ink's `usage  description` column layout.
+  const modelRows = state.mode === "model";
+  if (state.mode === "model-picker") {
+    const configuredModels = state.configuredModels ?? [];
+    const configured = state.modelPickerSection === "configured";
+    const catalogItems = state.models.map((model) => ({
+      key: model,
+      label: model === ADD_CUSTOM_MODEL_ROW
+        ? modelNameLabel("Add custom model", false)
+        : modelNameLabel(model, model === context?.currentModel),
+      detail: model === ADD_CUSTOM_MODEL_ROW
+        ? "discover models from a gateway"
+        : `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`,
+    }));
+    const items = configured
+      ? configuredModels.map((profile) => ({ key: profile.name, label: configuredModelRowText(profile), detail: configuredModelDetailText(profile) }))
+      : catalogItems;
+    const { visible, start } = pickerVisibleWindow(items, state.index, pickerPageItems(state.mode, items.length, maxItems));
+    const rows: RenderLine[] = [
+      { key: "autocomplete-title", text: pickerTitleText(state.mode, { query: state.modelQuery }), prefix: PICKER_HEADING_PREFIX, style: "muted", bold: true },
+      {
+        key: "autocomplete-model-sections",
+        text: `${configured ? "[Configured models]" : "Configured models"} (${configuredModels.length})    ${!configured ? "[All models]" : "All models"} (${state.models.length})`,
+        style: "muted",
+        tone: "running",
+      },
+    ];
+    if (visible.length === 0) {
+      rows.push({ key: "autocomplete-empty", text: configured ? "No configured models" : "No matching models", style: "muted", tone: "running", dim: true });
+    }
+    for (const [offset, item] of visible.entries()) {
+      const index = start + offset;
+      const text = configured || !item.detail
+        ? item.label
+        : `${item.label.padEnd(Math.max(4, modelNameColumn(visible.map((row) => row.key))))}${item.detail}`;
+      rows.push({
+        key: `autocomplete-${index}-${item.key}`,
+        text: `${index === state.index ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER} ${text}`,
+        style: index === state.index ? "assistant" : "muted",
+        tone: index === state.index ? "running" : "default",
+      });
+    }
+    if (items.length > visible.length) {
+      rows.push({ key: "autocomplete-more", text: pickerRangeText(start, visible.length, items.length), style: "muted", dim: true });
+    }
+    rows.push({ key: "autocomplete-hint", text: pickerHintText(state.mode), style: "muted", dim: true });
+    return rows;
+  }
   const values = argumentPalette
     ? state.argumentCandidates!
     : state.mode === "command" ? state.commands.map((item) => item.usage)
-    : state.mode === "file" ? state.files
+      : state.mode === "file" ? state.files
       : state.models;
   // Second column: command descriptions and model context sizes, matching the
   // Ink FileAutocomplete/ModelPicker overlays.
@@ -312,8 +434,10 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
     ? []
     : state.mode === "command"
       ? state.commands.map((item) => item.description)
-      : state.mode === "model" || state.mode === "model-picker"
-        ? values.map((model) => `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`)
+      : modelRows
+        ? (values as string[]).map((model) => model === ADD_CUSTOM_MODEL_ROW
+          ? "discover models from a gateway"
+          : `${formatContextWindow(state.modelContextWindows[model] ?? 0)} context`)
         : [];
   if (state.mode === "role-setup" && state.roleSetup) {
     const rs = state.roleSetup;
@@ -347,13 +471,106 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   }
   if (state.mode === "model-setup" && state.modelSetup) {
     const setup = state.modelSetup;
+    const modelLabel = modelSetupLabel(setup.model);
+    const protocolRows: RenderLine[] = setup.field === "protocol"
+      ? MODEL_PROTOCOL_CHOICES.map((choice, index) => {
+          const selected = index === (setup.protocolIndex ?? 0);
+          return panelContentLine(
+            `autocomplete-model-protocol-${index}`,
+            `${selected ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER} ${choice.label}  ${choice.description}`,
+            selected ? "assistant" : "muted",
+            { tone: selected ? "running" : "default", bold: selected, background: selected ? "selection" : undefined },
+          );
+        })
+      : [];
     return [
-      { key: "autocomplete-model-setup-title", text: "Configure model", prefix: "⚙ ", style: "assistant", tone: "running", bold: true },
-      { key: "autocomplete-model-setup-model", text: `Model: ${setup.model.provider}/${setup.model.id}`, style: "muted" },
+      {
+        key: "autocomplete-model-setup-title",
+        text: setup.onComplete?.kind?.startsWith("specdev-coder") ? "Configure spec coder model" : "Configure model",
+        prefix: "⚙ ",
+        style: "assistant",
+        tone: "running",
+        bold: true,
+      },
+      { key: "autocomplete-model-setup-model", text: `Model: ${modelLabel}`, style: "muted" },
       { key: "autocomplete-model-setup-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
       { key: "autocomplete-model-setup-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
+      ...protocolRows,
+      {
+        key: "autocomplete-model-setup-delete",
+        text: setup.field === "deleteConfirm"
+          ? `Delete ${modelLabel}? This cannot be undone.`
+          : "Delete",
+        style: setup.field === "deleteConfirm" ? "error" as const : "muted" as const,
+        tone: setup.field === "deleteConfirm" ? "error" as const : "default" as const,
+      },
       ...(setup.error ? [{ key: "autocomplete-model-setup-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
-      { key: "autocomplete-model-setup-hint", text: "Enter confirm field  ·  Esc cancel", style: "muted", dim: true },
+      {
+        key: "autocomplete-model-setup-hint",
+        text: setup.field === "deleteConfirm"
+          ? "y confirm  ·  n or Esc cancel"
+          : setup.field === "protocol"
+            ? "↑↓ choose API  ·  Enter confirm  ·  Esc cancel"
+          : "Enter confirm field  ·  type delete to remove  ·  Esc cancel",
+        style: "muted",
+        dim: true,
+      },
+    ];
+  }
+  if (state.mode === "custom-model-setup" && state.customModelSetup) {
+    const setup = state.customModelSetup;
+    const choiceOptions = customModelChoiceOptions(setup);
+    const choiceIndex = Math.max(
+      0,
+      Math.min(setup.choiceIndex ?? 0, Math.max(0, choiceOptions.length - 1)),
+    );
+    const visibleChoiceCount = Math.max(
+      1,
+      pickerPageItems("custom-model-setup", choiceOptions.length, maxItems),
+    );
+    const { visible: visibleChoices, start: choiceStart } = pickerVisibleWindow(
+      choiceOptions,
+      choiceIndex,
+      visibleChoiceCount,
+    );
+    const choiceTitle = setup.field === "protocol"
+      ? "Default request/response format"
+      : setup.field === "reasoning"
+        ? "Reasoning levels?"
+        : "Default thinking level";
+    return [
+      { key: "autocomplete-custom-model-title", text: "Add custom model", prefix: "⚙ ", style: "assistant", tone: "running", bold: true },
+      { key: "autocomplete-custom-model-provider", text: `Provider: ${setup.field === "provider" ? "editing" : setup.provider}`, style: "muted" },
+      { key: "autocomplete-custom-model-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
+      { key: "autocomplete-custom-model-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
+      { key: "autocomplete-custom-model-protocol", text: `Protocol: ${setup.field === "protocol" ? "editing" : setup.protocol}`, style: "muted" },
+      { key: "autocomplete-custom-model-id", text: `Model id: ${setup.field === "modelId" ? "editing (optional)" : (setup.modelId || "discover from /models")}`, style: "muted" },
+      { key: "autocomplete-custom-model-reasoning", text: `Reasoning: ${setup.field === "reasoning" ? "editing" : setup.reasoning ? (setup.reasoningLevels?.join(", ") || "yes") : "no"}`, style: "muted" },
+      { key: "autocomplete-custom-model-thinking", text: `Thinking level: ${setup.field === "thinkingLevel" ? "editing" : setup.thinkingLevel}`, style: "muted" },
+      { key: "autocomplete-custom-model-display-name", text: `Display name: ${setup.field === "displayName" ? "editing" : (setup.displayName || setup.provider)}`, style: "muted" },
+      ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
+      ...(choiceOptions.length > 0
+        ? [
+            { key: "autocomplete-custom-model-choice-title", text: choiceTitle, style: "assistant" as const },
+            ...visibleChoices.map((option, visibleIndex) => {
+              const index = choiceStart + visibleIndex;
+              const selected = index === choiceIndex;
+              return {
+                key: `autocomplete-custom-model-choice-${option.value}`,
+                text: `${selected ? PICKER_SELECTED_MARKER : PICKER_UNSELECTED_MARKER} ${option.label}${option.description ? `  ${option.description}` : ""}`,
+                style: selected ? "assistant" as const : "muted" as const,
+                tone: selected ? "running" as const : "default" as const,
+                bold: selected,
+              };
+            }),
+            ...(choiceOptions.length > visibleChoices.length
+              ? [{ key: "autocomplete-custom-model-choice-more", text: pickerRangeText(choiceStart, visibleChoices.length, choiceOptions.length), style: "muted" as const, dim: true }]
+              : []),
+            { key: "autocomplete-custom-model-choice-hint", text: "↑↓ select  ·  Enter confirm  ·  Esc cancel", style: "muted" as const, dim: true },
+          ]
+        : [
+            { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level", style: "muted" as const, dim: true },
+          ]),
     ];
   }
   if (state.mode === "profile-name" && state.pendingProfileSetup) {
@@ -393,11 +610,12 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   // Same page size, window, and clipped-list footer as the Ink overlays. The
   // ANSI palette used to hardcode twelve rows without scrolling, so arrowing
   // past row twelve moved the marker off screen.
-  const modelRows = state.mode === "model" || state.mode === "model-picker";
   const { visible: visibleValues, start } = pickerVisibleWindow(values, state.index, pickerPageItems(state.mode, values.length, maxItems));
   const visibleDetails = details.slice(start, start + visibleValues.length);
   const labels = modelRows
-    ? visibleValues.map((model) => modelNameLabel(model, model === context?.currentModel))
+    ? (visibleValues as string[]).map((model) => model === ADD_CUSTOM_MODEL_ROW
+      ? modelNameLabel("Add custom model", false)
+      : modelNameLabel(model, model === context?.currentModel))
     : visibleValues;
   const detailColumn = visibleDetails.length === 0
     ? 0
@@ -412,7 +630,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
   });
 
   const rows: RenderLine[] = [
-    { key: "autocomplete-title", text: title, prefix: "⌘ ", style: "muted", bold: true },
+    { key: "autocomplete-title", text: title, prefix: PICKER_HEADING_PREFIX, style: "muted", bold: true },
   ];
   if (visibleValues.length === 0) {
     rows.push({

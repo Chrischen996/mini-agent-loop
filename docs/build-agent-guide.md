@@ -1,122 +1,136 @@
-# Build a Coding Agent (Grok Build style)
+# Build an Agent with mini-agent-loop
 
-This shows how to create a specialized coding agent function using mini-agent-loop.
+The package exposes a supported SDK entry point for embedding the agent loop,
+selecting built-in tools, configuring a model, adding subagents, or mounting the
+HTTP server. Import from the package root instead of depending on internal
+`src/` paths.
 
-## Quick Start
+## Run a coding agent
 
-```typescript
-import { buildAgent } from "./examples/build-agent.ts"
-
-const result = await buildAgent("add rate limiting to the API", {
-  cwd: "/path/to/your/project",
-})
-
-console.log(result.text)  // what the agent produced
-console.log(result.turns) // how many turns it took
-```
-
-## How It Works
-
-### 1. Core pieces you need
-
-| Piece | Source | Purpose |
-|-------|--------|---------|
-| `runAgentLoop` | `src/loop.ts` | The main agent loop — takes text + options, returns messages |
-| `createTools(cwd)` | `src/tools/index.ts` | File read/write/grep/bash tools |
-| `loadLlmConfigFromEnv()` | `src/llm/config.ts` | Reads `.env` + profiles to get LLM config |
-| `createSubagentTool()` | `src/subagent/index.ts` | Spawns child agents for parallel work |
-| `coderProfile` | `src/subagent/profiles.ts` | Pre-configured coding agent persona |
-
-### 2. Minimal version (no subagents)
+Install the package and set the selected provider's API key in the environment.
+This example uses the package's model configuration loader and built-in coding
+tools:
 
 ```typescript
-import { runAgentLoop } from "./src/loop.ts"
-import { createTools } from "./src/tools/index.ts"
-import { loadLlmConfigFromEnv } from "./src/llm/config.ts"
+import {
+  createDefaultTools,
+  loadLlmConfigFromEnv,
+  runAgentLoop,
+} from "@krischen99999/mini-agent-loop";
 
-const llm = loadLlmConfigFromEnv()
-const tools = createTools(process.cwd(), { allowWrite: true })
+const llm = loadLlmConfigFromEnv();
+const tools = createDefaultTools(process.cwd(), {
+  tools: ["read", "bash", "edit", "write"],
+});
 
-const messages = await runAgentLoop("write a hello world script", {
+const messages = await runAgentLoop("Add rate limiting to the API", {
   llm,
   tools,
-  maxTurns: 10,
-})
+  maxTurns: 20,
+  autoValidate: true,
+  // Write access is an explicit choice for an embedded coding agent.
+  permissionMode: "bypass",
+});
 
-const answer = messages.at(-1)?.content
+const answer = [...messages].reverse().find((message) => message.role === "assistant");
+console.log(answer?.content ?? "");
 ```
 
-### 3. With subagent delegation
+`runAgentLoop` returns the complete agent history. The SDK enforces `plan` mode
+by default, so tools that write, run processes, or otherwise exceed the
+read-only policy return an error result without executing. Set
+`permissionMode: "bypass"` only when the embedding application intends to allow
+the supplied tools to execute. This policy also covers automatic validation
+and checkpoint tools created by the loop.
+
+Hosts that already own tool authorization can pass `authorizeTool` or a
+`permissionTurn`; the loop preserves that permission boundary. `ask` mode
+requires one of those host-provided contexts, since a headless SDK call cannot
+display an interactive approval request. `maxTurns` provides a hard stop, while
+`autoValidate` runs the configured validation after successful write-like tool
+calls.
+
+## Configure a model directly
+
+Use `makeLlmConfig` when the host application owns provider configuration:
 
 ```typescript
-import { createSubagentTool } from "./src/subagent/index.ts"
-import { coderProfile } from "./src/subagent/profiles.ts"
+import { makeLlmConfig } from "@krischen99999/mini-agent-loop";
 
-const subagent = createSubagentTool({
+const llm = makeLlmConfig({
+  apiKey: process.env.OPENAI_API_KEY ?? "",
+  baseUrl: process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1",
+  model: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
+});
+```
+
+For a custom request implementation, provide `chat` in the loop options. Its
+type is exported as `ChatFn` and receives the LLM configuration, message
+history, and active tools.
+
+## Add subagent delegation
+
+Subagents reuse the parent's model and tool set. Profiles limit which tools a
+child may use and how many turns it can run:
+
+```typescript
+import {
+  coderProfile,
+  createSubagentTool,
+  createDefaultTools,
+  loadLlmConfigFromEnv,
+  runAgentLoop,
+} from "@krischen99999/mini-agent-loop";
+
+const llm = loadLlmConfigFromEnv();
+const tools = createDefaultTools(process.cwd(), {
+  tools: ["read", "bash", "edit", "write"],
+});
+const delegate = createSubagentTool({
   parentLlm: llm,
   parentTools: tools,
   profiles: [coderProfile],
-  maxDepth: 3,
-})
+  maxDepth: 2,
+});
 
-const messages = await runAgentLoop("refactor auth module", {
+const messages = await runAgentLoop("Refactor the authentication module", {
   llm,
-  tools: [...tools, subagent],
-  autoSubagent: { enabled: true, minScore: 2 },
-})
+  tools: [...tools, delegate],
+  maxTurns: 20,
+  permissionMode: "bypass",
+});
 ```
 
-## Profiles
+The package also exports `researcherProfile`, `webResearcherProfile`, and
+`reviewerProfile`. Create a custom `SubagentProfile` to define a specialized
+role, prompt, allowed tools, and turn limit.
 
-Pre-built personas in `src/subagent/profiles.ts`:
+## Embed the HTTP server
 
-- **`researcher`** — read-only, searches and analyzes code
-- **`coder`** — writes and edits files
-- **`reviewer`** — reviews code for bugs/style (read-only)
-
-You can add your own by creating a `SubagentProfile` object and passing it to `createSubagentTool`.
-
-## Creating a Custom Profile
+`createAgentServer` returns an Express app that can be mounted in an existing
+Node service:
 
 ```typescript
-import type { SubagentProfile } from "./src/subagent/types.ts"
+import { createAgentServer, loadLlmConfigFromEnv } from "@krischen99999/mini-agent-loop";
 
-const myProfile: SubagentProfile = {
-  name: "test-writer",
-  description: "Writes and runs unit tests",
-  systemPrompt: `You are a testing specialist. Write tests, run them, fix failures.`,
-  allowedTools: ["read", "write", "edit", "bash"],
-  maxTurns: 15,
-}
+const app = createAgentServer({
+  llm: loadLlmConfigFromEnv(),
+  workspace: process.cwd(),
+  dataDir: ".mini-agent-data",
+});
 
-const subagent = createSubagentTool({
-  parentLlm: llm,
-  parentTools: tools,
-  profiles: [coderProfile, myProfile],
-})
+app.listen(3001);
 ```
 
-## Key Files to Customize
+`AgentServerOptions` and the persisted `Session` type are available from the
+same package entry. See [HTTP Server](../README.md#http-server) and
+[`docs/web-run-policy.md`](web-run-policy.md) for the route and execution-policy
+details.
 
-| What you want to change | Edit this |
-|------------------------|-----------|
-| System prompt | Pass `systemPrompt` option to `runAgentLoop` |
-| Which tools are available | Filter `tools` array before passing in |
-| Max turns / depth | `maxTurns` and `maxDepth` options |
-| LLM model | Set `OPENAI_MODEL` env var or pass `llm` config |
-| Auto-delegation triggers | Tune `autoSubagent.minScore` (higher = less aggressive) |
+## Public API
 
-## Deploying as a Package
-
-```bash
-# Publish to npm
-npm run build
-npm publish
-```
-
-Then users can do:
-```typescript
-import { buildAgent } from "@your-scope/mini-agent-build"
-
-const result = await buildAgent("your task here")
-```
+The package root exports the loop functions and their option/history types,
+permission manager and permission contracts, tool factories and types, LLM
+configuration helpers, subagent factories and profiles, background subagent
+task registry/lifecycle APIs, and the HTTP server factory. Package consumers
+can rely on these exports without importing implementation files under `src/`.

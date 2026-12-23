@@ -1,0 +1,92 @@
+[
+  {
+    "name": "renderer:unchanged-frame",
+    "meanMs": 0.001,
+    "p50Ms": 0.001,
+    "p95Ms": 0.001,
+    "maxMs": 0.006,
+    "opsPerSec": 1974889,
+    "iterations": 800
+  },
+  {
+    "name": "renderer:redraw-120x40",
+    "meanMs": 0.251,
+    "p50Ms": 0.221,
+    "p95Ms": 0.258,
+    "maxMs": 2.522,
+    "opsPerSec": 3978,
+    "iterations": 800
+  },
+  {
+    "name": "renderer:cjk-heavy",
+    "meanMs": 0.859,
+    "p50Ms": 0.742,
+    "p95Ms": 0.855,
+    "maxMs": 11.834,
+    "opsPerSec": 1165,
+    "iterations": 800
+  },
+  {
+    "name": "renderer:static-burst",
+    "meanMs": 0.255,
+    "p50Ms": 0.229,
+    "p95Ms": 0.273,
+    "maxMs": 6.614,
+    "opsPerSec": 3914,
+    "iterations": 800
+  },
+  {
+    "name": "stream-buffer:merge-50deltas",
+    "meanMs": 0.004,
+    "p50Ms": 0.003,
+    "p95Ms": 0.005,
+    "maxMs": 0.029,
+    "opsPerSec": 281989,
+    "iterations": 800
+  },
+  {
+    "name": "terminal-width:cold",
+    "meanMs": 0.776,
+    "p50Ms": 0.636,
+    "p95Ms": 0.745,
+    "maxMs": 12.684,
+    "opsPerSec": 1288,
+    "iterations": 800
+  },
+  {
+    "name": "terminal-width:hot",
+    "meanMs": 0.002,
+    "p50Ms": 0.001,
+    "p95Ms": 0.002,
+    "maxMs": 0.002,
+    "opsPerSec": 663284,
+    "iterations": 800
+  },
+  {
+    "name": "viewport:streaming-cold",
+    "meanMs": 0.233,
+    "p50Ms": 0.202,
+    "p95Ms": 0.236,
+    "maxMs": 7.443,
+    "opsPerSec": 4292,
+    "iterations": 800
+  },
+  {
+    "name": "viewport:streaming-hot",
+    "meanMs": 0.01,
+    "p50Ms": 0.01,
+    "p95Ms": 0.011,
+    "maxMs": 0.017,
+    "opsPerSec": 97584,
+    "iterations": 800
+  },
+  {
+    "name": "perf-monitor:recordFramePaint",
+    "meanMs": 0,
+    "p50Ms": 0,
+    "p95Ms": 0,
+    "maxMs": 0,
+    "opsPerSec": 13102940,
+    "iterations": 800
+  }
+]

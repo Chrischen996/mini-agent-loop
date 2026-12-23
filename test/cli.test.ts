@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseCliArgs } from "../src/cli.ts";
+import { parseCliArgs, parseCliWorkerArgs } from "../src/cli.ts";
 
 describe("parseCliArgs", () => {
   it("makes --fork-session resume the latest session when used alone", () => {
@@ -63,6 +63,11 @@ describe("parseCliArgs", () => {
     assert.deepEqual(result.tools, ["read", "bash"]);
   });
 
+  it("accepts background task tools in selection flags", () => {
+    const result = parseCliArgs(["--tools", "bg_start,bg_wait", "run it"]);
+    assert.deepEqual(result.tools, ["bg_start", "bg_wait"]);
+  });
+
   it("parses --exclude-tools flag", () => {
     const result = parseCliArgs(["--exclude-tools", "bash", "go"]);
     assert.deepEqual(result.excludeTools, ["bash"]);
@@ -100,6 +105,18 @@ describe("parseCliArgs", () => {
     assert.equal(result.mode, "plan"); // default mode
   });
 
+  it("parses explicit goal completion criteria", () => {
+    const result = parseCliArgs([
+      "--goal", "ship feature",
+      "--goal-criteria", "tests pass || docs updated",
+    ]);
+    assert.deepEqual(result.goal, {
+      objective: "ship feature",
+      completionCriteria: ["tests pass", "docs updated"],
+    });
+    assert.throws(() => parseCliArgs(["--goal-criteria", " || "]), /1–20 non-empty criteria/);
+  });
+
   it("parses --mode flag", () => {
     const result = parseCliArgs(["--mode", "plan", "do something"]);
     assert.equal(result.mode, "plan");
@@ -114,6 +131,11 @@ describe("parseCliArgs", () => {
   it("rejects legacy manual/auto modes", () => {
     assert.throws(() => parseCliArgs(["--mode=manual", "do something"]), /Invalid mode/);
     assert.throws(() => parseCliArgs(["--mode", "auto", "do something"]), /Invalid mode/);
+  });
+
+  it("rejects the TUI-only ask mode", () => {
+    assert.throws(() => parseCliArgs(["--mode=ask", "do something"]), /available only in the interactive TUI/i);
+    assert.throws(() => parseCliArgs(["--mode", "ask", "do something"]), /available only in the interactive TUI/i);
   });
 
   it("explains how to migrate the removed approval mode", () => {
@@ -226,6 +248,24 @@ describe("parseCliArgs", () => {
   it("parses all init flags together", () => {
     const result = parseCliArgs(["init", "--init-force", "--init-print"]);
     assert.deepEqual(result.init, { force: true, print: true });
+  });
+});
+
+describe("parseCliWorkerArgs", () => {
+  it("resumes the owning session for detached batch workers without requiring a prompt", () => {
+    const result = parseCliWorkerArgs([], {
+      batchJobId: "job-1",
+      ownerSessionId: "session-a",
+      mode: "bypass",
+    });
+
+    assert.equal(result.resumeSessionId, "session-a");
+    assert.equal(result.mode, "bypass");
+    assert.equal(result.prompt, "");
+  });
+
+  it("requires a session owner for detached workers", () => {
+    assert.throws(() => parseCliWorkerArgs([], { batchJobId: "job-1" }), /owning session ID/);
   });
 });
 

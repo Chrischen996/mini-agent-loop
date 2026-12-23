@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
-import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { imagePart, textPart } from "./content.ts";
 import type { ImageMimeType } from "./types.ts";
+import { expandAtRefsText } from "./at-refs.ts";
 import { loadLlmConfigFromEnv, switchLlmModel } from "./llm/index.ts";
-import { MaxTurnsExceededError, previewContent, runAgentLoop, type AgentRuntimeRef, type LoopEvent } from "./loop.ts";
+import { MaxTurnsExceededError, RunStoppedError, previewContent, runAgentLoop, type AgentRuntimeRef, type LoopEvent } from "./loop.ts";
 import { loadInstructionBundle } from "./agents-md.ts";
 import { initAgentMd } from "./init-agent-md.ts";
 import { getDataRoot, type PersistedSession } from "./session-store.ts";
@@ -18,38 +18,37 @@ import {
   resolveSessionByPrefix,
   SessionManager,
 } from "./session-manager.ts";
+import {
+  ForeignSessionError,
+  formatForeignSessionList,
+  importForeignSession,
+  listForeignSessions,
+} from "./foreign-session.ts";
 import type { AgentMessage } from "./types.ts";
 import { MemoryStore } from "./orchestration/memory-store.ts";
 import { createAutoMemoryHook, isAutoMemoryEnabled } from "./memory/auto-memory.ts";
 import {
-  defaultSkillRegistry,
   discoverWorkspaceSkills,
+  getWorkspaceSkillRegistry,
   loadSkillNamesFromEnv,
 } from "./skills/index.ts";
 import {
   PLAN_ONLY_SUFFIX,
-  approveCurrentPlan,
-  archiveCurrentPlan,
   createAndSavePlan,
-  editCurrentPlan,
-  formatPlanDiff,
-  formatPlanDocumentPreview,
   formatPlanPreview,
   historyPlanPath,
-  listPlanHistory,
-  loadPlanDocument,
   markPlanExecutionResult,
   planDocumentToSummary,
   preparePlanForExecution,
-  rejectCurrentPlan,
 } from "./plan/index.ts";
+import { hasEarlyPlanCommands, runEarlyPlanCommands } from "./cli/plan-commands.ts";
 import {
   createVisionPreprocessor,
   loadVisionConfigFromEnv,
 } from "./preprocessors/index.ts";
-import { createTools, createToolsWithSandbox, createBgTaskSuite, type ToolName } from "./tools/index.ts";
+import { createToolsWithSandbox, createBgTaskSuite, generateWorkspaceSnapshot, type ToolName } from "./tools/index.ts";
 import { type SandboxConfig } from "./sandbox/index.ts";
-import { createMcpApprovalGate, mcpAllowlistFromEnv, mcpAutoApproveFromEnv, parseMcpAllowlist } from "./mcp/approval.ts";
+import { createMcpApprovalGate, mcpAllowlistFromEnv, mcpAutoApproveFromEnv } from "./mcp/approval.ts";
 import { createMcpRuntimeFromEnv } from "./mcp/runtime.ts";
 import { createCodebaseRuntimeFromEnv } from "./codebase/runtime.ts";
 import {
@@ -57,22 +56,51 @@ import {
   createSubagentBatchTool,
   defaultProfiles,
   loadAutoSubagentOptionsFromEnv,
+  createSubagentTaskTools,
+  SubagentTaskRegistry,
+  claimAsyncBatchWorker,
+  failAsyncBatchWorker,
+  getAsyncBatchWorkerOptions,
+  pendingAsyncBatchJobs,
+  setAsyncBatchWorkerPid,
+  gcSubagentWorktrees,
 } from "./subagent/index.ts";
+import type { SubagentTaskRecord } from "./subagent/task-registry.ts";
+import { launchDetachedSubagentBatchWorker, launchDetachedSubagentWorker, reportDetachedWorkerReady, reportDetachedWorkerStartupError } from "./subagent/worker-host.ts";
+import { initCliWorkerContext, applyCliWorkerOptions } from "./cli/worker-context.ts";
+import { SUBAGENT_BATCH_WORKER_JOB_ENV, SUBAGENT_WORKER_OPTIONS_ENV, SUBAGENT_WORKER_OWNER_ENV, SUBAGENT_WORKER_TASK_ENV, readCliSubagentWorkerOptions, subagentAutoWakeEnabled, subagentWakePrompt, type CliSubagentWorkerOptions as InternalCliSubagentWorkerOptions } from "./cli/subagent-worker.ts";
+export type { CliSubagentWorkerOptions } from "./cli/subagent-worker.ts";
 import { resolveToolProvider, type Tool } from "./tools/types.ts";
+import {
+  attachGoalDiagnostics,
+  createGoalLog,
+  createGoalSession,
+  goalNotice,
+  GOAL_WORKER_BRANCH_ENV,
+  GOAL_WORKER_OWNER_ENV,
+  GOAL_WORKER_WORKTREE_ENV,
+  backgroundGoalNotice,
+  isBackgroundGoalActive,
+  launchBackgroundGoal,
+  resolveGoalConfig,
+  type GoalSessionContext,
+  type GoalUpdatedEvent,
+} from "./goal/index.ts";
 import type { ContentPart, MessageContent } from "./types.ts";
 import { buildIntenseLlm, parseThinkingCommandMode, parseThinkingIntensityPrompt, withThinkingLevel } from "./think-intensity.ts";
 import { loadThinkingModeFromEnv } from "./thinking-policy.ts";
 import type { RuntimeExecutionContext } from "./runtime/policy-types.ts";
-import { loadGlobalConcurrencyLimitFromEnv, loadGlobalTokenBudgetFromEnv } from "./runtime/limits.ts";
+import { loadGlobalConcurrencyLimitFromEnv, loadGlobalGoalWorkerLimitFromEnv, loadGlobalSubagentCallBudgetFromEnv, loadGlobalTokenBudgetFromEnv, loadSessionSubagentConcurrencyLimitFromEnv } from "./runtime/limits.ts";
 import {
   PermissionManager,
-  isPermissionMode,
-  removedApprovalModeMessage,
-  type PermissionMode,
+  isHeadlessPermissionMode,
+  resolveHeadlessPermissionMode,
+  type HeadlessPermissionMode,
   type PermissionRequest,
   type PermissionTurnContext,
 } from "./permissions.ts";
 import { reportUpdateToStderr } from "./update-check.ts";
+import { createCliSessionMetadata } from "./cli-session-metadata.ts";
 
 const IMAGE_EXT: Record<string, ImageMimeType> = {
   ".png": "image/png",
@@ -81,6 +109,8 @@ const IMAGE_EXT: Record<string, ImageMimeType> = {
   ".gif": "image/gif",
   ".webp": "image/webp",
 };
+
+const GLOBAL_BUDGET_ID_ENV = "MINI_AGENT_GLOBAL_BUDGET_ID";
 
 function logEvent(event: LoopEvent): void {
   switch (event.type) {
@@ -128,7 +158,14 @@ function logEvent(event: LoopEvent): void {
       console.error(`[thinking] mode=adaptive phase=${event.phase} level=${event.level} reasons=${event.reasons.join(",")}`);
       break;
     case "max_turns":
-      console.error(`[max_turns] reached limit ${event.maxTurns}; partial history preserved`);
+      break;
+    case "goal_updated":
+      console.error(
+        `[goal_updated] ${event.goal ? `status=${event.goal.status} objective=${JSON.stringify(event.goal.objective.slice(0, 80))} tokens=${event.goal.tokensUsed}${event.goal.tokenBudget !== undefined ? `/${event.goal.tokenBudget}` : ""}` : "cleared"} (${event.reason})`,
+      );
+      break;
+    case "run_stopped":
+      console.error(`[run_stopped] ${event.stopReason}; partial history preserved`);
       break;
     case "done":
       console.error(`[done] messages=${event.messages.length}`);
@@ -171,281 +208,9 @@ function isPathInsideCwd(resolvedPath: string, cwd: string): boolean {
   );
 }
 
-export type ParsedCliArgs = {
-  prompt: string;
-  imagePaths: string[];
-  tools?: ToolName[];
-  excludeTools?: ToolName[];
-  allowMcpTools: boolean;
-  /** serverId or serverId/toolName entries from repeated --allow-mcp flags. */
-  mcpAllowlist: string[];
-  mode: PermissionMode;
-  modeExplicit: boolean;
-  planOnly: boolean;
-  planExecute: boolean;
-  planYes: boolean;
-  planRetry: boolean;
-  planForce: boolean;
-  planShow: boolean;
-  planApprove: boolean;
-  planReject: boolean;
-  planEdit: boolean;
-  planSetFile?: string;
-  planHistory: boolean;
-  planArchive: boolean;
-  sandboxEnabled: boolean;
-  /** Resume the most recent session (Claude Code `--continue`). */
-  continueSession: boolean;
-  /** Resume a specific session id, or list sessions when no id is given. */
-  resumeSessionId?: string;
-  /** With --resume/--continue: start a new session seeded with old messages. */
-  forkSession: boolean;
-  /** Run the /init generator and exit without starting the agent loop. */
-  init?: { force: boolean; print: boolean };
-};
-
-export function parseCliArgs(argv: string[]): ParsedCliArgs {
-  const imagePaths: string[] = [];
-  const rest: string[] = [];
-  let tools: ToolName[] | undefined;
-  let excludeTools: ToolName[] | undefined;
-  let allowMcpTools = false;
-  const mcpAllowlist: string[] = [];
-  let mode: PermissionMode = "plan";
-  let modeExplicit = false;
-  let planOnly = false;
-  let planExecute = false;
-  let planYes = false;
-  let planRetry = false;
-  let planForce = false;
-  let planShow = false;
-  let planApprove = false;
-  let planReject = false;
-  let planEdit = false;
-  let planSetFile: string | undefined;
-  let planHistory = false;
-  let planArchive = false;
-  let continueSession = false;
-  let resumeSessionId: string | undefined;
-  let forkSession = false;
-  let sandboxEnabled = process.env.MINI_AGENT_SANDBOX !== "0";
-  let init: ParsedCliArgs["init"] | undefined;
-  const validTools = new Set<ToolName>([
-    "read", "bash", "edit", "write", "grep", "find", "ls",
-    "codebase_open", "codebase_search", "codebase_read", "codebase_explain",
-    "web_search", "fetch_content", "get_search_content", "source_check",
-    "subagent", "git_status", "git_diff", "git_checkpoint", "git_undo", "git_branch_isolate",
-    "validate_workspace",
-  ]);
-  const parseToolList = (value: string, flag: string): ToolName[] => {
-    const names = value.split(",").map((name) => name.trim()).filter(Boolean);
-    for (const name of names) {
-      if (!validTools.has(name as ToolName)) throw new Error(`Unknown tool in ${flag}: ${name}`);
-    }
-    return names as ToolName[];
-  };
-
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
-    if (arg === "--image") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) {
-        throw new Error("--image requires a path argument");
-      }
-      imagePaths.push(next);
-      i += 1;
-      continue;
-    }
-    if (arg === "--allow-mcp-tools") {
-      allowMcpTools = true;
-      continue;
-    }
-    if (arg === "--allow-mcp" || arg.startsWith("--allow-mcp=")) {
-      const value = arg === "--allow-mcp" ? argv[++i] : arg.slice("--allow-mcp=".length);
-      if (!value || value.startsWith("--")) throw new Error("--allow-mcp requires serverId or serverId/toolName");
-      mcpAllowlist.push(...parseMcpAllowlist(value));
-      continue;
-    }
-    if (arg === "--plan") {
-      planOnly = true;
-      continue;
-    }
-    if (arg === "--plan-execute") {
-      planExecute = true;
-      continue;
-    }
-    if (arg === "--plan-retry") {
-      planRetry = true;
-      continue;
-    }
-    if (arg === "--plan-force") {
-      planForce = true;
-      continue;
-    }
-    if (arg === "--plan-show") {
-      planShow = true;
-      continue;
-    }
-    if (arg === "--plan-approve") {
-      planApprove = true;
-      continue;
-    }
-    if (arg === "--plan-reject") {
-      planReject = true;
-      continue;
-    }
-    if (arg === "--plan-edit") {
-      planEdit = true;
-      continue;
-    }
-    if (arg === "--plan-set-file") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) {
-        throw new Error("--plan-set-file requires a path argument");
-      }
-      planSetFile = next;
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith("--plan-set-file=")) {
-      const value = arg.slice("--plan-set-file=".length);
-      if (!value) throw new Error("--plan-set-file= requires a path");
-      planSetFile = value;
-      continue;
-    }
-    if (arg === "--plan-history") {
-      planHistory = true;
-      continue;
-    }
-    if (arg === "--plan-archive") {
-      planArchive = true;
-      continue;
-    }
-    if (arg === "init") {
-      init = { force: false, print: false };
-      continue;
-    }
-    if (arg === "--init-force") {
-      if (!init) init = { force: false, print: false };
-      init.force = true;
-      continue;
-    }
-    if (arg === "--init-print") {
-      if (!init) init = { force: false, print: false };
-      init.print = true;
-      continue;
-    }
-    if (arg === "--yes") {
-      planYes = true;
-      continue;
-    }
-    if (arg === "--continue") {
-      continueSession = true;
-      continue;
-    }
-    if (arg === "--resume") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) {
-        // No id: list resumable sessions.
-        resumeSessionId = "";
-      } else {
-        resumeSessionId = next;
-        i += 1;
-      }
-      continue;
-    }
-    if (arg.startsWith("--resume=")) {
-      resumeSessionId = arg.slice("--resume=".length);
-      continue;
-    }
-    if (arg === "--fork-session") {
-      forkSession = true;
-      // Claude Code's fork flag is a resume operation that writes to a new
-      // session. Make the flag useful on its own by selecting the latest one.
-      continueSession = true;
-      continue;
-    }
-    if (arg === "--mode") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) {
-        throw new Error("--mode requires an argument: plan or bypass");
-      }
-      if (!isPermissionMode(next)) {
-        throw new Error(next === "approval"
-          ? removedApprovalModeMessage("Permission mode 'approval'")
-          : "Invalid mode: use 'plan' or 'bypass'");
-      }
-      mode = next;
-      modeExplicit = true;
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith("--mode=")) {
-      const value = arg.slice("--mode=".length);
-      if (!isPermissionMode(value)) {
-        throw new Error(value === "approval"
-          ? removedApprovalModeMessage("Permission mode 'approval'")
-          : "Invalid mode: use 'plan' or 'bypass'");
-      }
-      mode = value;
-      modeExplicit = true;
-      continue;
-    }
-    if (arg.startsWith("--image=")) {
-      const p = arg.slice("--image=".length);
-      if (!p) throw new Error("--image= requires a path");
-      imagePaths.push(p);
-      continue;
-    }
-    if (arg === "--tools" || arg === "--exclude-tools") {
-      const next = argv[i + 1];
-      if (!next || next.startsWith("--")) throw new Error(`${arg} requires a comma-separated tool list`);
-      if (arg === "--tools") tools = parseToolList(next, arg);
-      else excludeTools = parseToolList(next, arg);
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith("--tools=") || arg.startsWith("--exclude-tools=")) {
-      const isExclude = arg.startsWith("--exclude-tools=");
-      const flag = isExclude ? "--exclude-tools" : "--tools";
-      const value = arg.slice(flag.length + 1);
-      if (!value) throw new Error(`${flag}= requires a comma-separated tool list`);
-      if (isExclude) excludeTools = parseToolList(value, flag);
-      else tools = parseToolList(value, flag);
-      continue;
-    }
-    rest.push(arg);
-  }
-
-  return {
-    prompt: rest.join(" ").trim(),
-    imagePaths,
-    tools,
-    excludeTools,
-    allowMcpTools,
-    mcpAllowlist,
-    mode,
-    modeExplicit,
-    planOnly,
-    planExecute,
-    planYes,
-    planRetry,
-    planForce,
-    planShow,
-    planApprove,
-    planReject,
-    planEdit,
-    planSetFile,
-    planHistory,
-    planArchive,
-    sandboxEnabled,
-    continueSession,
-    resumeSessionId,
-    forkSession,
-    init,
-  };
-}
-
+export type { ParsedCliArgs } from "./cli/parse-args.ts";
+export { parseCliArgs, parseCliWorkerArgs } from "./cli/parse-args.ts";
+import { parseCliArgs, parseCliWorkerArgs } from "./cli/parse-args.ts";
 async function runInitCommand(options: { force: boolean; print: boolean; cwd: string }): Promise<number> {
   try {
     const result = await initAgentMd({
@@ -461,6 +226,39 @@ async function runInitCommand(options: { force: boolean; print: boolean; cwd: st
     return 0;
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+async function runGcWorktreesCommand(options: { dryRun: boolean; cwd: string }): Promise<number> {
+  try {
+    const registry = new SubagentTaskRegistry(options.cwd);
+    await registry.initialize();
+    const retentionDaysRaw = process.env.MINI_AGENT_WORKTREE_RETENTION_DAYS?.trim();
+    const retentionDays = retentionDaysRaw === undefined || retentionDaysRaw === "" ? 7 : Number(retentionDaysRaw);
+    if (!Number.isFinite(retentionDays) || retentionDays < 0) {
+      process.stderr.write("MINI_AGENT_WORKTREE_RETENTION_DAYS must be a non-negative number.\n");
+      return 1;
+    }
+    const result = await gcSubagentWorktrees({
+      sourceCwd: options.cwd,
+      registry,
+      retentionMs: retentionDays * 24 * 60 * 60 * 1000,
+      dryRun: options.dryRun,
+    });
+    if (options.dryRun) {
+      process.stdout.write(
+        `[gc-worktrees] dry run: ${result.wouldReclaim ?? 0} worktree(s) reclaimable of ${result.considered} record(s); ${result.skipped} skipped (active, merged, or within the retention window).\n`,
+      );
+    } else {
+      process.stdout.write(
+        `[gc-worktrees] reclaimed ${result.reclaimed} of ${result.considered} worktree record(s); ${result.skipped} skipped, ${result.failed} failed (those worktrees are kept).\n` +
+        "Branches stay mergeable; snapshots live under refs/mini-agent/subagents/<task-id>.\n",
+      );
+    }
+    return 0;
+  } catch (error) {
+    process.stderr.write(`[gc-worktrees] ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
 }
@@ -496,13 +294,25 @@ async function loadImagePart(
 }
 
 async function main(): Promise<void> {
+  // Detached sub-agent / batch worker context, resolved before argv parsing.
+  const worker = await initCliWorkerContext();
+  const { workerTaskId, batchWorkerJobId, workerOwnerSessionId, workerRecord } = worker;
+  let taskRegistry = worker.taskRegistry;
+  const workerOptions = workerTaskId || batchWorkerJobId ? readCliSubagentWorkerOptions() : undefined;
   let parsed: ReturnType<typeof parseCliArgs>;
   try {
-    parsed = parseCliArgs(process.argv.slice(2));
+    parsed = parseCliWorkerArgs(process.argv.slice(2), {
+      taskId: workerTaskId,
+      batchJobId: batchWorkerJobId,
+      ownerSessionId: workerOwnerSessionId,
+      mode: workerOptions?.mode,
+      goalWorker: Boolean(process.env[GOAL_WORKER_OWNER_ENV]?.trim() && workerTaskId),
+    });
   } catch (err) {
     console.error(err instanceof Error ? err.message : err);
     process.exit(1);
   }
+  parsed = applyCliWorkerOptions(workerOptions, parsed, Boolean(workerTaskId || batchWorkerJobId));
 
   // Best-effort upgrade notice: prints one multi-line notice to stderr when
   // the registry reports a newer version (throttled to 24h per install).
@@ -510,7 +320,7 @@ async function main(): Promise<void> {
   void reportUpdateToStderr();
 
   const {
-    prompt: rawPrompt,
+    prompt: parsedPrompt,
     imagePaths,
     tools: selectedTools,
     excludeTools,
@@ -523,16 +333,10 @@ async function main(): Promise<void> {
     planYes,
     planRetry,
     planForce,
-    planShow,
-    planApprove,
-    planReject,
-    planEdit,
-    planSetFile,
-    planHistory,
-    planArchive,
     sandboxEnabled,
     continueSession,
     resumeSessionId,
+    foreignResume,
     forkSession,
     init: initOptions,
   } = parsed;
@@ -540,21 +344,37 @@ async function main(): Promise<void> {
     const cwd = process.cwd();
     process.exit(await runInitCommand({ ...initOptions, cwd }));
   }
-  const sandboxConfig: SandboxConfig | undefined = sandboxEnabled && process.env.MINI_AGENT_SANDBOX !== "false"
-    ? {
-        enabled: true,
-        type: (process.env.MINI_AGENT_SANDBOX_TYPE as "auto" | "docker" | "node" | "none" | undefined) ?? "auto",
-        dockerImage: process.env.MINI_AGENT_SANDBOX_IMAGE,
-        allowNetwork: process.env.MINI_AGENT_SANDBOX_NETWORK === "true",
-        cpuLimit: process.env.MINI_AGENT_SANDBOX_CPUS ? parseFloat(process.env.MINI_AGENT_SANDBOX_CPUS) : undefined,
-        memoryLimit: process.env.MINI_AGENT_SANDBOX_MEMORY,
-        timeout: process.env.MINI_AGENT_SANDBOX_TIMEOUT ? parseInt(process.env.MINI_AGENT_SANDBOX_TIMEOUT, 10) : undefined,
-      }
-    : undefined;
+  if (parsed.gcWorktrees) {
+    const cwd = process.cwd();
+    process.exit(await runGcWorktreesCommand({ ...parsed.gcWorktrees, cwd }));
+  }
+  const rawPrompt = workerRecord?.task ?? parsedPrompt ?? "";
+  const sandboxConfig: SandboxConfig | undefined = workerOptions
+    ? workerOptions.sandboxConfig ?? undefined
+    : sandboxEnabled && process.env.MINI_AGENT_SANDBOX !== "false"
+      ? {
+          enabled: true,
+          type: (process.env.MINI_AGENT_SANDBOX_TYPE as "auto" | "docker" | "node" | "none" | undefined) ?? "auto",
+          dockerImage: process.env.MINI_AGENT_SANDBOX_IMAGE,
+          allowNetwork: process.env.MINI_AGENT_SANDBOX_NETWORK === "true",
+          cpuLimit: process.env.MINI_AGENT_SANDBOX_CPUS ? parseFloat(process.env.MINI_AGENT_SANDBOX_CPUS) : undefined,
+          memoryLimit: process.env.MINI_AGENT_SANDBOX_MEMORY,
+          timeout: process.env.MINI_AGENT_SANDBOX_TIMEOUT ? parseInt(process.env.MINI_AGENT_SANDBOX_TIMEOUT, 10) : undefined,
+        }
+      : undefined;
   const thinking = parseThinkingIntensityPrompt(rawPrompt);
-  const prompt = thinking.prompt;
+  // `--goal <objective>` with no positional prompt uses the objective as the
+  // turn prompt, so setting a goal starts work immediately (same semantics as
+  // the TUI's `/goal <objective>`). An explicit prompt still wins.
+  // @file/@folder references in user-typed text are expanded client-side
+  // before the model sees the prompt (Claude Code / Gemini CLI convention);
+  // unreadable references stay literal so the agent's read tool is the
+  // fallback. Detached goal/subagent workers re-enter here through
+  // `workerRecord.task`, so their objectives expand too.
   const cwd = process.cwd();
-  const discoveredSkills = await discoverWorkspaceSkills(cwd);
+  const prompt = await expandAtRefsText(thinking.prompt || parsed.goal?.objective || "", cwd);
+  const skillRegistry = getWorkspaceSkillRegistry(cwd);
+  const discoveredSkills = await discoverWorkspaceSkills(cwd, skillRegistry);
   let activeSkillNames = loadSkillNamesFromEnv();
   if (discoveredSkills.skills.length > 0) {
     console.error(`[skills] discovered=${discoveredSkills.skills.map((skill) => skill.name).join(",")}`);
@@ -564,124 +384,22 @@ async function main(): Promise<void> {
   }
 
   // Early plan commands that do not need the LLM
-  if (planShow) {
-    const doc = await loadPlanDocument(cwd);
-    if (!doc) {
-      console.error("No saved plan found.");
-      process.exit(1);
-    }
-    console.error(formatPlanDocumentPreview(doc));
-    console.log(doc.rawMarkdown);
+  if (hasEarlyPlanCommands(parsed)) {
+    await runEarlyPlanCommands(cwd, parsed);
     return;
   }
 
-  if (planApprove) {
-    try {
-      const doc = await approveCurrentPlan(cwd, "user");
-      console.error(`[plan] approved (id=${doc.id})`);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    }
-    return;
-  }
-
-  if (planReject) {
-    try {
-      const doc = await rejectCurrentPlan(cwd);
-      console.error(`[plan] rejected (id=${doc.id})`);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    }
-    return;
-  }
-
-  if (planHistory) {
-    const history = await listPlanHistory(cwd);
-    if (history.length === 0) {
-      console.error("[plan] no archived plans");
-      return;
-    }
-    for (const doc of history) {
-      const promptSlice =
-        doc.prompt.length > 60 ? `${doc.prompt.slice(0, 60)}…` : doc.prompt;
-      console.error(
-        `${doc.id}  ${doc.status.padEnd(10)}  ${doc.updatedAt}  ${promptSlice}`,
-      );
-    }
-    return;
-  }
-
-  if (planArchive) {
-    try {
-      const { archivedPath, document } = await archiveCurrentPlan(cwd);
-      console.error(`[plan] archived id=${document.id} to ${archivedPath}`);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    }
-    return;
-  }
-
-  if (planSetFile) {
-    try {
-      const existing = await loadPlanDocument(cwd);
-      if (!existing) {
-        console.error("No saved plan found.");
-        process.exit(1);
-      }
-      const filePath = path.resolve(cwd, planSetFile);
-      const nextMarkdown = await readFile(filePath, "utf8");
-      const before = existing.rawMarkdown;
-      const doc = await editCurrentPlan(cwd, nextMarkdown);
-      console.error(formatPlanDiff(before, doc.rawMarkdown, doc.prompt));
-      console.error(formatPlanDocumentPreview(doc));
-      console.error(`[plan] updated from file ${planSetFile} (id=${doc.id}, status=${doc.status})`);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    }
-    return;
-  }
-
-  if (planEdit) {
-    try {
-      const existing = await loadPlanDocument(cwd);
-      if (!existing) {
-        console.error("No saved plan found.");
-        process.exit(1);
-      }
-      const editor = process.env.EDITOR || process.env.VISUAL || "vi";
-      const tmpDir = await mkdtemp(path.join(tmpdir(), "mini-agent-plan-"));
-      const tmpFile = path.join(tmpDir, "plan.md");
-      await writeFile(tmpFile, existing.rawMarkdown, "utf8");
-      const result = spawnSync(editor, [tmpFile], { stdio: "inherit" });
-      if (result.status !== 0) {
-        console.error(
-          `[plan] editor exited with status ${result.status ?? "unknown"}; aborting without save`,
-        );
-        process.exit(1);
-      }
-      const nextMarkdown = await readFile(tmpFile, "utf8");
-      const before = existing.rawMarkdown;
-      const doc = await editCurrentPlan(cwd, nextMarkdown);
-      console.error(formatPlanDiff(before, doc.rawMarkdown, doc.prompt));
-      console.error(formatPlanDocumentPreview(doc));
-      console.error(`[plan] edited (id=${doc.id}, status=${doc.status})`);
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    }
-    return;
-  }
-
-  if (!prompt && imagePaths.length === 0 && !planExecute && !planRetry
-    && !continueSession && resumeSessionId === undefined && !forkSession) {
+  if (!workerTaskId && !batchWorkerJobId && !prompt && imagePaths.length === 0 && !planExecute && !planRetry
+    && !continueSession && resumeSessionId === undefined && !foreignResume && !forkSession) {
     console.error(
-      'Usage: npx tsx src/cli.ts "<prompt>" [--image path.png]... [--continue] [--resume <id>] [--fork-session]',
+      'Usage: npx tsx src/cli.ts "<prompt>" [--image path.png]... [--continue] [--resume <id>] [--resume-claude [ref]] [--resume-codex [ref]] [--fork-session]',
     );
     process.exit(1);
+  }
+  if (workerTaskId && !workerOptions) throw new Error("Detached sub-agent worker options are missing.");
+  if (!taskRegistry && process.env.MINI_AGENT_SUBAGENT !== "0") {
+    taskRegistry = new SubagentTaskRegistry(cwd);
+    await taskRegistry.initialize();
   }
 
   // ── Session resume (Claude Code-style --continue / --resume) ───────────────
@@ -689,6 +407,8 @@ async function main(): Promise<void> {
     workspaceId: cwd,
     sessionId: process.env.MINI_AGENT_SESSION_ID?.trim() || undefined,
   });
+  const goalConfig = resolveGoalConfig();
+  const goalIntent = parsed.goal;
   let resumedSessionId: string | undefined;
   let resumedMessages: AgentMessage[] | undefined;
   let restoredSession: PersistedSession | undefined;
@@ -744,7 +464,33 @@ async function main(): Promise<void> {
     console.error(`[session] resumed ${resumedSessionId} (${restoredSession.messages.length} messages)`);
   }
 
+  if (foreignResume) {
+    if (foreignResume.reference === "" && !prompt) {
+      const listed = await listForeignSessions(foreignResume.source, cwd);
+      console.error(formatForeignSessionList(foreignResume.source, listed.sessions));
+      if (!listed.configDirExists) console.error(`Checked ${listed.configDir}; that directory is not available.`);
+      return;
+    }
+    try {
+      const imported = await importForeignSession(sessionManager, foreignResume.source, cwd, foreignResume.reference, cwd);
+      resumedSessionId = imported.session.id;
+      restoredSession = imported.session;
+      resumedMessages = imported.session.messages;
+      console.error(`[session] ${imported.created ? "imported" : "reused"} ${foreignResume.source} ${imported.transcript.session_id} as ${imported.session.id}`);
+    } catch (error) {
+      if (error instanceof ForeignSessionError && error.matches.length > 0) {
+        console.error(error.message);
+        console.error(formatForeignSessionList(foreignResume.source, error.matches));
+      } else {
+        console.error(error instanceof Error ? error.message : error);
+      }
+      process.exit(1);
+    }
+  }
+
   if (restoredSession?.skillNames) activeSkillNames = [...restoredSession.skillNames];
+  let activeTodos = restoredSession?.todos ?? [];
+  let activeTodoVersion = restoredSession?.todoVersion ?? 0;
 
   const agentsMd = (await loadInstructionBundle(cwd)).content || undefined;
 
@@ -762,7 +508,7 @@ async function main(): Promise<void> {
       ? "bypass"
       : modeExplicit
         ? mode
-        : restoredSession?.permissionMode ?? mode;
+        : resolveHeadlessPermissionMode(restoredSession?.permissionMode);
   let planSuffix = planOnly ? PLAN_ONLY_SUFFIX : "";
   let trackingExecution = false;
 
@@ -828,28 +574,161 @@ async function main(): Promise<void> {
   const runtimeContext: RuntimeExecutionContext = {
     sessionId: resumedSessionId ?? sessionManager.sessionId,
     workspaceId: cwd,
+    cwd,
   };
   const persistenceSessionId = resumedSessionId ?? sessionManager.sessionId;
+  // Background goal worker (`/goal ... --bg`): this detached process is the
+  // single owner of the goal — bind to the owner session's store, arm the
+  // "created" steering so the first model call sees the objective, and report
+  // the worktree/branch in the final output so the user knows what to merge.
+  const goalWorkerOwner = process.env[GOAL_WORKER_OWNER_ENV]?.trim();
+  const isGoalWorker = Boolean(goalWorkerOwner && workerTaskId);
+  let goalSession: GoalSessionContext | undefined;
+  if (goalConfig.enabled) {
+    const onGoalEvent = (event: GoalUpdatedEvent) => {
+      console.error(`[goal] ${event.reason} ${event.goal ? `status=${event.goal.status} tokens=${event.goal.tokensUsed}` : "cleared"}`);
+    };
+    goalSession = createGoalSession({
+      ...goalConfig,
+      sessionId: isGoalWorker ? goalWorkerOwner! : persistenceSessionId,
+      onEvent: onGoalEvent,
+      // Model-initiated background goals (create_goal background=true).
+      // Disabled inside a goal worker: it already owns the goal, and nested
+      // background handoffs would fight over the same store record.
+      ...(isGoalWorker ? {} : {
+        launchBackground: async ({ objective }: { objective: string }) => {
+          const launch = await launchBackgroundGoal({
+            cwd,
+            ownerSessionId: persistenceSessionId,
+            objective,
+            registry: taskRegistry ?? new SubagentTaskRegistry(cwd),
+            store: goalSession!.store,
+            concurrencyLimit: loadGlobalGoalWorkerLimitFromEnv(),
+          });
+          console.error(backgroundGoalNotice(launch));
+          return launch;
+        },
+      }),
+    });
+    // Opt-in diagnostics (MINI_AGENT_GOAL_LOG=1). Taps the existing event sink and
+    // wraps the runtime's steering/continuation methods in place, so the sink
+    // above is preserved.
+    attachGoalDiagnostics(goalSession, {
+      log: createGoalLog(isGoalWorker ? goalWorkerOwner! : persistenceSessionId),
+      onEvent: onGoalEvent,
+    });
+    await goalSession.manager.initialize();
+    if (isGoalWorker) {
+      // Re-arm steering for the worker's first model call: the owner already
+      // consumed nothing (background set does not kick off a foreground turn),
+      // but a fresh manager instance starts with no pending intent.
+      await goalSession.manager.rearmWorkerSteering();
+      // The worker executes inside the isolated worktree (its cwd). Tell the
+      // model where completion lives so the final report names the branch.
+      const worktree = process.env[GOAL_WORKER_WORKTREE_ENV];
+      const branch = process.env[GOAL_WORKER_BRANCH_ENV];
+      if (worktree && branch) {
+        console.error(`[goal-worker] worktree=${worktree} branch=${branch}`);
+      }
+    }
+    if (goalIntent) {
+      const status = goalIntent.status === "pause" ? "paused"
+        : goalIntent.status === "resume" ? "active"
+          : goalIntent.status === "complete" ? "complete"
+            : undefined;
+      const isQuery = !goalIntent.clear && goalIntent.objective === undefined && !status && goalIntent.tokenBudget === undefined;
+      if (isQuery) {
+        const current = await goalSession.manager.get();
+        console.error(goalNotice(current?.raw));
+        return;
+      }
+      const updated = await goalSession.manager.setFromUser({
+        ...(goalIntent.clear ? { clear: true } : {}),
+        // Goal objectives are user-typed text: expand @file/@folder references
+        // once, at set-time, so the persisted goal is model-ready on every
+        // turn the steering re-injects it.
+        ...(goalIntent.objective !== undefined
+          ? { objective: await expandAtRefsText(goalIntent.objective, cwd) }
+          : {}),
+        ...(status ? { status } : {}),
+        ...(goalIntent.tokenBudget !== undefined ? { tokenBudget: goalIntent.tokenBudget } : {}),
+        ...(goalIntent.completionCriteria !== undefined ? { completionCriteria: goalIntent.completionCriteria } : {}),
+      });
+      console.error(goalNotice(updated));
+      // `--goal "... --bg"`: hand the goal to a detached worktree worker and
+      // exit; the foreground process never runs the loop for this goal.
+      if (goalIntent.background && goalIntent.objective && updated) {
+        try {
+          const launch = await launchBackgroundGoal({
+            cwd,
+            ownerSessionId: persistenceSessionId,
+            objective: goalIntent.objective,
+            registry: taskRegistry ?? new SubagentTaskRegistry(cwd),
+            store: goalSession.store,
+            concurrencyLimit: loadGlobalGoalWorkerLimitFromEnv(),
+          });
+          console.error(backgroundGoalNotice(launch));
+        } catch (error) {
+          console.error(error instanceof Error ? error.message : String(error));
+          process.exitCode = 1;
+        }
+        return;
+      }
+      if (!goalIntent.objective && !parsedPrompt) return;
+    }
+  } else if (goalIntent) {
+    console.error("Goals are disabled by MINI_AGENT_GOALS=0. Remove that override to enable them.");
+    return;
+  }
   const globalTokenBudget = loadGlobalTokenBudgetFromEnv();
   const globalConcurrencyLimit = loadGlobalConcurrencyLimitFromEnv();
+  const globalSubagentCallBudget = loadGlobalSubagentCallBudgetFromEnv();
+  const sessionSubagentLimit = loadSessionSubagentConcurrencyLimitFromEnv();
+  const globalBudgetId = process.env[GLOBAL_BUDGET_ID_ENV] ?? randomUUID();
+  process.env[GLOBAL_BUDGET_ID_ENV] = globalBudgetId;
+  if (taskRegistry && (globalTokenBudget !== undefined || globalSubagentCallBudget !== undefined || globalConcurrencyLimit !== undefined)) {
+    parentRuntime.globalBudgetState = {
+      used: globalTokenBudget === undefined ? 0 : await taskRegistry.readGlobalTokenUsage(globalBudgetId),
+      scopeId: globalBudgetId,
+      ...(globalTokenBudget !== undefined ? {
+        limit: globalTokenBudget,
+        tokenLedger: {
+          readTokens: () => taskRegistry!.readGlobalTokenUsage(globalBudgetId),
+          consumeTokens: (delta: number) => taskRegistry!.consumeGlobalTokens(globalBudgetId, delta),
+        },
+      } : {}),
+      ...(globalSubagentCallBudget !== undefined ? {
+        callsUsed: await taskRegistry.readGlobalCallUsage(globalBudgetId),
+        callsLimit: globalSubagentCallBudget,
+        callLedger: {
+          readCalls: () => taskRegistry!.readGlobalCallUsage(globalBudgetId),
+          reserveCalls: (count: number, limit: number) => taskRegistry!.reserveGlobalCalls(globalBudgetId, count, limit),
+          releaseCalls: (count: number) => taskRegistry!.releaseGlobalCalls(globalBudgetId, count),
+        },
+      } : {}),
+    };
+  }
   try {
-    const { tools: configuredTools, cleanup } = await createToolsWithSandbox(cwd, {
-      tools: selectedTools,
-      excludeTools,
-      codebase: process.env.EXTERNAL_CODEBASE_ENABLED !== "0",
-      codebaseStore: codebaseRuntime.store,
-      codebaseProvider: codebaseRuntime.semanticProvider,
-      sandbox: sandboxConfig,
+    const mcpApproval = createMcpApprovalGate({
+      allow: allowMcpTools || mcpAutoApproveFromEnv(),
+      allowlist: [...mcpAllowlist, ...mcpAllowlistFromEnv()],
+      approvalHint: "Pass --allow-mcp-tools, --allow-mcp <server[/tool]>, or set MINI_AGENT_MCP_ALLOW.",
     });
-    sandboxCleanup = cleanup;
-
     // Optional background task suite (tmux-backed), controlled by env flag
     let bgTools: import("./tools/types.ts").Tool[] = [];
+    let backgroundTaskManager: import("./bg-tasks/manager.js").BgTaskManager | undefined;
     const bgEnabled = process.env.MINI_AGENT_BG_TASKS !== "0" && process.env.MINI_AGENT_BG_TASKS !== "false";
     if (bgEnabled) {
       try {
         const bg = await createBgTaskSuite(cwd);
-        bgTools = bg.tools;
+        backgroundTaskManager = bg.manager;
+        bgTools = bg.tools.filter((tool) =>
+          (!selectedTools || selectedTools.includes(tool.name as ToolName))
+          && !excludeTools?.includes(tool.name as ToolName),
+        );
+        if (!bgTools.some((tool) => ["bg_status", "bg_logs", "bg_wait", "bg_kill"].includes(tool.name))) {
+          backgroundTaskManager = undefined;
+        }
         bgTaskDispose = bg.dispose;
       } catch (bgError) {
         console.error(
@@ -858,11 +737,19 @@ async function main(): Promise<void> {
       }
     }
 
-    const mcpApproval = createMcpApprovalGate({
-      allow: allowMcpTools || mcpAutoApproveFromEnv(),
-      allowlist: [...mcpAllowlist, ...mcpAllowlistFromEnv()],
-      approvalHint: "Pass --allow-mcp-tools, --allow-mcp <server[/tool]>, or set MINI_AGENT_MCP_ALLOW.",
+    const { tools: configuredTools, cleanup } = await createToolsWithSandbox(cwd, {
+      tools: selectedTools,
+      excludeTools,
+      codebase: process.env.EXTERNAL_CODEBASE_ENABLED !== "0",
+      codebaseStore: codebaseRuntime.store,
+      codebaseProvider: codebaseRuntime.semanticProvider,
+      sandbox: sandboxConfig,
+      backgroundTaskManager,
+      mcpTools: mcpRuntime.toolProvider(),
+      mcpApproval,
     });
+    sandboxCleanup = cleanup;
+
     tools = () => {
       const available = resolveToolProvider(mcpRuntime.toolProvider(configuredTools));
       return [
@@ -877,6 +764,8 @@ async function main(): Promise<void> {
           };
         }),
         ...bgTools,
+        ...(taskRegistry ? createSubagentTaskTools(taskRegistry) : []),
+        ...(goalSession?.tools ?? []),
       ];
     };
     tools();
@@ -890,6 +779,9 @@ async function main(): Promise<void> {
   }
   console.error(`[deepwiki] enabled=${codebaseRuntime.deepWikiEnabled}`);
 
+  if (restoredSession?.permissionMode === "ask") {
+    console.error(`[session] ${restoredSession.id}: TUI-only ask mode restored as plan in the CLI`);
+  }
   const permissionManager = new PermissionManager(effectiveMode);
   let permissionTurn: PermissionTurnContext | undefined;
   const onPermissionRequest = (request: PermissionRequest) => {
@@ -903,11 +795,110 @@ async function main(): Promise<void> {
 
   // ── Add subagent tool if enabled ────────────────────────────────────────────
   const enableSubagent = process.env.MINI_AGENT_SUBAGENT !== "0";
+  let cliSubagentTool: ReturnType<typeof createSubagentTool> | undefined;
+  let cliSubagentBatchTool: ReturnType<typeof createSubagentBatchTool> | undefined;
   if (enableSubagent) {
     const baseTools = resolveToolProvider(tools);
-    const subagentTool = createSubagentTool({
+    const launchBackgroundTask = taskRegistry
+      ? async ({ taskId, ownerSessionId }: { taskId: string; ownerSessionId?: string }) => {
+          if (!ownerSessionId) throw new Error("Detached sub-agent task has no owning session.");
+          const task = await taskRegistry!.get(taskId, ownerSessionId);
+          const detachedOptions: InternalCliSubagentWorkerOptions = task?.workerOptions
+            ? task.workerOptions as unknown as InternalCliSubagentWorkerOptions
+            : {
+                tools: selectedTools,
+                excludeTools,
+                allowMcpTools,
+                mcpAllowlist,
+                mode: effectiveMode,
+                sandboxConfig: sandboxConfig ?? null,
+              };
+          if (!task?.workerOptions) await taskRegistry!.setWorkerOptions(taskId, detachedOptions as unknown as Record<string, unknown>);
+          await launchDetachedSubagentWorker({
+            entryPoint: fileURLToPath(import.meta.url),
+            cwd,
+            execArgv: process.execArgv,
+            env: {
+              ...process.env,
+              MINI_AGENT_SESSION_ID: ownerSessionId,
+              [SUBAGENT_WORKER_TASK_ENV]: taskId,
+              [SUBAGENT_WORKER_OWNER_ENV]: ownerSessionId,
+              [SUBAGENT_WORKER_OPTIONS_ENV]: JSON.stringify(detachedOptions),
+            },
+            taskId,
+            registry: taskRegistry!,
+          });
+        }
+      : undefined;
+    const launchAsyncBatch = taskRegistry
+      ? async ({ jobId, ownerSessionId, workerOptions }: { jobId: string; ownerSessionId?: string; workerOptions?: Record<string, unknown> }) => {
+          if (!ownerSessionId) throw new Error("Detached batch job has no owning session.");
+          const detachedOptions: InternalCliSubagentWorkerOptions = workerOptions
+            ? workerOptions as unknown as InternalCliSubagentWorkerOptions
+            : {
+                tools: selectedTools,
+                excludeTools,
+                allowMcpTools,
+                mcpAllowlist,
+                mode: effectiveMode,
+                sandboxConfig: sandboxConfig ?? null,
+              };
+          await launchDetachedSubagentBatchWorker({
+            entryPoint: fileURLToPath(import.meta.url),
+            cwd,
+            execArgv: process.execArgv,
+            env: {
+              ...process.env,
+              MINI_AGENT_SESSION_ID: ownerSessionId,
+              [SUBAGENT_BATCH_WORKER_JOB_ENV]: jobId,
+              [SUBAGENT_WORKER_OWNER_ENV]: ownerSessionId,
+              [SUBAGENT_WORKER_OPTIONS_ENV]: JSON.stringify(detachedOptions),
+            },
+            jobId,
+            setWorkerPid: (pid) => setAsyncBatchWorkerPid(jobId, pid),
+          });
+        }
+      : undefined;
+    if (taskRegistry && !workerTaskId && !batchWorkerJobId) {
+      for (const record of await taskRegistry.list(persistenceSessionId)) {
+        if (record.status !== "interrupted" || !record.runInBackground) continue;
+        const claimed = await taskRegistry.claimInterruptedForRestart(record.taskId, persistenceSessionId);
+        if (!claimed) continue;
+        try {
+          await launchBackgroundTask?.({ taskId: claimed.taskId, ownerSessionId: persistenceSessionId });
+        } catch (error) {
+          await taskRegistry.finish(claimed.taskId, {
+            status: "failed",
+            result: "",
+            isError: true,
+            error: `Could not restart interrupted sub-agent: ${error instanceof Error ? error.message : String(error)}`,
+            messages: claimed.messages ?? [],
+            runtime: claimed.runtime,
+          });
+        }
+      }
+      if (launchAsyncBatch) {
+        for (const jobId of await pendingAsyncBatchJobs(persistenceSessionId)) {
+          if (!await claimAsyncBatchWorker(jobId)) continue;
+          try {
+            await launchAsyncBatch({ jobId, ownerSessionId: persistenceSessionId, workerOptions: await getAsyncBatchWorkerOptions(jobId) });
+          } catch (error) {
+            await failAsyncBatchWorker(
+              jobId,
+              `Detached batch worker failed to start: ${error instanceof Error ? error.message : String(error)}`,
+              persistenceSessionId,
+            ).catch(() => undefined);
+            console.error(`[subagent-batch] could not restart ${jobId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
+    }
+    cliSubagentTool = createSubagentTool({
       parentLlm: requestLlm,
       parentTools: baseTools,
+      taskRegistry,
+      launchBackgroundTask,
+      ...(workerRecord ? { workerTaskId: workerRecord.taskId, subagentAwaitBudgetMs: 0 } : {}),
       profiles: defaultProfiles,
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
       onSubagentEvent: (subEvent) => logEvent(subEvent),
@@ -915,11 +906,24 @@ async function main(): Promise<void> {
       thinkingMode,
       globalTokenBudget,
       globalConcurrencyLimit,
+      ...(sessionSubagentLimit ? { sessionConcurrencyLimit: sessionSubagentLimit } : {}),
       parentRuntime,
     });
-    const subagentBatchTool = createSubagentBatchTool({
+    cliSubagentBatchTool = createSubagentBatchTool({
       parentLlm: requestLlm,
       parentTools: baseTools,
+      taskRegistry,
+      launchBackgroundTask,
+      launchAsyncBatch,
+      ...(batchWorkerJobId ? { batchWorkerJobId } : {}),
+      batchWorkerOptions: {
+        tools: selectedTools,
+        excludeTools,
+        allowMcpTools,
+        mcpAllowlist,
+        mode: effectiveMode,
+        sandboxConfig: sandboxConfig ?? null,
+      },
       profiles: defaultProfiles,
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
       onSubagentEvent: (subEvent) => logEvent(subEvent),
@@ -927,39 +931,95 @@ async function main(): Promise<void> {
       thinkingMode,
       globalTokenBudget,
       globalConcurrencyLimit,
+      ...(sessionSubagentLimit ? { sessionConcurrencyLimit: sessionSubagentLimit } : {}),
       parentRuntime,
     });
-    const enrichedTools = [...baseTools, subagentTool as Tool, subagentBatchTool as Tool];
-    tools = () => enrichedTools;
+    const enrichedTools = [...baseTools, cliSubagentTool as Tool, cliSubagentBatchTool as Tool];
+    tools = () => [...enrichedTools, ...(goalSession?.tools ?? [])];
   }
 
   sessionManager.setSessionId(persistenceSessionId);
   runtimeContext.sessionId = persistenceSessionId;
-  const turnPrompt = prompt + planSuffix || (restoredSession ? "继续完成之前的工作" : "Please analyze the attached image(s).");
-  const persistTurnStart = async (): Promise<void> => {
+  parentRuntime.skillNames = activeSkillNames;
+  const baseTurnPrompt = prompt + planSuffix || (restoredSession ? "继续完成之前的工作" : "Please analyze the attached image(s).");
+  const completionWakeRecords: SubagentTaskRecord[] = [];
+  if (!workerRecord && taskRegistry && (continueSession || resumeSessionId !== undefined)) {
+    const goalActive = restoredSession?.phase === "acting" || restoredSession?.currentPlan?.status === "executing";
+    for (const record of await taskRegistry.pendingWakeups(persistenceSessionId)) {
+      if (await taskRegistry.claimAutoWake(record.taskId, persistenceSessionId, subagentAutoWakeEnabled(), goalActive)) {
+        completionWakeRecords.push(record);
+      }
+    }
+  }
+  const completionWakeText = completionWakeRecords.map(subagentWakePrompt).join("\n\n");
+  const turnPrompt = [completionWakeText, baseTurnPrompt].filter(Boolean).join("\n\n");
+  let turnUserContent: MessageContent | undefined = userContent;
+  if (completionWakeText && userContent) {
+    const imageParts = Array.isArray(userContent)
+      ? userContent.filter((part) => part.type === "image")
+      : [];
+    turnUserContent = [textPart(`${completionWakeText}\n\n${prompt || "Please analyze the attached image(s)."}`), ...imageParts];
+  } else if (completionWakeText && !userContent) {
+    turnUserContent = turnPrompt;
+  }
+  const sessionMetadata = createCliSessionMetadata({
+    phase: restoredSession?.phase,
+    currentPlan: restoredSession?.currentPlan,
+  });
+  // Generate workspace snapshot for new sessions; reuse existing snapshot for resumed sessions.
+  let initialWorkspaceSnapshot = restoredSession?.workspaceSnapshot;
+  if (!initialWorkspaceSnapshot) {
     try {
-      const userMessage = userContent ?? turnPrompt;
+      const content = await generateWorkspaceSnapshot(cwd);
+      initialWorkspaceSnapshot = { generatedAt: Date.now(), content };
+    } catch (error) {
+      console.error(`[session] snapshot generation failed: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  const sessionSnapshotFields = () => ({
+    id: persistenceSessionId,
+    modelId: requestLlm.model,
+    thinkingLevel: requestLlm.thinkingLevel,
+    thinkingMode,
+    permissionMode: effectiveMode,
+    skillNames: activeSkillNames,
+    ...sessionMetadata.snapshot(),
+    todos: activeTodos,
+    todoVersion: activeTodoVersion,
+    parentSessionId: restoredSession?.parentSessionId,
+    forkedFromMessage: restoredSession?.forkedFromMessage,
+    forkedFromMessageId: restoredSession?.forkedFromMessageId,
+    origin: restoredSession?.origin,
+    workspaceSnapshot: initialWorkspaceSnapshot,
+  });
+  const persistSessionSnapshot = async (
+    messages: AgentMessage[],
+    reason: string,
+  ): Promise<PersistedSession | undefined> => {
+    try {
+      return await sessionManager.save({
+        ...sessionSnapshotFields(),
+        messages: [...messages],
+      });
+    } catch (error) {
+      console.error(`[session] ${reason} save failed: ${error instanceof Error ? error.message : error}`);
+      return undefined;
+    }
+  };
+  const persistTurnStart = async (): Promise<boolean> => {
+    try {
+      const userMessage = turnUserContent ?? turnPrompt;
       await sessionManager.saveTurnStart({
-        id: persistenceSessionId,
-        modelId: requestLlm.model,
-        thinkingLevel: requestLlm.thinkingLevel,
-        thinkingMode,
-        permissionMode: effectiveMode,
-        skillNames: activeSkillNames,
+        ...sessionSnapshotFields(),
         messages: [
           ...(resumedMessages ?? []),
         ],
-        phase: restoredSession?.phase,
-        currentPlan: restoredSession?.currentPlan,
-        todos: restoredSession?.todos,
-        todoVersion: restoredSession?.todoVersion,
-        parentSessionId: restoredSession?.parentSessionId,
-        forkedFromMessage: restoredSession?.forkedFromMessage,
-        forkedFromMessageId: restoredSession?.forkedFromMessageId,
         content: userMessage,
       });
+      return true;
     } catch (error) {
       console.error(`[session] turn-start save failed: ${error instanceof Error ? error.message : error}`);
+      return false;
     }
   };
   let messages;
@@ -967,27 +1027,118 @@ async function main(): Promise<void> {
   const activePermissionTurn = permissionManager.beginTurn(persistenceSessionId, onPermissionRequest);
   permissionTurn = activePermissionTurn;
   try {
-    await persistTurnStart();
+    if (workerTaskId || batchWorkerJobId) await reportDetachedWorkerReady();
+    // Goal workers bypass the subagent-tool wrapper: they run the main agent
+    // loop below with goalRuntime attached (steering + auto-continuation +
+    // usage accounting), which the plain subagent path does not provide.
+    if (workerRecord && cliSubagentTool && taskRegistry && !isGoalWorker) {
+      const finishWorkerFailure = async (message: string): Promise<void> => {
+        const latest = await taskRegistry!.get(workerRecord!.taskId, persistenceSessionId);
+        if (!latest || (latest.status !== "queued" && latest.status !== "running")) return;
+        await taskRegistry!.finish(workerRecord!.taskId, {
+          status: "failed",
+          result: message,
+          isError: true,
+          error: message,
+          messages: latest.messages ?? [],
+          runtime: latest.runtime ?? workerRecord!.runtime,
+        });
+      };
+      try {
+        const workerResult = await cliSubagentTool.execute({
+          ...workerRecord.args,
+          _callBudgetReserved: true,
+          task: workerRecord.task,
+          runInBackground: false,
+        }, undefined, { sessionId: persistenceSessionId });
+        if (workerResult.isError) {
+          const message = typeof workerResult.content === "string" ? workerResult.content : "Detached sub-agent failed.";
+          await finishWorkerFailure(message);
+          process.exitCode = 1;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await finishWorkerFailure(message);
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    if (batchWorkerJobId && cliSubagentBatchTool) {
+      const result = await cliSubagentBatchTool.execute({
+        mode: "async",
+        action: "wait",
+        jobId: batchWorkerJobId,
+        waitTimeoutMs: 2_147_000_000,
+      }, undefined, { sessionId: persistenceSessionId });
+      if (result.isError) {
+        console.error(typeof result.content === "string" ? result.content : "Detached batch job failed.");
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    const turnSaved = await persistTurnStart();
+    goalSession?.runtime.beginTurn();
+    // Foreground mutex: a detached background worker owns the goal while
+    // backgroundTaskId is set; do not double-steer or double-account it here.
+    const backgroundOwnsGoal = goalSession && !isGoalWorker
+      ? await isBackgroundGoalActive(goalSession.store, goalSession.sessionId, taskRegistry ?? undefined).catch(() => false)
+      : false;
+    if (turnSaved && taskRegistry) {
+      for (const record of completionWakeRecords) {
+        await taskRegistry.markAutoWakeDelivered(record.taskId, persistenceSessionId);
+      }
+    } else if (taskRegistry) {
+      for (const record of completionWakeRecords) {
+        await taskRegistry.releaseAutoWake(record.taskId, persistenceSessionId);
+      }
+    }
     messages = await runAgentLoop(turnPrompt, {
       llm: { ...requestLlm, sessionId: persistenceSessionId },
       tools,
+      ...(goalSession && !backgroundOwnsGoal ? { goalRuntime: goalSession.runtime } : {}),
       autoSubagent: loadAutoSubagentOptionsFromEnv(),
-      userContent,
+      userContent: turnUserContent,
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
       permissionTurn: activePermissionTurn,
       autoValidate: process.env.MINI_AGENT_AUTO_VALIDATE === "1",
       validationWorkspace: process.cwd(),
       autoCheckpoint: process.env.MINI_AGENT_AUTO_CHECKPOINT === "1",
       thinkingMode,
+      runPolicy: { stallPolicy: { sameActionLimit: 3, noProgressLimit: 6 } },
       runtimeRef: parentRuntime,
       runtimeContext,
       globalTokenBudget,
-      onEvent: logEvent,
+      onEvent: (event) => {
+        if (event.type === "todo_updated") {
+          activeTodos = event.todos.map((todo) => ({
+            id: todo.id,
+            content: todo.content,
+            activeForm: todo.activeForm,
+            status: todo.status === "completed"
+              ? "completed" as const
+              : todo.status === "in_progress"
+                ? "in_progress" as const
+                : "pending" as const,
+          }));
+          activeTodoVersion = event.revision;
+        } else if (event.type === "thinking_policy") {
+          requestLlm = withThinkingLevel(requestLlm, event.level);
+        }
+        logEvent(event);
+      },
+      onCheckpoint: async (checkpoint) => {
+        await persistSessionSnapshot(checkpoint.messages, `checkpoint ${checkpoint.reason}`);
+      },
       agentsMd,
       memorySection,
       skillNames: activeSkillNames,
-      skillRegistry: defaultSkillRegistry,
+      skillRegistry,
       initialMessages: resumedMessages,
+      workspaceSnapshot: initialWorkspaceSnapshot,
+      sessionPhase: sessionMetadata.snapshot().phase,
+      onPlanEvent: sessionMetadata.onPlanEvent,
     });
     if (trackingExecution) {
       const last = [...messages].reverse().find((m) => m.role === "assistant");
@@ -1018,9 +1169,15 @@ async function main(): Promise<void> {
         console.error(failed.execution.auditReport);
       }
     }
-    if (!(error instanceof MaxTurnsExceededError)) throw error;
-    messages = error.messages;
-    console.error(`[max_turns] reached limit ${error.maxTurns}; returning partial history`);
+    if (error instanceof RunStoppedError) {
+      messages = error.messages;
+      console.error(`[run_stopped] ${error.stopReason}; partial history preserved`);
+    } else if (error instanceof MaxTurnsExceededError) {
+      messages = error.messages;
+      console.error(`[max_turns] reached limit ${error.maxTurns}; returning partial history`);
+    } else {
+      throw error;
+    }
     if (trackingExecution) {
       // MaxTurns is partial success for history, but treat as failed execution
       // already marked above only if we rethrow path; MaxTurns is caught so mark failed already
@@ -1033,27 +1190,8 @@ async function main(): Promise<void> {
 
   // ── Persist the session and extract memories (Claude Code-style) ──────────
   if (messages.length > 0) {
-    try {
-      const persisted = await sessionManager.save({
-        id: persistenceSessionId,
-        modelId: requestLlm.model,
-        thinkingLevel: requestLlm.thinkingLevel,
-        thinkingMode,
-        permissionMode: effectiveMode,
-        skillNames: activeSkillNames,
-        phase: restoredSession?.phase,
-        currentPlan: restoredSession?.currentPlan,
-        todos: restoredSession?.todos,
-        todoVersion: restoredSession?.todoVersion,
-        parentSessionId: restoredSession?.parentSessionId,
-        forkedFromMessage: restoredSession?.forkedFromMessage,
-        forkedFromMessageId: restoredSession?.forkedFromMessageId,
-        messages: [...messages],
-      });
-      console.error(`[session] saved ${persisted.id} (${persisted.messages.length} messages)`);
-    } catch (error) {
-      console.error(`[session] save failed: ${error instanceof Error ? error.message : error}`);
-    }
+    const persisted = await persistSessionSnapshot(messages, "final");
+    if (persisted) console.error(`[session] saved ${persisted.id} (${persisted.messages.length} messages)`);
     // Turn-end memory extraction — fire-and-forget, never blocks the answer.
     // Reuses memoryStoreForPrompt (same records.json path) created above.
     if (isAutoMemoryEnabled()) {
@@ -1077,6 +1215,33 @@ async function main(): Promise<void> {
   const lastAssistant = [...messages]
     .reverse()
     .find((m) => m.role === "assistant");
+
+  // Goal worker: close out the registry task so subagent_wait/output and the
+  // completion auto-wake fire, and append the worktree/branch merge hint to
+  // the result the owner session sees.
+  if (isGoalWorker && workerRecord && taskRegistry) {
+    const finalGoal = await goalSession?.manager.get().catch(() => undefined);
+    const worktree = process.env[GOAL_WORKER_WORKTREE_ENV];
+    const branch = process.env[GOAL_WORKER_BRANCH_ENV];
+    const answerText = lastAssistant?.role === "assistant" ? lastAssistant.content : "";
+    const mergeHint = worktree && branch
+      ? `\n\n[goal-worker] Changes live in worktree ${worktree} on branch ${branch}. Goal status: ${finalGoal?.raw.status ?? "unknown"}. Review and merge the branch into your main checkout.`
+      : "";
+    const failed = !lastAssistant || finalGoal?.raw.status === "blocked";
+    await taskRegistry.finish(workerRecord.taskId, {
+      status: failed ? "failed" : "completed",
+      result: answerText + mergeHint,
+      isError: Boolean(failed),
+      ...(failed ? { error: `Goal worker ended with status ${finalGoal?.raw.status ?? "no-answer"}` } : {}),
+      messages,
+      runtime: workerRecord.runtime,
+    });
+    // Release the foreground mutex: the worker no longer owns the goal.
+    await goalSession?.store.update(goalWorkerOwner!, (current) =>
+      current ? { ...current, backgroundTaskId: undefined, updatedAt: Date.now() } : undefined).catch(() => undefined);
+    if (answerText) console.log(answerText + mergeHint);
+    return;
+  }
 
   if (lastAssistant && lastAssistant.role === "assistant") {
     // AssistantMessage.content is always a string in the current contract.
@@ -1144,8 +1309,9 @@ export function isCliEntryPoint(argv1: string | undefined, selfUrl: string): boo
 const isEntryPoint = isCliEntryPoint(process.argv[1], import.meta.url);
 
 if (isEntryPoint) {
-  main().catch((err) => {
+  main().catch(async (err) => {
+    await reportDetachedWorkerStartupError(err);
     console.error(err instanceof Error ? err.message : err);
-    process.exit(1);
+    process.exitCode = 1;
   });
 }

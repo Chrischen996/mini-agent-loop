@@ -7,11 +7,57 @@ import { terminalStringWidth, truncateTerminalPath } from "../src/tui/terminal-w
 import { displaySubagentTask, isSubagentProtocolText, isSubagentToolName, subagentRenderLines } from "../src/tui/subagent-lines.ts";
 import { markdownRowText, parseMarkdownLines, stripInlineMarkdown } from "../src/tui/markdown-lines.ts";
 import { LOADING_GLYPHS } from "../src/tui/activity.ts";
-import { TUI_BRAND_HEADER_HEIGHT, TUI_BRAND_MARK, TUI_BRAND_NAME, TUI_BRAND_SPARK } from "../src/tui/brand.ts";
+import { TUI_BRAND_HEADER_HEIGHT, TUI_BRAND_NAME } from "../src/tui/brand.ts";
 import { buildWelcomePanelRows } from "../src/tui/welcome-panel.ts";
 import type { TerminalAutocompleteState } from "../src/tui/terminal-autocomplete-controller.ts";
 
 describe("standalone terminal render model", () => {
+  it("maps partial subagent completion to a visible partial status", () => {
+    let state = createInitialState("test-model");
+    state = tuiReducer(state, {
+      type: "SUBAGENT_EVENT",
+      event: {
+        type: "subagent_start",
+        id: "sub-1",
+        task: "inspect files",
+        depth: 1,
+        runtime: {
+          model: "test-model",
+          provider: "test",
+          baseUrl: "http://localhost",
+          thinkingMode: "fixed",
+          modelSwitchSucceeded: true,
+        },
+      },
+    });
+    state = tuiReducer(state, {
+      type: "SUBAGENT_EVENT",
+      event: {
+        type: "subagent_end",
+        id: "sub-1",
+        result: "Partial findings",
+        success: false,
+        partial: true,
+        depth: 1,
+        turns: 2,
+        totalTokens: 10,
+        runtime: {
+          model: "test-model",
+          provider: "test",
+          baseUrl: "http://localhost",
+          thinkingMode: "fixed",
+          modelSwitchSucceeded: true,
+        },
+        autoDelegationInherited: false,
+      },
+    });
+
+    const message = state.messages.find((item) => item.kind === "subagent_call");
+    assert.equal(message?.kind, "subagent_call");
+    if (message?.kind === "subagent_call") assert.equal(message.status, "partial");
+    assert.equal(state.status, "Subagent partial result");
+  });
+
   it("keeps the Claude-style input container Ink-only", () => {
     const lines = buildTerminalRenderLines(createInitialState("test-model"), { width: 80, input: "draft" });
 
@@ -19,15 +65,20 @@ describe("standalone terminal render model", () => {
     assert.equal(lines.some((line) => line.key.startsWith("input-border-")), false);
   });
 
-  it("uses the mini-agent mark and name for the default welcome row", () => {
+  it("uses a one-row text-only mini-agent header", () => {
     const lines = buildTerminalRenderLines(createInitialState("test-model"), { header: {} });
+    const headerRows = lines.filter((line) => line.key.startsWith("header-"));
 
-    assert.equal(lines.filter((line) => line.key.startsWith("header-")).length, TUI_BRAND_HEADER_HEIGHT);
-    assert.equal(lines[0]?.key, "header-spark-top");
-    assert.equal(lines[1]?.key, "header-title");
-    assert.equal(lines[1]?.prefix, `${TUI_BRAND_SPARK} ${TUI_BRAND_MARK} ${TUI_BRAND_SPARK}  `);
-    assert.equal(lines[1]?.text, TUI_BRAND_NAME);
-    assert.equal(lines[2]?.key, "header-spark-bottom");
+    assert.equal(TUI_BRAND_HEADER_HEIGHT, 1);
+    assert.equal(headerRows.length, 1);
+    assert.deepEqual(headerRows[0], {
+      key: "header-title",
+      text: TUI_BRAND_NAME,
+      prefix: " ",
+      style: "assistant",
+      bold: true,
+    });
+    assert.doesNotMatch(`${headerRows[0]?.prefix ?? ""}${headerRows[0]?.text ?? ""}`, /[✦✣]/);
   });
 
   it("renders a fixed-width LogoV2-style welcome panel on wide terminals", () => {
@@ -81,6 +132,8 @@ describe("standalone terminal render model", () => {
       commands: [],
       files: [],
       models: [],
+      configuredModels: [],
+      modelPickerSection: "catalog",
       sessions: [{ id: "abc123456789", createdAt: 1, lastActiveAt: 2, messageCount: 3, preview: "inspect the repository" }],
       modelContextWindows: {},
       modelQuery: "",
@@ -91,7 +144,7 @@ describe("standalone terminal render model", () => {
     const lines = buildTerminalRenderLines(createInitialState("test-model"), { autocomplete, input: "/resume" });
     assert.ok(lines.some((line) => line.text.includes("abc123456789")));
     assert.ok(lines.some((line) => line.text.includes("inspect the repository")));
-    assert.ok(lines.some((line) => line.text.includes("Enter resume selected")));
+    assert.ok(lines.some((line) => line.text.includes("Enter/Tab resume selected")));
   });
 
   it("keeps the selected session visible after moving past the first page", () => {
@@ -101,6 +154,8 @@ describe("standalone terminal render model", () => {
       commands: [],
       files: [],
       models: [],
+      configuredModels: [],
+      modelPickerSection: "catalog",
       sessions: Array.from({ length: 10 }, (_, index) => ({
         id: `session-${String(index + 1).padStart(2, "0")}`,
         createdAt: 1,
@@ -238,8 +293,8 @@ describe("standalone terminal render model", () => {
     assert.equal(root?.prefix, "✻ ");
     assert.match(root?.text ?? "", /审查工具执行与沙箱安全/);
     assert.match(root?.text ?? "", /1\.2k tokens/);
-    assert.equal(lines.find((line) => line.key === "panel-task-summary-item-done")?.prefix, "  ├─ ✓ ");
-    assert.equal(lines.find((line) => line.key === "panel-task-summary-item-pending")?.prefix, "  └─ ■ ");
+    assert.equal(lines.find((line) => line.key === "panel-task-summary-item-done")?.prefix, "  ⎿ ✓ ");
+    assert.equal(lines.find((line) => line.key === "panel-task-summary-item-pending")?.prefix, "  ⎿ ☐ ");
     const rootIndex = lines.findIndex((line) => line.key === "panel-task-summary-root");
     const answerIndex = lines.findIndex((line) => line.text === "finished");
     assert.ok(rootIndex > answerIndex);
@@ -328,21 +383,25 @@ describe("standalone terminal render model", () => {
     });
 
     const headerRows = lines.filter((line) => line.key.startsWith("header-"));
-    assert.equal(headerRows.length, TUI_BRAND_HEADER_HEIGHT);
-    assert.equal(headerRows[1]?.key, "header-title");
-    assert.equal(headerRows[1]?.text, "Claude Code");
-    assert.equal(headerRows[1]?.prefix, `${TUI_BRAND_SPARK} ${TUI_BRAND_MARK} ${TUI_BRAND_SPARK}  `);
+    assert.equal(headerRows.length, 1);
+    assert.equal(headerRows[0]?.key, "header-title");
+    assert.equal(headerRows[0]?.text, "Claude Code");
+    assert.equal(headerRows[0]?.prefix, " ");
+    assert.doesNotMatch(`${headerRows[0]?.prefix ?? ""}${headerRows[0]?.text ?? ""}`, /[✦✣]/);
     assert.equal(lines.find((line) => line.key.startsWith("message-0"))?.prefix, "❯ ");
     assert.equal(lines.find((line) => line.key.startsWith("message-0"))?.background, "user");
     assert.equal(lines.find((line) => line.key.startsWith("message-1"))?.prefix, "⏺ ");
     // Messages are rendered compactly: no inter-message blank rows are emitted.
     assert.equal(lines.some((line) => line.key.startsWith("message-gap-")), false);
     assert.equal(lines.find((line) => line.key === "prompt-rule")?.text.length, 100);
-    // The activity row animates with the single shared spinner, so assert the
-    // glyph comes from that set instead of pinning one time-dependent frame.
-    const activityPrefix = lines.find((line) => line.key === "activity")?.prefix ?? "";
+    // The activity row animates with the single shared spinner. Marker and
+    // label share one breathing color sample and are emitted as segments.
+    const activity = lines.find((line) => line.key === "activity");
+    const activityPrefix = activity?.segments?.[0]?.text ?? "";
     assert.equal(activityPrefix.endsWith(" "), true);
     assert.ok((LOADING_GLYPHS as readonly string[]).includes(activityPrefix.trim()));
+    assert.equal(activity?.segments?.[1]?.text, activity?.text);
+    assert.equal(activity?.segments?.[0]?.color, activity?.segments?.[1]?.color);
     assert.match(lines.find((line) => line.key === "activity")?.text ?? "", /Finalizing response/);
     // The status row carries its own colored segments (marker included), which
     // is what lets the ANSI footer match the Ink StatusBar segment for segment.
@@ -352,7 +411,7 @@ describe("standalone terminal render model", () => {
     assert.match(status?.text ?? "", /claude-sonnet · \/workspace · Plan mode/);
   });
 
-  it("keeps the three-row brand header above restored conversation messages", () => {
+  it("keeps the one-row header above restored conversation messages", () => {
     let state = createInitialState("test-model");
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "restored prompt" });
 
@@ -370,16 +429,14 @@ describe("standalone terminal render model", () => {
       header: { title: "Claude Code", cwd: "/workspace" },
       thinkingLevel: "high",
     });
-    assert.match(lines.find((line) => line.key === "status")?.text ?? "", /Plan mode · high/);
+    assert.match(lines.find((line) => line.key === "status")?.text ?? "", /Plan mode · High/);
   });
 
-  it("keeps model and cwd out of the optional title row", () => {
+  it("keeps only the text title in the compact identity row", () => {
     const state = createInitialState("claude-sonnet");
     const lines = buildTerminalRenderLines(state, { header: { title: "Claude Code", cwd: "/workspace" } });
     assert.deepEqual(lines.filter((line) => line.key.startsWith("header-")), [
-      { key: "header-spark-top", text: TUI_BRAND_SPARK, prefix: "  ", style: "assistant", bold: true, tone: "running" },
-      { key: "header-title", text: "Claude Code", prefix: `${TUI_BRAND_SPARK} ${TUI_BRAND_MARK} ${TUI_BRAND_SPARK}  `, prefixTone: "running", style: "assistant", bold: true },
-      { key: "header-spark-bottom", text: TUI_BRAND_SPARK, prefix: "  ", style: "assistant", bold: true, tone: "running" },
+      { key: "header-title", text: "Claude Code", prefix: " ", style: "assistant", bold: true },
     ]);
   });
 
@@ -392,7 +449,7 @@ describe("standalone terminal render model", () => {
     const tool = lines.find((line) => line.key.endsWith("-tool"));
     assert.match(tool?.text ?? "", /Read\(src\/app\.tsx\)/);
     assert.equal(tool?.prefix, "✓ ");
-    assert.equal(lines.find((line) => line.key.endsWith("-result-0"))?.prefix, "  ├─ ");
+    assert.equal(lines.find((line) => line.key.endsWith("-result-0"))?.prefix, "  ⎿ ");
   });
 
   it("keeps standalone errors readable instead of painting the full row red", () => {
@@ -416,8 +473,8 @@ describe("standalone terminal render model", () => {
     // the ANSI projection matches the Ink tool row at any terminal width.
     assert.equal(rows[0]?.prefix, "✓ ");
     assert.match(rows[0]?.text ?? "", /^Read\(src\/app\.tsx\)/);
-    assert.equal(rows[1]?.prefix, "  ├─ ");
-    assert.equal(rows[2]?.prefix, "  └─ ");
+    assert.equal(rows[1]?.prefix, "  ⎿ ");
+    assert.equal(rows[2]?.prefix, "  ⎿ ");
     assert.equal(rows.some((line) => /[╭╰]/.test(line.text)), false);
     for (const line of rows) assert.ok(terminalStringWidth(`${line.prefix ?? ""}${line.text}`) <= width);
   });
@@ -689,12 +746,16 @@ describe("standalone terminal render model", () => {
     };
     const rows = subagentRenderLines(message, "x");
     assert.match(rows[0]?.text ?? "", /3\.2k tokens/);
-    assert.equal(rows[1]?.prefix, "  ├─ ");
-    assert.equal(rows[2]?.prefix, "  └─ ");
+    assert.equal(rows[1]?.prefix, "  ⎿ ");
+    assert.equal(rows[2]?.prefix, "  ⎿ ");
 
     const completedRows = subagentRenderLines({ ...message, expanded: false, result: "review complete" }, "done");
     assert.match(completedRows[1]?.text ?? "", /Done \(1 tool use · 3\.2k tokens · 1\.3s\)/);
-    assert.equal(completedRows[2]?.prefix, "     ");
+    // Successful cards keep one section only: the summary result paragraph is
+    // omitted in the collapsed view; diagnostics survive on partial/error.
+    assert.equal(completedRows.length, 2);
+    const partialRows = subagentRenderLines({ ...message, status: "partial" as const, expanded: false, result: "partial summary" }, "partial");
+    assert.equal(partialRows[2]?.prefix, "     ");
   });
 
   it("keeps a failed subagent title neutral while emphasizing its status", () => {

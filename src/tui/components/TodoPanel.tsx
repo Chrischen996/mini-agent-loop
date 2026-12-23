@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { TUI_COLORS as C } from "../theme.ts";
+import { STATUS_DONE, STATUS_ERROR, STATUS_PENDING, STATUS_SKIPPED } from "../render-lines.ts";
 import type { PlanDocument } from "../../plan/document.ts";
 import type { TodoItem, TodoViewMode } from "../../todo.ts";
 import { todoSummary } from "../../todo.ts";
@@ -11,16 +12,10 @@ import {
   TODO_PANEL_MAX_VISIBLE_ITEMS,
   TODO_PLAN_STATUS_LABELS,
 } from "../todo-format.ts";
-import { LOADING_FRAME_MS } from "../activity.ts";
+import { LOADING_FRAME_MS, breathingColor, loadingGlyph } from "../activity.ts";
+import { useTuiClock } from "../hooks/useTuiClock.ts";
 
-// ─── Spinner frames for in_progress items ─────────────────────────────────
-
-const TODO_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
-
-function getSpinnerChar(now: number): string {
-  const idx = Math.floor(now / LOADING_FRAME_MS) % TODO_SPINNER_FRAMES.length;
-  return TODO_SPINNER_FRAMES[idx] ?? "⠋";
-}
+// ─── Single shared loading marker for in-progress items ────────────────────
 
 // ─── Single todo row (pure, no hooks) ─────────────────────────────────────
 
@@ -42,8 +37,8 @@ function TodoRow({ item, index, showIndex, now }: TodoRowProps): React.ReactElem
   if (item.status === "in_progress") {
     return (
       <Box gap={1} minWidth={0}>
-        <Text color={C.running} bold>{getSpinnerChar(now)}</Text>
-        <Text color={C.running} wrap="truncate-end">{label}</Text>
+        <Text color={breathingColor(C.running, C.muted, now)} bold>{loadingGlyph(now, 0)}</Text>
+        <Text color={breathingColor(C.running, C.muted, now)} wrap="truncate-end">{label}</Text>
       </Box>
     );
   }
@@ -51,7 +46,7 @@ function TodoRow({ item, index, showIndex, now }: TodoRowProps): React.ReactElem
   if (item.status === "completed") {
     return (
       <Box gap={1} minWidth={0}>
-        <Text color={C.success} dimColor>{"✓"}</Text>
+        <Text color={C.success} dimColor>{STATUS_DONE}</Text>
         <Text color={C.success} dimColor strikethrough wrap="truncate-end">{label}</Text>
       </Box>
     );
@@ -60,7 +55,7 @@ function TodoRow({ item, index, showIndex, now }: TodoRowProps): React.ReactElem
   if (item.status === "failed") {
     return (
       <Box gap={1} minWidth={0}>
-        <Text color={C.error}>{"✗"}</Text>
+        <Text color={C.error}>{STATUS_ERROR}</Text>
         <Text color={C.error} wrap="truncate-end">{label}</Text>
       </Box>
     );
@@ -69,7 +64,7 @@ function TodoRow({ item, index, showIndex, now }: TodoRowProps): React.ReactElem
   if (item.status === "skipped") {
     return (
       <Box gap={1} minWidth={0}>
-        <Text color={C.muted} dimColor>{"-"}</Text>
+        <Text color={C.muted} dimColor>{STATUS_SKIPPED}</Text>
         <Text color={C.muted} dimColor wrap="truncate-end">{label}</Text>
       </Box>
     );
@@ -78,7 +73,7 @@ function TodoRow({ item, index, showIndex, now }: TodoRowProps): React.ReactElem
   // pending
   return (
     <Box gap={1} minWidth={0}>
-      <Text color={C.muted}>{"☐"}</Text>
+      <Text color={C.muted}>{STATUS_PENDING}</Text>
       <Text color={C.muted} wrap="truncate-end">{label}</Text>
     </Box>
   );
@@ -87,11 +82,7 @@ function TodoRow({ item, index, showIndex, now }: TodoRowProps): React.ReactElem
 // ─── Separator row ─────────────────────────────────────────────────────────
 
 function SeparatorRow(): React.ReactElement {
-  return (
-    <Box paddingLeft={2} minWidth={0}>
-      <Text color={C.muted} dimColor>{"─────"}</Text>
-    </Box>
-  );
+  return <></>;
 }
 
 // ─── Pure render body (no hooks — safe to call in tests) ──────────────────
@@ -151,8 +142,8 @@ export function TodoPanelStatic({
         {active ? (
           <>
             <Text color={C.muted}>{headerText}  ▸  ·  </Text>
-            <Text color={C.running}>{getSpinnerChar(now)} </Text>
-            <Text color={C.running} wrap="truncate-end">{todoText(activeLabel, labelBudget)}</Text>
+            <Text color={breathingColor(C.running, C.muted, now)}>{loadingGlyph(now, 0)} </Text>
+            <Text color={breathingColor(C.running, C.muted, now)} wrap="truncate-end">{todoText(activeLabel, labelBudget)}</Text>
           </>
         ) : (
           <Text color={C.muted} dimColor wrap="truncate-end">
@@ -247,18 +238,21 @@ export function TodoPanelStatic({
 /**
  * Live TodoPanel with built-in spinner animation for `in_progress` items.
  * Use `TodoPanelStatic` in tests.
+ *
+ * Memoized with a shallow prop compare: the reducer passes a new `todos`
+ * array only when the todo set actually changes (see `todoRevision`), so a
+ * parent re-render from keystrokes or spinner ticks skips the whole panel.
  */
-export function TodoPanel(props: TodoPanelProps): React.ReactElement | null {
+export const TodoPanel = React.memo(function TodoPanel(props: TodoPanelProps): React.ReactElement | null {
   const items = resolveTodoItems({ plan: props.plan, todos: props.todos });
   const hasInProgress = items.some((item) => item.status === "in_progress");
 
-  const [now, setNow] = React.useState(() => Date.now());
-
-  React.useEffect(() => {
-    if (!hasInProgress) return;
-    const timer = setInterval(() => setNow(Date.now()), LOADING_FRAME_MS);
-    return () => clearInterval(timer);
-  }, [hasInProgress]);
+  const now = useTuiClock(LOADING_FRAME_MS, hasInProgress);
 
   return <TodoPanelStatic {...props} now={now} />;
-}
+}, (previous, next) =>
+  previous.plan === next.plan
+  && previous.todos === next.todos
+  && previous.viewMode === next.viewMode
+  && previous.maxVisibleItems === next.maxVisibleItems
+  && previous.width === next.width);

@@ -363,7 +363,7 @@ if (globalBudgetState.used > globalBudgetState.limit * 0.8) {
 #### 3.1 Token Usage Visualization
 - TUI: Bar chart of token usage by subagent
 - TUI: Real-time budget meter
-- Web UI: Historical token usage graphs
+- ~~Web UI: Historical token usage graphs~~ (N/A: the Web front-end was removed on 2026-12-04, commit `206c99c`)
 
 #### 3.2 Analytics & Reporting
 ```typescript

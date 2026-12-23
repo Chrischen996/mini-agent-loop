@@ -176,7 +176,7 @@ export function registerPlanDocumentRoutes<TSession extends PlanDocumentRoutesSe
       return;
     }
     try {
-      const result = await archiveCurrentPlan(planRootFor(session.id));
+      const result = await archiveCurrentPlan(planRootFor(session.id), { clearCurrent: true });
       response.json({ plan: result.document, archivedPath: result.archivedPath });
     } catch (error) {
       const { status, message } = planHttpError(error);

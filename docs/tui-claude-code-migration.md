@@ -62,7 +62,7 @@ App.tsx
 | 行首/行尾 | 当前未实现当前行级别 Home/End。 | 加入 `moveToLineStart` / `moveToLineEnd` 纯函数。 |
 | Esc 双击清空 | 不存在。 | 默认不迁移，避免覆盖 busy 状态下的取消生成。 |
 | 原生终端光标声明 | 不存在。 | 作为 IME 兼容性调研项，不能在未验证 Ink API 前承诺实现。 |
-| 全屏模式 | 没有独立的 alternate-screen 输入布局。 | 不在本期范围。 |
+| 全屏模式 | 已有 `alternate` 整屏布局（`MINI_AGENT_TUI_LAYOUT=alternate`，见 `docs/tui-development-guide.md` §7.3），但没有独立的 alternate-screen 输入布局。 | 不在本期范围。 |
 
 ### 2.4 需要纠正的假设
 
@@ -157,11 +157,11 @@ App.tsx
 
 **工作**：
 
-- 增加 `TUI_CLAUDE_STYLE_INPUT=1` 功能开关，默认关闭。
+- 增加 `TUI_CLAUDE_STYLE_INPUT` 功能开关，默认开启（`=0` 关闭）。
 - 确定边框只改变 Ink 界面，还是同时改变 headless 渲染模型。
 - 为目标终端准备手工测试清单：Terminal.app、iTerm2、VS Code Terminal、常见 xterm 兼容终端，以及支持 kitty keyboard protocol 的终端。
 
-**完成状态（2026-09-28）**：已完成。`TUI_CLAUDE_STYLE_INPUT=1` 同时启用 Ink 输入容器与新增的词级/当前行编辑；关闭时新增按键序列安全无动作，保留既有渲染、按键和快照行为。手工终端矩阵仍待执行。
+**完成状态（2026-09-28）**：已完成。`TUI_CLAUDE_STYLE_INPUT` 默认开启，同时启用 Ink 输入容器与新增的词级/当前行编辑；设置 `=0` 时新增按键序列安全无动作，保留既有渲染、按键和快照行为。手工终端矩阵仍待执行。
 
 ### 阶段 1：抽取并测试纯编辑 helper
 
@@ -230,8 +230,8 @@ App.tsx
 
 不同终端可能将修饰箭头编码为不同 CSI 序列；kitty keyboard protocol 还可能使用 Unicode key protocol。实现前需要：
 
-- 在 `terminal-input-controller.ts` 的协议解析中，为 xterm 风格和 kitty 风格序列添加明确映射。
-- 在 Ink 的 `Key` 对象可同时表达 `ctrl` 与 arrow 时优先走 Ink 路径；原始 stdin controller 仅作为无头/协议覆盖路径。
+- 在 `PromptInput.tsx` / `useKeyboardHandler.ts` / `kitty-scroll.ts` 的协议解析中，为 xterm 风格和 kitty 风格序列添加明确映射。
+- 在 Ink 的 `Key` 对象可同时表达 `ctrl` 与 arrow 时优先走 Ink 路径；不再保留并行的原始 stdin controller（已确认无生产消费者并删除）。
 - 对未识别序列保守处理：不插入转义文本、不移动到错误位置、不吞掉普通字符。
 - 记录实际终端和收到的序列，新增协议时以测试用例固定行为。
 
@@ -292,10 +292,10 @@ npx tsx --test test/tui-ink-app.test.ts
 回退方式：
 
 ```ts
-const useClaudeStyleInput = process.env.TUI_CLAUDE_STYLE_INPUT === "1";
+const useClaudeStyleInput = process.env.TUI_CLAUDE_STYLE_INPUT !== "0";
 ```
 
-该开关覆盖视觉容器和新增词级/当前行编辑行为；默认值为关闭。出现输入阻塞、协议误解析或布局异常时，可不发布新代码而通过环境变量关闭功能。
+该开关覆盖视觉容器和新增词级/当前行编辑行为；默认值为开启。出现输入阻塞、协议误解析或布局异常时，可不发布新代码而通过设置 `TUI_CLAUDE_STYLE_INPUT=0` 关闭功能。
 
 ## 8. 文件影响清单
 
@@ -305,7 +305,7 @@ const useClaudeStyleInput = process.env.TUI_CLAUDE_STYLE_INPUT === "1";
 | `src/tui/App.tsx` | 在输入提示符与 PromptInput 的共同父容器上接入开关控制的边框。 | 3 |
 | `src/tui/theme.ts` | 仅在现有语义色不足时新增明确的 input 主题 token。 | 3 |
 | `src/tui/hooks/useKeyboardHandler.ts` | 仅在路由需要时传递/保护输入所有权；保留 Esc、分页、权限等全局语义。 | 2 |
-| `src/tui/terminal-input-controller.ts` | 仅为确认需要的 xterm/kitty 修饰箭头协议添加解析和测试。 | 2、5 |
+| `src/tui/components/PromptInput.tsx` / `src/tui/kitty-scroll.ts` | 仅为确认需要的 xterm/kitty 修饰箭头协议添加解析和测试（原 `terminal-input-controller.ts` 已删除）。 | 2、5 |
 | `src/tui/terminal-render-model.ts` | 仅当决定 headless 与 Ink 同步呈现边框时修改。 | 4 |
 | `test/tui-input.test.ts` | 新增纯 helper、输入路由和协议解析测试。 | 1-2 |
 | `test/tui-consistency.test.ts` | 仅在改变 headless RenderLine 规范时更新。 | 4 |
@@ -331,10 +331,35 @@ const useClaudeStyleInput = process.env.TUI_CLAUDE_STYLE_INPUT === "1";
 
 ---
 
-**文档版本**：v1.2
+## 附录 A：后台任务与 Agent 面板状态样式统一
 
-**最后更新**：2026-09-28
+后台任务（bg-tasks）和 Agent 面板存在两套状态词表与两套着色逻辑，导致同一状态在不同面板呈现不一致：后台任务面板此前完全忽略任务真实状态，`failed` / `crashed` 任务以灰色（`C.muted`）渲染，失败不可见。
 
-**更新说明**：记录实现后的 feature flag 回退、Ink-only 渲染决策、Ink 测试依赖加载策略、尺寸与多行输入覆盖、断联恢复增强和发布前终端矩阵。
+统一方案由 `src/tui/bg-task-status-color.ts` 集中承载：
+
+| 语义 | 状态串 | 颜色 | 字形 |
+|---|---|---|---|
+| 进行中 | `starting`、`running`、`unknown` | `C.running`（琥珀） | `⟳` |
+| 成功结束 | `completed`、`done` | `C.success`（绿） | `✓` |
+| 异常结束 | `failed`、`crashed`、`interrupted`、`cancelled`、`timed_out` | `C.error`（红） | `✗` |
+| 其它 | 未知状态串 | `C.muted`（灰） | `☐` |
+
+Agent 面板使用同一套语义（`agentStatusColor` / `agentStatusGlyph`），词表为 `Working` / `Needs input` / `Preparing` / `Launching`（进行中）、`Completed`（成功）、`Failed` / `Cancelled`（异常）、`Idle` / `Paused`（灰）。
+
+接入点：
+
+- `src/tui/components/BgTaskLivePanel.tsx`：任务行按真实状态着色并前置状态字形。
+- `src/tui/components/AgentDashboard.tsx`：行着色改为复用共享 helper，并前置状态字形。
+- `src/tui/App.tsx`：`/bg-tasks` 列表输出补齐状态字形，与实时面板一致。
+
+约束：所有状态文案保持英文；状态字形复用 `src/tui/render-lines.ts` 中的 `STATUS_*` 语义（`✓` / `⟳` / `✗` / `☐`），避免新增独立字形。
+
+---
+
+**文档版本**：v1.3
+
+**最后更新**：2026-11-11
+
+**更新说明**：记录实现后的 feature flag 回退、Ink-only 渲染决策、Ink 测试依赖加载策略、尺寸与多行输入覆盖、断联恢复增强、发布前终端矩阵，以及后台任务与 Agent 面板状态样式统一。
 
 **代码状态**：输入迁移与 LLM 断联恢复增强已实现，当前工作区改动尚未提交。

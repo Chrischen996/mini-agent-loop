@@ -1,0 +1,50 @@
+{
+  "limit": 1000,
+  "entries": [
+    {
+      "path": "src/server.ts",
+      "lines": 2074
+    },
+    {
+      "path": "src/loop.ts",
+      "lines": 1652
+    },
+    {
+      "path": "src/pi-ai/api/openai-codex-responses.ts",
+      "lines": 1573
+    },
+    {
+      "path": "src/orchestration/pipeline/orchestrator.ts",
+      "lines": 1413
+    },
+    {
+      "path": "src/cli.ts",
+      "lines": 1322
+    },
+    {
+      "path": "src/pi-ai/api/anthropic-messages.ts",
+      "lines": 1321
+    },
+    {
+      "path": "src/pi-ai/api/openai-completions.ts",
+      "lines": 1214
+    },
+    {
+      "path": "src/subagent/tool.ts",
+      "lines": 1203
+    },
+    {
+      "path": "src/tui/AgentSessionApp.tsx",
+      "lines": 1169,
+      "note": "Session composition root; command, view, input, persistence, and agent-execution behavior are delegated to focused hooks and session modules. Keep this file limited to wiring and state ownership."
+    },
+    {
+      "path": "src/pi-ai/api/bedrock-converse-stream.ts",
+      "lines": 1109
+    },
+    {
+      "path": "src/bg-tasks/manager.ts",
+      "lines": 1004
+    }
+  ]
+}

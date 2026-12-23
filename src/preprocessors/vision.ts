@@ -5,7 +5,7 @@ import {
   visionAnalysisPart,
 } from "../content.ts";
 import { supportsImageInput } from "../models.ts";
-import type { AgentMessage, ImagePart } from "../types.ts";
+import type { ImagePart } from "../types.ts";
 import type { MessagePreprocessor } from "./types.ts";
 
 export type VisionConfig = {

@@ -92,4 +92,21 @@ describe("context compaction", () => {
     assert.match(summaries[0]?.role === "system" ? summaries[0].content : "", /first goal/);
     assert.match(JSON.stringify(secondCompaction), /second pass 5/);
   });
+
+  it("caches per-message token estimates without changing results", () => {
+    const history: AgentMessage[] = Array.from({ length: 50 }, (_, index): AgentMessage => ({
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `message ${index} ${"内容".repeat(20)}`,
+    }));
+    // First call populates the WeakMap cache; the second must return exactly
+    // the same total with only cache hits (same object identities).
+    const first = estimateContextTokens(history);
+    const second = estimateContextTokens(history);
+    assert.equal(second, first);
+    assert.ok(first > 0);
+
+    // A brand-new array sharing the same message objects also hits the cache.
+    const reordered = [...history].reverse();
+    assert.equal(estimateContextTokens(reordered), first);
+  });
 });

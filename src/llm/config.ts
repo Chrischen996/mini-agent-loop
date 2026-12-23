@@ -1,19 +1,22 @@
 /**
  * LLM configuration: types, env/profile loading, model switching.
  */
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
+import { modelSupportsMappedLevel } from "../pi-ai/thinking-levels.ts";
+import { loadDotEnvFile } from "../env-file.ts";
 import {
   applyRelayIfMatched,
   loadRelayRegistryFromEnv,
   type RelayRegistry,
 } from "../relay.ts";
 import { getActiveProfile, loadProfileStoreSync } from "../profile-store.ts";
+import type { CustomProviderProfile, CustomProviderProtocol, ModelProfile } from "../profile-store.ts";
 import {
+  customProviderModels,
   getAvailableModels,
   modelReference,
   parseImagePolicy,
   resolveModel,
+  setPersistedCustomProviderModels,
   type ImagePolicy,
   type LlmGatewayProtocol,
   type ModelCapabilities,
@@ -26,10 +29,13 @@ import {
   clampThinkingLevelForModel,
   getDefaultThinkingLevel,
   normalizeThinkingLevelForModel,
+  withThinkingLevel,
 } from "../think-intensity.ts";
 import type { ModelThinkingLevel } from "../pi-ai/types.ts";
 import type { CacheRetention } from "../pi-ai/types.ts";
 import type { LlmTimeoutPhase } from "./retry.ts";
+
+export { loadDotEnvFile };
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -38,6 +44,8 @@ export type LlmConfig = {
   provider: string;
   baseUrl: string;
   model: string;
+  /** Friendly label for UI chrome; routing still uses provider/model. */
+  displayName?: string;
   capabilities: ModelCapabilities;
   contextWindow: number;
   maxTokens: number;
@@ -46,6 +54,8 @@ export type LlmConfig = {
   streamIdleTimeoutMs?: number;
   piModel?: ModelRef["piModel"];
   reasoning: boolean;
+  thinkingLevelMap?: ModelRef["thinkingLevelMap"];
+  defaultThinkingLevel?: ModelThinkingLevel;
   /** Provider compatibility flags used by the fallback OpenAI-compatible path. */
   compat?: Record<string, unknown>;
   /** Provider-neutral thinking level for the current model. Optional for legacy callers. */
@@ -92,16 +102,33 @@ export type ModelSwitchOverrides = {
   apiKey?: string;
   /** Force OpenAI-compatible or Anthropic Messages when pointing Claude at a gateway. */
   protocol?: LlmGatewayProtocol;
+  /** Reject saved, environment, and current-config API key fallbacks. */
+  disallowApiKeyFallback?: boolean;
 };
+
+/** Map the persisted profile protocol to the gateway transport accepted by model resolution. */
+export function profileProtocolToGatewayProtocol(
+  protocol: CustomProviderProtocol | undefined,
+): LlmGatewayProtocol | undefined {
+  return protocol === "openai-completions" ? "openai-compatible" : protocol;
+}
 
 export const DEFAULT_OUTPUT_TOKEN_CAP = 32_768;
 const DEFAULT_OUTPUT_CONTEXT_RATIO = 0.25;
+
+export function outputTokenCapFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const configured = Number(env.MINI_AGENT_OUTPUT_TOKEN_CAP);
+  return Number.isSafeInteger(configured) && configured > 0
+    ? configured
+    : DEFAULT_OUTPUT_TOKEN_CAP;
+}
 
 /** Resolve the per-request output limit without changing the model catalog capability. */
 export function resolveOutputTokenLimit(
   modelMaxTokens: number,
   contextWindow: number,
   requestedMaxTokens?: number,
+  outputTokenCap = outputTokenCapFromEnv(),
 ): number {
   const safeContextWindow = Number.isFinite(contextWindow)
     ? Math.max(2, Math.floor(contextWindow))
@@ -109,8 +136,11 @@ export function resolveOutputTokenLimit(
   const safeModelMax = Number.isFinite(modelMaxTokens)
     ? Math.max(1, Math.floor(modelMaxTokens))
     : 1;
+  const safeOutputCap = Number.isSafeInteger(outputTokenCap) && outputTokenCap > 0
+    ? outputTokenCap
+    : DEFAULT_OUTPUT_TOKEN_CAP;
   const requested = requestedMaxTokens === undefined
-    ? Math.min(DEFAULT_OUTPUT_TOKEN_CAP, Math.max(1, Math.floor(safeContextWindow * DEFAULT_OUTPUT_CONTEXT_RATIO)))
+    ? Math.min(safeOutputCap, Math.max(1, Math.floor(safeContextWindow * DEFAULT_OUTPUT_CONTEXT_RATIO)))
     : Number.isFinite(requestedMaxTokens)
       ? Math.max(1, Math.floor(requestedMaxTokens))
       : 1;
@@ -268,55 +298,39 @@ function parseCacheRetention(raw: string | undefined): CacheRetention | undefine
   return undefined;
 }
 
-// ─── .env loader ─────────────────────────────────────────────────────────────
+// ─── Config loaders ──────────────────────────────────────────────────────────
 
 /**
- * Load KEY=VALUE pairs from a local .env file into process.env (no overwrite).
- * Keeps configuration self-contained and avoids an additional dotenv dependency.
+ * Publish the models of persisted custom providers into the model catalog so
+ * `resolveModel` / `switchLlmModel` can resolve them by id.
+ *
+ * Called on every `loadLlmConfigFromEnv` so Web settings edits are picked up by
+ * the next config load without a process restart.
  */
-export function loadDotEnvFile(
-  filePath = path.join(process.cwd(), ".env"),
+function registerPersistedCustomProviders(
+  providers: Record<string, CustomProviderProfile> | undefined,
 ): void {
-  if (!existsSync(filePath)) return;
-
-  const text = readFileSync(filePath, "utf8");
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-
-    const key = line.slice(0, eq).trim();
-    let value = line.slice(eq + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-
-    if (process.env[key] === undefined) {
-      process.env[key] = value;
-    }
-  }
+  setPersistedCustomProviderModels(customProviderModels(providers));
 }
-
-// ─── Config loaders ──────────────────────────────────────────────────────────
 
 export function loadLlmConfigFromEnv(): LlmConfig {
   loadDotEnvFile();
   // ── 1. Active profile (highest precedence) ─────────────────────────────────
   const profileStore = loadProfileStoreSync();
+  registerPersistedCustomProviders(profileStore?.customProviders);
   const activeProfile = profileStore ? getActiveProfile(profileStore) : null;
 
   if (activeProfile) {
-    // Profile fully specifies model, baseUrl, and apiKey.
-    const resolved = resolveModel(activeProfile.model, activeProfile.baseUrl);
+    // Profile fully specifies model, baseUrl, and apiKey. An explicit profile
+    // protocol overrides URL-shape heuristics when picking the wire format.
+    // Explicit protocol values select the wire adapter saved with the profile.
+    const profileProtocol = profileProtocolToGatewayProtocol(activeProfile.protocol);
+    const resolved = resolveModel(activeProfile.model, activeProfile.baseUrl, profileProtocol);
     const imagePolicy = parseImagePolicy(process.env.IMAGE_POLICY);
     const base: LlmConfig = {
       apiKey: activeProfile.apiKey,
       provider: resolved.provider,
+      ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
       baseUrl: activeProfile.baseUrl || resolved.baseUrl,
       model: resolved.id,
       capabilities: resolved.capabilities,
@@ -327,10 +341,12 @@ export function loadLlmConfigFromEnv(): LlmConfig {
       streamIdleTimeoutMs: activeProfile.streamIdleTimeoutMs ?? resolved.streamIdleTimeoutMs,
       piModel: resolved.piModel,
       reasoning: resolved.reasoning,
+      thinkingLevelMap: resolved.thinkingLevelMap,
+      defaultThinkingLevel: resolved.defaultThinkingLevel,
       compat: resolved.compat,
       thinkingLevel: normalizeThinkingLevelForModel(
         resolved.reasoning,
-        activeProfile.thinkingLevel ?? getDefaultThinkingLevel(),
+        activeProfile.thinkingLevel ?? resolved.defaultThinkingLevel ?? getDefaultThinkingLevel(),
       ),
       imagePolicy,
       toolCallFormat: resolved.toolCallFormat ?? "openai",
@@ -388,6 +404,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
   const base: LlmConfig = {
     apiKey: apiKey ?? "",
     provider: resolved.provider,
+    ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
     baseUrl,
     model: resolved.id,
     capabilities: resolved.capabilities,
@@ -398,10 +415,12 @@ export function loadLlmConfigFromEnv(): LlmConfig {
     streamIdleTimeoutMs: resolved.streamIdleTimeoutMs,
     piModel: resolved.piModel,
     reasoning: resolved.reasoning,
+    thinkingLevelMap: resolved.thinkingLevelMap,
+    defaultThinkingLevel: resolved.defaultThinkingLevel,
     compat: resolved.compat,
     thinkingLevel: normalizeThinkingLevelForModel(
       resolved.reasoning,
-      getDefaultThinkingLevel(),
+      resolved.defaultThinkingLevel ?? getDefaultThinkingLevel(),
     ),
     imagePolicy,
     toolCallFormat: resolved.toolCallFormat ?? "openai",
@@ -421,6 +440,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
 export function makeLlmConfig(
   partial: Pick<LlmConfig, "apiKey" | "baseUrl" | "model"> & {
     provider?: string;
+    displayName?: string;
     capabilities?: ModelCapabilities;
     contextWindow?: number;
     maxTokens?: number;
@@ -428,6 +448,7 @@ export function makeLlmConfig(
     firstResponseTimeoutMs?: number;
     streamIdleTimeoutMs?: number;
     reasoning?: boolean;
+    thinkingLevelMap?: ModelRef["thinkingLevelMap"];
     thinkingLevel?: ModelThinkingLevel;
     imagePolicy?: ImagePolicy;
     sessionId?: string;
@@ -439,6 +460,9 @@ export function makeLlmConfig(
   const base: LlmConfig = {
     apiKey: partial.apiKey,
     provider: partial.provider ?? resolved.provider,
+    ...(partial.displayName ?? resolved.displayName
+      ? { displayName: partial.displayName ?? resolved.displayName }
+      : {}),
     baseUrl: partial.baseUrl.replace(/\/$/, ""),
     model: partial.model,
     capabilities: partial.capabilities ?? resolved.capabilities,
@@ -453,10 +477,12 @@ export function makeLlmConfig(
     streamIdleTimeoutMs: partial.streamIdleTimeoutMs ?? resolved.streamIdleTimeoutMs,
     piModel: resolved.piModel,
     reasoning: partial.reasoning ?? resolved.reasoning,
+    thinkingLevelMap: partial.thinkingLevelMap ?? resolved.thinkingLevelMap,
+    defaultThinkingLevel: resolved.defaultThinkingLevel,
     compat: partial.compat ?? resolved.compat,
     thinkingLevel: normalizeThinkingLevelForModel(
       partial.reasoning ?? resolved.reasoning,
-      partial.thinkingLevel ?? getDefaultThinkingLevel(),
+      partial.thinkingLevel ?? resolved.defaultThinkingLevel ?? getDefaultThinkingLevel(),
     ),
     imagePolicy: partial.imagePolicy ?? "placeholder",
     toolCallFormat: resolved.toolCallFormat ?? "openai",
@@ -476,10 +502,13 @@ export function switchLlmModel(
   relayRegistry?: RelayRegistry,
 ): LlmConfig {
   const requestedBaseUrl = overrides.baseUrl?.trim().replace(/\/$/, "");
+  const requestedApiKey = overrides.apiKey?.trim();
+  const explicitBaseUrl = requestedBaseUrl || overrides.protocol ? requestedBaseUrl : undefined;
+
   const resolved = typeof model === "string"
-    ? resolveModel(model, requestedBaseUrl, overrides.protocol)
-    : requestedBaseUrl || overrides.protocol
-      ? resolveModel(modelReference(model.provider, model.id), requestedBaseUrl, overrides.protocol)
+    ? resolveModel(model, explicitBaseUrl, overrides.protocol)
+    : explicitBaseUrl || overrides.protocol
+      ? resolveModel(modelReference(model.provider, model.id), explicitBaseUrl, overrides.protocol)
       : model;
   const apiKey = resolved.apiKeyEnv
     .map((name) => process.env[name])
@@ -489,9 +518,20 @@ export function switchLlmModel(
   // current config, reuse the existing API key. This covers the case where
   // DeepSeek (or any provider) is configured via OPENAI_API_KEY + OPENAI_BASE_URL
   // rather than the provider-specific env var name.
-  const effectiveApiKey = overrides.apiKey?.trim()
-    || apiKey
-    || (resolved.baseUrl === config.baseUrl ? config.apiKey : undefined);
+  // An inline key (persisted custom provider) takes precedence over both: the
+  // provider owns its secret, so inheriting an unrelated key would send the
+  // request to the wrong endpoint.
+  const sameBaseUrlKeyFallback =
+    resolved.baseUrl === config.baseUrl &&
+    (explicitBaseUrl === undefined || explicitBaseUrl === resolved.baseUrl)
+      ? config.apiKey
+      : undefined;
+  const effectiveApiKey = overrides.disallowApiKeyFallback
+    ? requestedApiKey
+    : requestedApiKey
+      || resolved.apiKey
+      || apiKey
+      || sameBaseUrlKeyFallback;
 
   if (!effectiveApiKey && !resolved.piModel) {
     throw new Error(
@@ -507,19 +547,24 @@ export function switchLlmModel(
     // Clear any inherited getApiKey — the new model may need a different resolver
     getApiKey: undefined,
     provider: resolved.provider,
-    baseUrl: resolved.baseUrl,
+    // Do not inherit the previous provider's friendly label when switching
+    // away from a custom model.
+    displayName: resolved.displayName,
+    baseUrl: explicitBaseUrl || resolved.baseUrl,
     model: resolved.id,
     capabilities: resolved.capabilities,
     contextWindow: resolved.contextWindow,
     maxTokens: resolveOutputTokenLimit(resolved.maxTokens, resolved.contextWindow),
     piModel: resolved.piModel,
     reasoning: resolved.reasoning,
+    thinkingLevelMap: resolved.thinkingLevelMap,
+    defaultThinkingLevel: resolved.defaultThinkingLevel,
     compat: resolved.compat,
     thinkingLevel: normalizeThinkingLevelForModel(
       resolved.reasoning,
-      config.reasoning
-        ? config.thinkingLevel ?? getDefaultThinkingLevel()
-        : getDefaultThinkingLevel(),
+      config.reasoning && config.thinkingLevel && (!resolved.thinkingLevelMap || modelSupportsMappedLevel(resolved.reasoning, resolved.thinkingLevelMap, config.thinkingLevel))
+        ? config.thinkingLevel
+        : resolved.defaultThinkingLevel ?? getDefaultThinkingLevel(),
     ),
     toolCallFormat: resolved.toolCallFormat ?? "openai",
     // Inherit sessionId and cacheRetention from current config or env
@@ -539,6 +584,25 @@ export function switchLlmModel(
     return applyRelayIfMatched(clampedNext, relayRegistry);
   }
   return clampedNext;
+}
+
+/** Switch to a persisted profile while preserving its transport and request settings. */
+export function buildLlmConfigFromProfile(parent: LlmConfig, profile: ModelProfile): LlmConfig {
+  const protocol = profileProtocolToGatewayProtocol(profile.protocol);
+  const switched = switchLlmModel(parent, profile.model, {
+    baseUrl: profile.baseUrl,
+    apiKey: profile.apiKey,
+    ...(protocol ? { protocol } : {}),
+  });
+  const configured: LlmConfig = {
+    ...switched,
+    timeoutMs: profile.timeoutMs ?? switched.timeoutMs,
+    firstResponseTimeoutMs: profile.firstResponseTimeoutMs ?? switched.firstResponseTimeoutMs,
+    streamIdleTimeoutMs: profile.streamIdleTimeoutMs ?? switched.streamIdleTimeoutMs,
+  };
+  return profile.thinkingLevel !== undefined
+    ? withThinkingLevel(configured, profile.thinkingLevel)
+    : configured;
 }
 
 /**

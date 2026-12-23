@@ -1,4 +1,5 @@
 import { parseLegacyTodoCommand, TODO_COMMAND_USAGE, type LegacyTodoCommand } from "./todo-commands.ts";
+import { parseTodosRunArgs, type ParsedTodosRunArgs } from "../todos/index.ts";
 
 export type SlashCommand =
   | { cmd: "read"; path: string }
@@ -7,8 +8,15 @@ export type SlashCommand =
   | { cmd: "find"; pattern: string; path: string }
   | { cmd: "grep"; pattern: string; path: string }
   | { cmd: "todo"; todo: LegacyTodoCommand }
+  | { cmd: "mcp"; serverId?: string }
   | { cmd: "resume"; raw: string }
+  | { cmd: "todos-run"; args: ParsedTodosRunArgs }
   | null;
+
+export function parseTodosRunCommand(input: string): ParsedTodosRunArgs | undefined {
+  const args = parseTodosRunArgs(input);
+  return args?.parallel ? args : undefined;
+}
 
 export type CommandDef = {
   name: string;       // e.g. "read"
@@ -22,6 +30,33 @@ export type CommandDef = {
   alias?: boolean;
 };
 
+export type BackgroundTaskCommand = {
+  kind: "send";
+  reference: string;
+  text: string;
+};
+
+/** Parse `/bg-tasks <id-or-prefix> send <input>` without truncating the input. */
+export function parseBackgroundTaskCommand(input: string): BackgroundTaskCommand | undefined {
+  const match = input.trim().match(/^\/bg-tasks\s+(\S+)\s+send\s+([\s\S]+)$/i);
+  if (!match || !match[2]!.trim()) return undefined;
+  return { kind: "send", reference: match[1]!, text: match[2]! };
+}
+
+/**
+ * Parse `/bg <task>`: run a read-only research sub-agent in the background.
+ *
+ * `task` is `null` for a bare `/bg` (a usage hint, not an unknown command).
+ * The `(?=\s|$)` lookahead keeps `/bg-tasks …` (the tmux background-task
+ * command) from being swallowed by this prefix.
+ */
+export function parseBackgroundSubagentCommand(input: string): { task: string | null } | undefined {
+  const match = input.trim().match(/^\/bg(?=\s|$)([\s\S]*)$/i);
+  if (!match) return undefined;
+  const task = match[1]!.trim();
+  return { task: task || null };
+}
+
 /**
  * The single command catalog.
  *
@@ -31,7 +66,10 @@ export type CommandDef = {
  */
 export const SLASH_COMMANDS: CommandDef[] = [
   { name: "model", usage: "/model [ref] [url] [key] [--protocol]", description: "Switch model and gateway" },
+  { name: "effort", usage: "/effort [off|minimal|low|med|high|xhigh|max|ultra]", description: "Open the Effort slider or set a thinking level directly" },
   { name: "profiles", usage: "/profiles", description: "List and activate model profiles" },
+  { name: "theme", usage: "/theme [name]", description: "List or switch the terminal color theme" },
+  { name: "model-role", usage: "/model-role <role> <profile|clear>", description: "Set a conversation-specific subagent model" },
   { name: "image", usage: "/image <path>", description: "Attach a local image" },
   { name: "paste-image", usage: "/paste-image", description: "Attach an image from the clipboard" },
   { name: "read", usage: "/read <path>", description: "Read a file" },
@@ -41,14 +79,24 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: "grep", usage: "/grep <pattern> [path]", description: "Search file contents" },
   { name: "clear", usage: "/clear", description: "Clear the conversation" },
   { name: "sessions", usage: "/sessions", description: "List saved sessions" },
+  { name: "dashboard", usage: "/dashboard", description: "Show active agents and subagents" },
+  { name: "diff", usage: "/diff", description: "Pick a changed file and show its Git diff" },
   { name: "bg-tasks", usage: "/bg-tasks", description: "List background tasks started by this session" },
+  { name: "tasks-pane", usage: "/tasks-pane", description: "Open this session's parallel tasks pane (subagents + background tasks)" },
   { name: "resume", usage: "/resume [id]", description: "Resume a saved session" },
+  { name: "resume-claude", usage: "/resume-claude [ref]", description: "Import a Claude Code session" },
+  { name: "resume-codex", usage: "/resume-codex [ref]", description: "Import a Codex session" },
+  { name: "continue", usage: "/continue", description: "Continue saved work with a new run budget" },
   { name: "rewind", usage: "/rewind", description: "Rewind the current session to an earlier message" },
   { name: "tasks", usage: TODO_COMMAND_USAGE, description: "Show or manage todos" },
   // The alias advertises its own spelling: reusing TODO_COMMAND_USAGE made the
   // palette list `/tasks […]` twice, once described as "Alias of /tasks".
   { name: "todo", usage: TODO_COMMAND_USAGE.replace("/tasks", "/todo"), description: "Alias of /tasks", alias: true },
   { name: "context", usage: "/context", description: "Show context and token usage" },
+  { name: "goal", usage: "/goal [<objective> | status | clear | pause | resume | complete]", description: "Set, inspect, or control a persistent thread goal" },
+  { name: "now", usage: "/now <message>", description: "Send a follow-up into the running turn without cancelling it" },
+  { name: "bg", usage: "/bg <task>", description: "Run a read-only research task in the background; its result is delivered here when it finishes" },
+  { name: "mcp", usage: "/mcp [server]", description: "Show MCP server status and tools" },
   { name: "plan", usage: "/plan [task]", description: "Generate an execution plan (plan mode)" },
   { name: "plan-show", usage: "/plan-show", description: "Show the current plan" },
   { name: "plan-approve", usage: "/plan-approve", description: "Approve the current plan" },
@@ -57,18 +105,21 @@ export const SLASH_COMMANDS: CommandDef[] = [
   { name: "plan-retry", usage: "/plan-retry", description: "Retry a failed plan" },
   { name: "plan-history", usage: "/plan-history", description: "List plan history" },
   { name: "plan-archive", usage: "/plan-archive", description: "Archive the current plan" },
+  { name: "specdev", usage: "/specdev [<requirement>]", description: "Requirement workflow: clarify a spec, then a bare /specdev executes it (auto run/continue from saved state)" },
+  { name: "specdev-model", usage: "/specdev-model <model> [url] [key] [--protocol ...]", description: "Set or replace the dedicated coder model used by /specdev" },
   { name: "copy", usage: "/copy [last|assistant|input|tool|thinking|user|all]", description: "Copy a message or transcript to the clipboard" },
+  { name: "search", usage: "/search <text>", description: "Search the in-memory transcript" },
   { name: "skill", usage: "/skill [on|off|list|clear] [name]", description: "Alias of /skills", alias: true },
   { name: "skills", usage: "/skills [on|off|list|clear] [name]", description: "Manage session skills" },
   { name: "init", usage: "/init [--force] [--print]", description: "Agent turn: LLM surveys the repo and writes AGENT.MD; --force may overwrite; --print previews the template without the model" },
-  { name: "multi-agent", usage: "/multi-agent [task]", description: "启动多智能体任务向导 (planner → worker → reviewer)" },
+  { name: "multi-agent", usage: "/multi-agent [task]", description: "Start a multi-agent workflow (planner → worker → reviewer)" },
   { name: "help", usage: "/help", description: "Show help" },
   { name: "exit", usage: "/exit", description: "Alias of /quit", alias: true },
   { name: "quit", usage: "/quit", description: "Exit" },
 ];
 
 /** Aliases and internal spellings that are handled but not advertised. */
-const UNLISTED_COMMAND_NAMES = new Set(["?", "sh", "plan-edit", "plan-set-file", "plan-force"]);
+const UNLISTED_COMMAND_NAMES = new Set(["?", "sh", "plan-edit", "plan-set-file", "plan-force", "specdev-confirm"]);
 
 export const KNOWN_SLASH_COMMAND_NAMES: ReadonlySet<string> = new Set([
   ...SLASH_COMMANDS.map((command) => command.name),
@@ -83,7 +134,19 @@ export function parseSlashCommand(input: string): SlashCommand {
   switch (cmd) {
     case "todo": {
       const todo = parseLegacyTodoCommand(s);
-      return todo ? { cmd: "todo", todo } : null;
+      if (todo) return { cmd: "todo", todo };
+      const runArgs = parseTodosRunCommand(s);
+      if (runArgs) return { cmd: "todos-run", args: runArgs };
+      return null;
+    }
+    case "tasks": {
+      const runArgs = parseTodosRunCommand(s);
+      if (runArgs) return { cmd: "todos-run", args: runArgs };
+      return null;
+    }
+    case "mcp": {
+      const serverId = parts.slice(1).join(" ").trim();
+      return { cmd: "mcp", ...(serverId && serverId.toLowerCase() !== "status" ? { serverId } : {}) };
     }
     case "read": { const path = parts.slice(1).join(" "); return path ? { cmd: "read", path } : null; }
     case "bash": case "sh": { const command = parts.slice(1).join(" "); return command ? { cmd: "bash", command } : null; }
@@ -91,6 +154,8 @@ export function parseSlashCommand(input: string): SlashCommand {
     case "find": return { cmd: "find", pattern: parts[1] ?? "*", path: parts[2] ?? "." };
     case "grep": { const pattern = parts[1] ?? ""; const path = parts[2] ?? "."; return pattern ? { cmd: "grep", pattern, path } : null; }
     case "resume": return { cmd: "resume", raw: s.slice(1).trim() };
+    case "resume-claude":
+    case "resume-codex": return { cmd: "resume", raw: s.slice(1).trim() };
     default: return null;
   }
 }
@@ -136,13 +201,14 @@ export const HELP_KEYBIND_HINTS: readonly string[] = [
   "Tab/↑↓ pick a command",
   "Enter run",
   "Esc close",
-  "Shift+Tab permission mode",
   "Ctrl+R reasoning level",
   "Alt+T expand reasoning",
   "Alt+↑/↓ focus message",
   "Ctrl+Shift+T todo editor",
+  "Ctrl+P/N prompt history",
   "Ctrl+G jump to bottom",
-  "PageUp/PageDown scroll",
+  "Ctrl+O queue",
+  "PageUp/PageDown · Ctrl+↑/↓ · ↑/↓ scroll",
 ];
 
 const HELP_HINT_SEPARATOR = "  ·  ";
@@ -190,9 +256,10 @@ export function formatHelpNotice(commands: readonly CommandDef[] = SLASH_COMMAND
   });
   const hints = width === undefined
     ? [
-      "Tab/↑↓ pick a command  ·  Enter run  ·  Esc close  ·  Shift+Tab permission mode",
+      "Tab/↑↓ pick a command  ·  Enter run  ·  Esc close",
       "Ctrl+R reasoning level  ·  Alt+T expand reasoning  ·  Alt+↑/↓ focus message",
-      "Ctrl+Shift+T todo editor  ·  Ctrl+G jump to bottom  ·  PageUp/PageDown scroll",
+      "Ctrl+Shift+T todo editor  ·  Ctrl+P/N prompt history  ·  Ctrl+G jump to bottom",
+      "PageUp/PageDown  ·  Ctrl+↑/↓  ·  ↑/↓ scroll the transcript",
     ]
     : packHints(HELP_KEYBIND_HINTS, Math.max(24, width - 2));
   return [...rows, "", ...hints].join("\n");

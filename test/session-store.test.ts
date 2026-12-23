@@ -5,10 +5,208 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { truncateSessionMessages } from "../src/server.ts";
 import { SessionStore } from "../src/session-store.ts";
+import { makeLlmConfig } from "../src/llm/index.ts";
 import type { TodoItem } from "../src/tools/todo.ts";
-import type { ExecutionPlan } from "../src/plan-act/types.ts";
+import type { ExecutionPlan } from "../src/plan/types.ts";
 
 describe("SessionStore", () => {
+  it("round-trips an unanswered spec clarification with its original capture across a restart", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-spec-clarification-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "spec-clarification",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingQuestion: {
+          question: "Which cache should the requirement use?",
+          options: ["Redis", "SQLite"],
+        },
+        pendingSpecCapture: { prompt: "Ship the cache layer for the billing service." },
+        messages: [{ role: "user", content: "/specdev ship the cache layer" }],
+      });
+
+      const restored = await new SessionStore(root).load("spec-clarification");
+      assert.deepEqual(restored?.pendingQuestion, {
+        question: "Which cache should the requirement use?",
+        options: ["Redis", "SQLite"],
+      });
+      assert.deepEqual(restored?.pendingSpecCapture, {
+        prompt: "Ship the cache layer for the billing service.",
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears a pending spec capture when a later snapshot finishes clarification", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-spec-capture-clear-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "spec-capture-clear",
+        createdAt: Date.now(),
+        pendingQuestion: { question: "Which cache?", workflow: "specdev-clarification" },
+        pendingSpecCapture: { prompt: "Ship the cache layer." },
+        messages: [{ role: "user", content: "/specdev ship the cache layer" }],
+      });
+      await store.save({
+        id: "spec-capture-clear",
+        createdAt: Date.now(),
+        messages: [
+          { role: "user", content: "/specdev ship the cache layer" },
+          { role: "user", content: "Redis" },
+          { role: "assistant", content: "## 验收标准\n- [ ] Redis is used" },
+        ],
+      });
+
+      const restored = await new SessionStore(root).load("spec-capture-clear");
+      assert.equal(restored?.pendingQuestion, undefined);
+      assert.equal(restored?.pendingSpecCapture, undefined);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("round-trips an unanswered ask_user question across a restart", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-question-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "pending-question",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingQuestion: {
+          question: "Which branch should I use?",
+          options: ["main", "dev"],
+          multiSelect: false,
+          reason: "both match the ticket",
+        },
+        messages: [{ role: "user", content: "ship the fix" }],
+      });
+
+      const restored = await new SessionStore(root).load("pending-question");
+      assert.deepEqual(restored?.pendingQuestion, {
+        question: "Which branch should I use?",
+        options: ["main", "dev"],
+        multiSelect: false,
+        reason: "both match the ticket",
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears a persisted question once a later snapshot answers it", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-question-clear-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "cleared-question",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingQuestion: { question: "Which file?" },
+        messages: [{ role: "user", content: "pick one" }],
+      });
+      await store.save({
+        id: "cleared-question",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        messages: [
+          { role: "user", content: "pick one" },
+          { role: "user", content: "answered already" },
+        ],
+      });
+
+      const restored = await new SessionStore(root).load("cleared-question");
+      assert.equal(restored?.pendingQuestion, undefined, "an answered question must not come back");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("round-trips an unanswered mode request across a restart", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-mode-request-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "pending-mode",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingModeRequest: { mode: "bypass", reason: "needs to write files" },
+        messages: [{ role: "user", content: "fix the bug" }],
+      });
+
+      // A fresh instance simulates the next TUI launch reading from disk.
+      const restored = await new SessionStore(root).load("pending-mode");
+      assert.deepEqual(restored?.pendingModeRequest, {
+        mode: "bypass",
+        reason: "needs to write files",
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("clears a persisted mode request once a later snapshot answers it", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-mode-request-clear-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "cleared-mode",
+        createdAt: Date.now(),
+        permissionMode: "plan",
+        pendingModeRequest: { mode: "bypass", reason: "needs to write files" },
+        messages: [{ role: "user", content: "fix the bug" }],
+      });
+      // The user accepted: the mode moved and the card is gone.
+      await store.save({
+        id: "cleared-mode",
+        createdAt: Date.now(),
+        permissionMode: "bypass",
+        messages: [{ role: "user", content: "fix the bug" }],
+      });
+
+      const restored = await new SessionStore(root).load("cleared-mode");
+      assert.equal(restored?.permissionMode, "bypass");
+      assert.equal(restored?.pendingModeRequest, undefined, "a resolved request must not come back");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("round-trips TUI model snapshots without exposing API keys in session metadata", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-model-snapshot-"));
+    try {
+      const store = new SessionStore(root);
+      await store.save({
+        id: "tui-model-snapshot",
+        createdAt: Date.now(),
+        modelId: "gateway/model-a",
+        modelConfig: {
+          ...makeLlmConfig({ model: "gpt-4o-mini", apiKey: "session-secret", baseUrl: "https://gateway.example/v1" }),
+          provider: "gateway",
+          modelId: "gateway/gpt-4o-mini",
+        },
+        subagentModelConfigs: {
+          researcher: {
+            ...makeLlmConfig({ model: "gpt-4o-mini", apiKey: "role-secret", baseUrl: "https://role.example/v1" }),
+            modelId: "openai/gpt-4o-mini",
+          },
+        },
+        messages: [{ role: "user", content: "hello" }],
+      });
+
+      const restored = await store.load("tui-model-snapshot");
+      assert.equal(restored?.modelConfig?.apiKey, "session-secret");
+      assert.equal(restored?.subagentModelConfigs?.researcher?.apiKey, "role-secret");
+      const meta = await readFile(path.join(root, "tui-model-snapshot", "meta.json"), "utf8");
+      assert.doesNotMatch(meta, /session-secret|role-secret/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("truncates an incomplete assistant tool-call block as one unit", () => {
     const messages = truncateSessionMessages([
       { role: "system", content: "system" },
@@ -298,6 +496,105 @@ describe("SessionStore", () => {
     }
   });
 
+  it("writes append-only history updates as session_delta events", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-"));
+    try {
+      const store = new SessionStore(root);
+      const first = { role: "user" as const, content: "one" };
+      const second = { role: "assistant" as const, content: "two" };
+      const session = { id: "delta-session", createdAt: Date.now(), messages: [first] };
+      await store.create(session);
+      await store.save({ ...session, messages: [first, second] });
+
+      const events = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string; appendedMessages?: unknown[] });
+      assert.deepEqual(events.map((event) => event.type), [
+        "session_created",
+        "session_snapshot",
+        "session_delta",
+      ]);
+      assert.equal(events[2]?.appendedMessages?.length, 1);
+
+      const restored = await new SessionStore(root).load(session.id);
+      assert.deepEqual(restored?.messages.map((message) => message.content), ["one", "two"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("writes a metadata-only delta without repeating the transcript", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-meta-"));
+    try {
+      const store = new SessionStore(root);
+      const first = { role: "user" as const, content: "one" };
+      const session = { id: "delta-meta", createdAt: Date.now(), messages: [first] };
+      await store.create(session);
+      const todos: TodoItem[] = [{ id: "todo-1", content: "ship it", status: "pending" }];
+      await store.save({ ...session, messages: [first], todos, todoVersion: 2 });
+
+      const delta = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string; appendedMessages?: unknown[] })
+        .at(-1);
+      assert.equal(delta?.type, "session_delta");
+      assert.equal(delta?.appendedMessages?.length, 0);
+
+      const restored = await new SessionStore(root).load(session.id);
+      assert.deepEqual(restored?.todos, todos);
+      assert.equal(restored?.todoVersion, 2);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to a full snapshot when the history is replaced", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-replace-"));
+    try {
+      const store = new SessionStore(root);
+      const first = { role: "user" as const, content: "original" };
+      const session = { id: "delta-replace", createdAt: Date.now(), messages: [first] };
+      await store.create(session);
+      await store.save({
+        ...session,
+        messages: [{ role: "user" as const, content: "rewritten" }],
+      });
+
+      const last = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string })
+        .at(-1);
+      assert.equal(last?.type, "session_snapshot");
+      assert.equal((await new SessionStore(root).load(session.id))?.messages[0]?.content, "rewritten");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("compacts a log built from deltas into the latest snapshot", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-compact-"));
+    try {
+      const store = new SessionStore(root, { compactThreshold: 3 });
+      const messages: Array<{ role: "user" | "assistant"; content: string }> = [
+        { role: "user", content: "v1" },
+      ];
+      const session = { id: "delta-compact", createdAt: Date.now(), messages };
+      await store.create(session);
+      for (const version of ["v2", "v3", "v4", "v5"]) {
+        messages.push({ role: "assistant" as const, content: version });
+        await store.save({ ...session, messages });
+      }
+
+      const restored = await new SessionStore(root).load(session.id);
+      assert.deepEqual(restored?.messages.map((message) => message.content), ["v1", "v2", "v3", "v4", "v5"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("loads a single session by id via load()", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-load-"));
     try {
@@ -451,6 +748,26 @@ describe("SessionStore", () => {
     }
   });
 
+  it("matches workspaces across equivalent path spellings", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-path-spelling-"));
+    try {
+      const writer = new SessionStore(root, { workspaceId: "C:\\Project\\Mini-Agent-Loop\\" });
+      const reader = new SessionStore(root, { workspaceId: "c:/project/mini-agent-loop" });
+      const other = new SessionStore(root, { workspaceId: "/Users/chenjiaxu/mini-agent-loop" });
+      await writer.create({
+        id: "windows-path-session",
+        createdAt: Date.now(),
+        messages: [{ role: "user", content: "windows" }],
+      });
+
+      assert.equal((await reader.listSessions()).map((item) => item.id).join(), "windows-path-session");
+      assert.equal(await reader.load("windows-path-session").then((item) => item?.id), "windows-path-session");
+      assert.equal((await other.listSessions()).length, 0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("claims legacy unscoped sessions for the first workspace that opens them", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-legacy-scope-"));
     try {
@@ -517,6 +834,67 @@ describe("SessionStore", () => {
         .filter(Boolean);
       assert.equal(lines.length, 4);
       assert.ok(["first", "second"].includes((await new SessionStore(root).load(session.id))?.messages[0]?.content as string));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the header cache in sync when another process appends", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-header-cache-"));
+    try {
+      const first = new SessionStore(root, { compactThreshold: 100 });
+      const second = new SessionStore(root, { compactThreshold: 100 });
+      const session = { id: "shared-session", createdAt: Date.now(), messages: [] };
+      await first.create(session);
+
+      // Populate first's header cache, then let another store append a full
+      // snapshot. The size/mtime fingerprint must invalidate the cached header
+      // so the next save still sees the real record instead of recreating it.
+      await first.save({ ...session, messages: [{ role: "user", content: "warm" }] });
+      await second.save({ ...session, messages: [{ role: "user", content: "external" }] });
+      await first.save({ ...session, messages: [{ role: "user", content: "after-external" }] });
+
+      const lines = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .split("\n")
+        .filter(Boolean);
+      assert.equal(lines.filter((line) => line.includes('"type":"session_created"')).length, 1);
+      assert.equal(
+        (await new SessionStore(root).load(session.id))?.messages[0]?.content,
+        "after-external",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("forces a full snapshot when another process wrote after our base", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-session-delta-external-"));
+    try {
+      const first = new SessionStore(root, { compactThreshold: 100 });
+      const second = new SessionStore(root, { compactThreshold: 100 });
+      const base = { role: "user" as const, content: "base" };
+      const session = { id: "delta-external", createdAt: Date.now(), messages: [base] };
+      await first.create(session);
+      await first.save({ ...session, messages: [base] });
+
+      await second.save({
+        ...session,
+        messages: [base, { role: "assistant" as const, content: "external" }],
+      });
+      await first.save({
+        ...session,
+        messages: [base, { role: "assistant" as const, content: "ours" }],
+      });
+
+      const events = (await readFile(path.join(root, session.id, "events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type: string });
+      assert.equal(events.at(-1)?.type, "session_snapshot", "foreign base must not receive a delta");
+      assert.deepEqual(
+        (await new SessionStore(root).load(session.id))?.messages.map((message) => message.content),
+        ["base", "ours"],
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -13,6 +13,7 @@ import { PermissionManager } from "../src/permissions.ts";
 import { validateToolArgs } from "../src/validate.ts";
 import { runAgentLoop, type AgentRuntimeRef } from "../src/loop.ts";
 import { ToolExecutionBroker } from "../src/runtime/tool-execution-broker.ts";
+import { acquireGlobalSlot, releaseGlobalSlot } from "../src/subagent/batch-tool.ts";
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -87,6 +88,27 @@ function createToolThenAnswerChat(
       };
     }
     return { role: "assistant", content: finalText };
+  };
+}
+
+/**
+ * Create a faux chat that keeps calling a tool forever.
+ * Used to exercise maxTurns limits.
+ */
+function createInfiniteToolLoopChat(
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+): ChatFn {
+  let callCount = 0;
+  return async (): Promise<AssistantMessage> => {
+    callCount += 1;
+    return {
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        { id: `loop_call_${callCount}`, name: toolName, arguments: toolArgs },
+      ],
+    };
   };
 }
 
@@ -482,11 +504,13 @@ describe("createSubagentTool", () => {
         };
       };
 
+      const events: SubagentEvent[] = [];
       const tool = createSubagentTool({
         parentLlm: dummyLlm,
         parentTools: [createEchoTool()],
         profiles,
         chat: infiniteChat,
+        onSubagentEvent: (event) => events.push(event),
       });
 
       // researcher profile has maxTurns=12, but we override with 2
@@ -497,10 +521,39 @@ describe("createSubagentTool", () => {
       });
       assert.notEqual(result.isError, true);
       assert.ok(toolCalls <= 3, `Expected ≤3 chat calls with maxTurns=2, got ${toolCalls}`);
+      assert.equal((result as any).partial, true);
       assert.ok(
         contentAsString(result.content).startsWith("[Partial: maxTurns=2]"),
         `expected partial prefix, got: ${contentAsString(result.content).slice(0, 80)}`,
       );
+      const end = events.find((e) => e.type === "subagent_end");
+      assert.ok(end && end.type === "subagent_end");
+      if (end?.type === "subagent_end") {
+        assert.equal(end.success, false, "partial result should not be success");
+        assert.equal(end.partial, true, "subagent_end should mark result as partial");
+      }
+    });
+
+    it("maxTurns without recoverable progress is an error", async () => {
+      const events: SubagentEvent[] = [];
+      const tool = createSubagentTool({
+        parentLlm: dummyLlm,
+        parentTools: [],
+        chat: async (): Promise<AssistantMessage> => ({
+          role: "assistant",
+          content: "",
+        }),
+        onSubagentEvent: (event) => events.push(event),
+      });
+
+      const result = await tool.execute({ task: "empty", maxTurns: 1 });
+      assert.equal(result.isError, true);
+      const end = events.find((e) => e.type === "subagent_end");
+      assert.ok(end && end.type === "subagent_end");
+      if (end?.type === "subagent_end") {
+        assert.equal(end.success, false);
+        assert.equal(end.partial, true, "no recoverable progress with maxTurns should still be partial");
+      }
     });
 
     it("unknown profile falls back to default config", async () => {
@@ -649,6 +702,7 @@ describe("createSubagentTool", () => {
       const tool = createSubagentTool({
         parentLlm: dummyLlm,
         parentTools: [createEchoTool()],
+        authorizeTool: async () => {},
         toolExecutionBroker: broker,
         runtimeContext: {
           taskId: "task-1",
@@ -694,6 +748,7 @@ describe("createSubagentTool", () => {
       await runAgentLoop("second parent turn", {
         llm: dummyLlm,
         tools: [createEchoTool()],
+        authorizeTool: async () => {},
         runtimeRef: parentRuntime,
         toolExecutionBroker: secondBroker,
         chat: createToolThenAnswerChat("echo", { message: "second" }, "second"),
@@ -951,6 +1006,92 @@ describe("createSubagentTool", () => {
       assert.equal(capturedConfig?.apiKey, "test-key");
     });
 
+    it("keeps a private parent gateway when an explicit model reference names the active model", async () => {
+      const parentLlm = makeLlmConfig({
+        apiKey: "profile-secret",
+        baseUrl: "https://private-gateway.example/v1",
+        model: "gpt-6.1-sol",
+        provider: "openai",
+      });
+      const captured: Array<{ provider: string; model: string; baseUrl: string; apiKey: string }> = [];
+      const tool = createSubagentTool({
+        parentLlm,
+        parentTools: [],
+        chat: async (config) => {
+          captured.push({
+            provider: config.provider,
+            model: config.model,
+            baseUrl: config.baseUrl,
+            apiKey: config.apiKey,
+          });
+          return { role: "assistant", content: "done" };
+        },
+      });
+
+      for (const model of ["gpt-6.1-sol", "openai/gpt-6.1-sol"]) {
+        const result = await tool.execute({ task: "same model", model });
+        assert.equal(result.isError, undefined);
+      }
+
+      assert.equal(captured.length, 2);
+      assert.ok(captured.every((config) => config.provider === "openai"));
+      assert.ok(captured.every((config) => config.model === "gpt-6.1-sol"));
+      assert.ok(captured.every((config) => config.baseUrl === "https://private-gateway.example/v1"));
+      assert.ok(captured.every((config) => config.apiKey === "profile-secret"));
+    });
+
+    it("still switches to the catalog endpoint when an explicit model selects another provider", async () => {
+      const parentLlm = makeLlmConfig({
+        apiKey: "profile-secret",
+        baseUrl: "https://private-gateway.example/v1",
+        model: "gpt-6.1-sol",
+        provider: "openai",
+      });
+      let capturedConfig: import("../src/llm/index.ts").LlmConfig | undefined;
+      const tool = createSubagentTool({
+        parentLlm,
+        parentTools: [],
+        chat: async (config) => {
+          capturedConfig = config;
+          return { role: "assistant", content: "done" };
+        },
+      });
+
+      const result = await tool.execute({ task: "switch provider", model: "anthropic/claude-sonnet-4-6" });
+
+      assert.equal(result.isError, undefined);
+      assert.equal(capturedConfig?.provider, "anthropic");
+      assert.equal(capturedConfig?.baseUrl, "https://api.anthropic.com");
+      assert.notEqual(capturedConfig?.apiKey, "profile-secret");
+    });
+
+    it("prefers a session role LLM config over profile and global role bindings", async () => {
+      const sessionLlm = makeLlmConfig({ apiKey: "session-role-key", baseUrl: "https://session.example/v1", model: "gpt-4o-mini" });
+      const globalLlm = makeLlmConfig({ apiKey: "global-role-key", baseUrl: "https://global.example/v1", model: "gpt-4o-mini" });
+      const profileLlm = makeLlmConfig({ apiKey: "profile-key", baseUrl: "https://profile.example/v1", model: "gpt-4o-mini" });
+      let capturedConfig: import("../src/llm/index.ts").LlmConfig | undefined;
+      const tool = createSubagentTool({
+        parentLlm: dummyLlm,
+        parentTools: [],
+        profiles: [{
+          name: "researcher",
+          description: "researcher",
+          systemPrompt: "research",
+          llm: profileLlm,
+        }],
+        roleLlmConfigs: { researcher: globalLlm },
+        sessionRoleLlmConfigs: { researcher: sessionLlm },
+        chat: async (config) => {
+          capturedConfig = config;
+          return { role: "assistant", content: "done" };
+        },
+      });
+
+      await tool.execute({ task: "research", profile: "researcher" });
+      assert.equal(capturedConfig?.apiKey, "session-role-key");
+      assert.equal(capturedConfig?.baseUrl, "https://session.example/v1");
+    });
+
     it("uses profile LLM config when profile specifies one", async () => {
       const profileLlm = makeLlmConfig({
         apiKey: "profile-key",
@@ -1049,6 +1190,36 @@ describe("createSubagentTool", () => {
 
       assert.deepEqual(captured.map((entry) => entry.model), ["faux", "second-model"]);
       assert.deepEqual(events.filter((event) => event.type === "subagent_start").map((event) => event.runtime.thinkingMode), ["fixed", "adaptive"]);
+    });
+
+    it("keeps a custom gateway config when the qualified model id contains slashes", async () => {
+      const gatewayLlm = {
+        ...dummyLlm,
+        provider: "team",
+        model: "vendor/private-model",
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "gateway-key",
+      };
+      let capturedConfig: typeof gatewayLlm | undefined;
+      const tool = createSubagentTool({
+        parentLlm: gatewayLlm,
+        parentTools: [],
+        chat: async (config) => {
+          capturedConfig = config;
+          return { role: "assistant", content: "ok" };
+        },
+      });
+
+      const result = await tool.execute({
+        task: "repeat the current model",
+        model: "team/vendor/private-model",
+      });
+
+      assert.equal(result.isError, undefined);
+      assert.equal(capturedConfig?.provider, "team");
+      assert.equal(capturedConfig?.model, "vendor/private-model");
+      assert.equal(capturedConfig?.baseUrl, "https://gateway.example/v1");
+      assert.equal(capturedConfig?.apiKey, "gateway-key");
     });
 
     it("inherits parent skill names when the child does not override them", async () => {
@@ -1293,6 +1464,53 @@ describe("createSubagentTool", () => {
   // ── Signal merge (both execSignal and constructor signal) ───────────────────
 
   describe("signal merge", () => {
+    it("keeps a subagent running after send-now and reports its eventual result", async () => {
+      const manager = new PermissionManager("plan");
+      const parentController = new AbortController();
+      const events: SubagentEvent[] = [];
+      let backgroundTurn: ReturnType<PermissionManager["beginTurn"]> | undefined;
+      let markChatStarted!: () => void;
+      const chatStarted = new Promise<void>((resolve) => { markChatStarted = resolve; });
+      let finishChat!: (message: AssistantMessage) => void;
+      const chatResult = new Promise<AssistantMessage>((resolve) => { finishChat = resolve; });
+      let markCompleted!: (event: SubagentEvent) => void;
+      const completed = new Promise<SubagentEvent>((resolve) => { markCompleted = resolve; });
+
+      const tool = createSubagentTool({
+        parentLlm: dummyLlm,
+        parentTools: [],
+        getBackgroundPermissionTurn: () => {
+          backgroundTurn = manager.beginTurn("session", () => undefined);
+          return backgroundTurn;
+        },
+        onSubagentEvent: (event) => {
+          events.push(event);
+          if (event.type === "subagent_end") markCompleted(event);
+        },
+        chat: async () => {
+          markChatStarted();
+          return chatResult;
+        },
+      });
+
+      const parentResult = tool.execute({ task: "finish after parent send-now" }, parentController.signal);
+      await chatStarted;
+      parentController.abort("send_now");
+
+      const detachedResult = await parentResult;
+      assert.equal(detachedResult.isError, undefined);
+      assert.ok(contentAsString(detachedResult.content).includes("continues in the background"));
+      assert.ok(events.some((event) => event.type === "subagent_backgrounded"));
+      assert.equal(backgroundTurn?.signal.aborted, false);
+      assert.equal(events.some((event) => event.type === "subagent_end"), false);
+
+      finishChat({ role: "assistant", content: "background result" });
+      const end = await completed;
+      assert.equal(end.type, "subagent_end");
+      if (end.type === "subagent_end") assert.equal(end.result, "background result");
+      assert.equal(backgroundTurn?.signal.aborted, false);
+    });
+
     it("aborts when constructor signal is pre-aborted even if execSignal is not aborted", async () => {
       const constructorController = new AbortController();
       constructorController.abort(); // pre-abort constructor signal
@@ -1471,6 +1689,37 @@ describe("createSubagentTool", () => {
       const res = await tool.execute({ task: "over profile budget task", profile: "limited" });
       assert.equal(res.isError, true);
       assert.match(String(res.content), /token budget exceeded/i);
+    });
+  });
+
+  describe("cross-process call budget", () => {
+    it("reserves one shared call slot before launching a sub-agent", async () => {
+      let calls = 0;
+      const runtime: import("../src/loop.ts").AgentRuntimeRef = {
+        globalBudgetState: {
+          used: 0,
+          callsUsed: 0,
+          callsLimit: 1,
+          callLedger: {
+            readCalls: async () => calls,
+            reserveCalls: async (count, limit) => {
+              if (calls + count > limit) return undefined;
+              calls += count;
+              return calls;
+            },
+            releaseCalls: async (count) => {
+              calls = Math.max(0, calls - count);
+              return calls;
+            },
+          },
+        },
+      };
+      const tool = createSubagentTool({ parentLlm: dummyLlm, parentTools: [], parentRuntime: runtime, chat: createImmediateChat("done") });
+      const first = await tool.execute({ task: "first" });
+      const second = await tool.execute({ task: "second" });
+      assert.equal(first.isError, undefined);
+      assert.equal(second.isError, true);
+      assert.equal(calls, 1);
     });
   });
 
@@ -1745,6 +1994,121 @@ describe("createSubagentTool", () => {
   // ── Batch tool concurrency ────────────────────────────────────────────────
 
   describe("batch concurrency", () => {
+    it("hands a released global slot directly to its queued waiter", async () => {
+      await acquireGlobalSlot(1);
+      const firstWaiter = acquireGlobalSlot(1);
+      const ownerRelease = Promise.resolve().then(() => releaseGlobalSlot());
+      let lateWaiterAcquired = false;
+      const lateWaiter = Promise.resolve().then(async () => {
+        await acquireGlobalSlot(1);
+        lateWaiterAcquired = true;
+      });
+
+      try {
+        await Promise.all([ownerRelease, firstWaiter]);
+        assert.equal(lateWaiterAcquired, false, "a new caller must not steal the handed-off slot");
+        releaseGlobalSlot();
+        await lateWaiter;
+        assert.equal(lateWaiterAcquired, true);
+      } finally {
+        releaseGlobalSlot();
+        releaseGlobalSlot();
+      }
+    });
+
+    it("runs async DAG tasks after dependencies and exposes status/results", async () => {
+      const { readAsyncBatch } = await import("../src/subagent/async-batch.ts");
+      const order: string[] = [];
+      const tool = createSubagentBatchTool({
+        parentLlm: dummyLlm,
+        parentTools: [],
+        chat: async (_config, messages) => {
+          const prompt = contentAsString(messages.find((message) => message.role === "user")?.content ?? "");
+          order.push(prompt);
+          return { role: "assistant", content: prompt.includes("first") ? "first result" : "second result" };
+        },
+      });
+      const submitted = await tool.execute({
+        mode: "async",
+        tasks: [
+          { label: "first", task: "first task" },
+          { label: "second", task: "second task", dependsOn: ["first"] },
+        ],
+      });
+      const jobId = JSON.parse(String(submitted.content)).jobId as string;
+      const final = await tool.execute({ mode: "async", action: "wait", jobId, waitTimeoutMs: 5000 });
+      assert.deepEqual(order, ["first task", "second task"]);
+      assert.match(String(final.content), /"status": "completed"/);
+      const result = await tool.execute({ mode: "async", action: "result", jobId });
+      assert.match(String(result.content), /first result/);
+      assert.match(await readAsyncBatch(jobId), /second/);
+    });
+
+    it("persists deferred batch jobs for a detached worker and keeps stable task IDs", async () => {
+      const { readAsyncBatch, resumeAsyncBatches, submitAsyncBatch } = await import("../src/subagent/async-batch.ts");
+      const executed: string[] = [];
+      const jobId = await submitAsyncBatch([
+        { label: "one", task: "task one" },
+        { label: "two", task: "task two", dependsOn: ["one"] },
+      ], async (task, dependencyResults, taskId) => {
+        executed.push(`${task.label}:${taskId}:${dependencyResults}`);
+        return { content: `${task.label} result` };
+      }, 2, undefined, { deferExecution: true, ownerSessionId: "batch-session" });
+
+      assert.equal(executed.length, 0);
+      assert.match(await readAsyncBatch(jobId, false, "batch-session"), /"status": "running"/);
+      await resumeAsyncBatches(async (task, dependencyResults, taskId) => {
+        executed.push(`${task.label}:${taskId}:${dependencyResults}`);
+        return { content: `${task.label} result` };
+      }, jobId);
+
+      assert.equal(executed.length, 2);
+      assert.match(executed[0]!, /^one:sub_[a-f0-9-]{36}:/);
+      assert.match(executed[1]!, /^two:sub_[a-f0-9-]{36}:Dependency one result:\none result$/);
+      assert.match(await readAsyncBatch(jobId, false, "batch-session"), /"status": "completed"/);
+    });
+
+    it("rejects a batch worker with the wrong owner before resuming any tasks", async () => {
+      const { readAsyncBatch, submitAsyncBatch } = await import("../src/subagent/async-batch.ts");
+      let executed = false;
+      let startedChat = false;
+      const jobId = await submitAsyncBatch([
+        { label: "private", task: "must not run" },
+      ], async () => {
+        executed = true;
+        return { content: "unexpected" };
+      }, 1, undefined, { deferExecution: true, ownerSessionId: "owner-a" });
+      const tool = createSubagentBatchTool({
+        parentLlm: dummyLlm,
+        parentTools: [],
+        batchWorkerJobId: jobId,
+        chat: async () => {
+          startedChat = true;
+          return { role: "assistant", content: "unexpected" };
+        },
+      });
+
+      const result = await tool.execute({ mode: "async", action: "wait", jobId }, undefined, { sessionId: "owner-b" });
+
+      assert.equal(result.isError, true);
+      assert.equal(executed, false);
+      assert.equal(startedChat, false);
+      assert.match(await readAsyncBatch(jobId, false, "owner-a"), /"status": "running"/);
+    });
+
+    it("rejects cyclic async DAGs", async () => {
+      const tool = createSubagentBatchTool({ parentLlm: dummyLlm, parentTools: [], chat: createImmediateChat("unused") });
+      const result = await tool.execute({
+        mode: "async",
+        tasks: [
+          { label: "a", task: "a", dependsOn: ["b"] },
+          { label: "b", task: "b", dependsOn: ["a"] },
+        ],
+      });
+      assert.equal(result.isError, true);
+      assert.match(String(result.content), /cycle/);
+    });
+
     it("runs all tasks when maxConcurrency is 0 (unlimited)", async () => {
       const batchTool = createSubagentBatchTool({
         parentLlm: dummyLlm,
@@ -1966,6 +2330,20 @@ describe("createSubagentTool", () => {
       assert.deepEqual(allocated, [500, 750, 750]);
     });
 
+    it("caps multiple explicit priority budgets to the remaining total", () => {
+      const allocated = allocateBatchTokenBudgets(
+        [
+          { label: "first", task: "first", tokenBudget: 80 },
+          { label: "second", task: "second", tokenBudget: 80 },
+          { label: "shared", task: "shared" },
+        ],
+        { strategy: "priority" },
+        100,
+      );
+      assert.deepEqual(allocated, [80, 20, 0]);
+      assert.ok(allocated.reduce((sum, budget) => sum + (budget ?? 0), 0) <= 100);
+    });
+
     it("allocateBatchTokenBudgets applies perTaskLimit ceiling", () => {
       const allocated = allocateBatchTokenBudgets(
         [
@@ -2154,9 +2532,10 @@ describe("createSubagentTool", () => {
   describe("built-in profiles", () => {
     it("defaultProfiles contains researcher, coder, reviewer", async () => {
       const { defaultProfiles } = await import("../src/subagent/index.ts");
-      assert.equal(defaultProfiles.length, 3);
+      assert.equal(defaultProfiles.length, 4);
       const names = defaultProfiles.map((p: SubagentProfile) => p.name);
       assert.ok(names.includes("researcher"));
+      assert.ok(names.includes("web-researcher"));
       assert.ok(names.includes("coder"));
       assert.ok(names.includes("reviewer"));
     });

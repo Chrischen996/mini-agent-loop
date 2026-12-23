@@ -52,7 +52,11 @@ function samePresentFields(label: string, a: TuiState, b: TuiState): void {
  * assert the timestamp fields are numeric.
  */
 const TIMESTAMP_FIELDS = new Set([
-  "startedAt", "turnStartedAt", "lastStreamAt", "durationMs",
+  "startedAt", "turnStartedAt", "lastStreamAt", "durationMs", "taskStartedAt",
+  // taskDurationMs is derived from `Date.now() - taskStartedAt` at reduce
+  // time, so two independent reducer runs can disagree by 1ms (e.g. 0 vs 1
+  // when a turn completes instantly). It is timing-derived like the rest.
+  "taskDurationMs",
 ]);
 
 function blankTimestamps(value: unknown): unknown {
@@ -79,8 +83,12 @@ function deepEqualValues(label: string, a: TuiState, b: TuiState): void {
     const va = a[key as keyof TuiState];
     const vb = b[key as keyof TuiState];
     if (va === vb) continue;
-    const ja = JSON.stringify(blankTimestamps(va));
-    const jb = JSON.stringify(blankTimestamps(vb));
+    // Timestamp fields are `Date.now()` calls: the two reducer runs can land on
+    // opposite sides of a millisecond boundary. Blank by KEY, not by value —
+    // `blankTimestamps` only rewrites nested object fields, so a top-level
+    // scalar timestamp would otherwise be compared verbatim.
+    const ja = JSON.stringify(TIMESTAMP_FIELDS.has(key) ? 0 : blankTimestamps(va));
+    const jb = JSON.stringify(TIMESTAMP_FIELDS.has(key) ? 0 : blankTimestamps(vb));
     if (ja !== jb) {
       assert.fail(
         `${label}: field ${key} diverged\n  A: ${ja}\n  B: ${jb}`,
@@ -255,4 +263,22 @@ describe("store slices 对拍 (sliced vs monolithic reducer)", () => {
       { type: "TOGGLE_SUBAGENT_EXPAND", id: "sa-1" },
     ]);
   });
+  it("the runtime slice contract includes document-layout sealing fields", () => {
+    let state = initial();
+    state = tuiReducer(state, { type: "USER_MESSAGE", text: "seal" });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant_delta", kind: "answer", text: "answer" },
+    });
+    state = tuiReducer(state, {
+      type: "LOOP_EVENT",
+      event: { type: "assistant", message: { role: "assistant", content: "answer" } },
+    });
+
+    const runtime = projectToSlices(state).runtime;
+    assert.ok(runtime.streamSealPending);
+    const roundTripped = combineSlices(projectToSlices(state));
+    deepEqualValues("pending-seal round-trip", state, roundTripped);
+  });
+
 });

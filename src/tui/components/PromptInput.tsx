@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useInput, useStdin } from "ink";
-import { isSgrMouseEvent, parseSgrMouseWheel } from "../mouse-events.ts";
-import { TUI_COLORS as C } from "../theme.ts";
+import { isKittyProtocolKey, isMouseEvent, parseMouseWheel } from "../mouse-events.ts";
+import { terminalStringWidth } from "../terminal-width.ts";
 import {
   clampCursor,
   moveToLineEnd,
@@ -19,6 +19,16 @@ export function isPasteShortcut(input: string, key?: { ctrl?: boolean; meta?: bo
 
 export const isImagePasteShortcut = isPasteShortcut;
 
+function promptHistoryDirection(
+  input: string,
+  key: { ctrl?: boolean; meta?: boolean },
+): -1 | 1 | undefined {
+  if (!key.ctrl && !key.meta) return undefined;
+  if (input === "p" || input === "P" || input === "\u0010") return -1;
+  if (input === "n" || input === "N" || input === "\u000e") return 1;
+  return undefined;
+}
+
 export type PromptInputProps = {
   value: string;
   onChange: (value: string) => void;
@@ -30,17 +40,47 @@ export type PromptInputProps = {
   mask?: string;
   placeholder?: string;
   attachments?: string[];
-  /** Optional history instance for ↑/↓ history navigation in single-line mode */
+  /** Optional history instance for Ctrl/Cmd+P (older) and Ctrl/Cmd+N (newer) recall */
   inputHistory?: TerminalInputHistory;
   /** Prevent prompt editing from consuming arrows owned by an overlay. */
   disableArrowNavigation?: boolean;
   /** Enable the migration's new word/Home/End editing behavior. */
   enhancedEditingEnabled?: boolean;
-  /** Called when an empty single-line prompt has no history entry to navigate. */
+  /** When false, the prompt renders but never edits the draft (an overlay owns it). */
+  editable?: boolean;
+  /** Called when the prompt forwards a transcript scroll request to the app. */
   onScrollContext?: (direction: "up" | "down") => void;
+  /** Let an owning overlay handle selected control chords before prompt editing. */
+  onControlKey?: (input: string, key: { ctrl?: boolean; meta?: boolean; return?: boolean }) => boolean;
 };
 
 const MAX_VISIBLE_LINES = 10;
+
+function isKittyCtrlEnter(data: string): boolean {
+  return /^\x1b?\[13;5u$/.test(data);
+}
+
+export function estimatePromptInputRows(value: string, width: number, placeholder = ""): number {
+  const columns = Math.max(1, Math.floor(width));
+  if (!value) return wrappedRows(placeholder, columns);
+
+  const lines = value.split("\n");
+  const visibleLineCount = Math.min(MAX_VISIBLE_LINES, lines.length);
+  let maxRows = 1;
+  for (let start = 0; start <= lines.length - visibleLineCount; start++) {
+    const visible = lines.slice(start, start + visibleLineCount);
+    const lineRows = visible.map((line) => wrappedRows(line, columns));
+    const cursorExtraRow = Math.max(
+      ...visible.map((line, index) => wrappedRows(`${line} `, columns) - lineRows[index]!),
+    );
+    maxRows = Math.max(maxRows, lineRows.reduce((total, rows) => total + rows, 0) + cursorExtraRow);
+  }
+  return maxRows;
+}
+
+function wrappedRows(line: string, columns: number): number {
+  return Math.max(1, Math.ceil(terminalStringWidth(line) / columns));
+}
 
 function joinGraphemes(parts: string[]): string {
   return parts.join("");
@@ -76,7 +116,9 @@ export function PromptInput({
   inputHistory,
   disableArrowNavigation = false,
   enhancedEditingEnabled = false,
+  editable = true,
   onScrollContext,
+  onControlKey,
 }: PromptInputProps): React.ReactElement {
   const { internal_eventEmitter } = useStdin();
   const parts = useMemo(() => splitGraphemes(value), [value]);
@@ -109,7 +151,7 @@ export function PromptInput({
 
   useEffect(() => {
     const handleRawInput = (data: string) => {
-      const direction = parseSgrMouseWheel(data);
+      const direction = parseMouseWheel(data);
       if (direction && onScrollContext) onScrollContext(direction);
     };
     internal_eventEmitter.on("input", handleRawInput);
@@ -121,11 +163,27 @@ export function PromptInput({
   useInput(
     (input, key) => {
       // Ink 5 does not expose wheel fields on Key. The raw listener above
-      // handles SGR wheel events; keep the complete mouse sequence out of
-      // the prompt value if Ink forwards it here as text.
-      if (isSgrMouseEvent(input)) return;
+      // handles SGR and X10 mouse reports; keep complete mouse or kitty
+      // keyboard-protocol sequences out of the prompt value if Ink forwards
+      // them here as text.
+      if (isMouseEvent(input)) return;
+      if ((key.ctrl || key.meta) && onControlKey?.(input, key)) return;
       const currentParts = partsRef.current;
       const currentCursor = clampCursor(cursorRef.current, currentParts.length);
+
+      if (isKittyCtrlEnter(input)) {
+        if (!onControlKey?.(input, { ctrl: true, return: true })) {
+          const inserted = insertAt(currentParts, currentCursor, "\n");
+          apply(inserted.next, inserted.cursor);
+        }
+        return;
+      }
+      if (isKittyProtocolKey(input)) return;
+
+      // An option-list question owns the keyboard, so the prompt must not edit
+      // the draft from a stray key. Shift+Tab and other chords handled above
+      // still reach the global handler; plain typing/Enter is swallowed here.
+      if (!editable) return;
 
       if (key.tab && key.shift) {
         // Shift+Tab is handled by the global keyboard handler for permission mode cycling.
@@ -169,6 +227,23 @@ export function PromptInput({
         return;
       }
 
+      const historyDirection = promptHistoryDirection(input, key);
+      if (historyDirection !== undefined) {
+        // Antigravity-style input-history navigation on Ctrl/Cmd+P (older) and
+        // Ctrl/Cmd+N (newer), decoupled from transcript scrolling so the arrow
+        // keys never fight over vertical navigation. Ink may deliver these
+        // chords as "p"/"n" or as their C0 control characters.
+        if (inputHistory) {
+          const next = inputHistory.navigate(historyDirection, valueRef.current);
+          if (next !== undefined) {
+            onChange(next);
+            setCursor(splitGraphemes(next).length);
+            return;
+          }
+        }
+        return;
+      }
+
       // Leave other Ctrl/Meta chords to the app (thinking, scroll, exit).
       if (key.ctrl || key.meta) return;
 
@@ -191,33 +266,21 @@ export function PromptInput({
       }
 
       if (key.upArrow || key.downArrow) {
-        // Modifier shortcuts and active overlays own vertical navigation.
-        // Do not let prompt history or multiline editing consume arrows.
+        // Antigravity-style: arrow keys always scroll the transcript. Input
+        // history now lives on Ctrl/Cmd+P / Ctrl/Cmd+N, so arrows are dedicated
+        // to conversation navigation and never gated on an empty prompt.
         if (disableArrowNavigation || key.shift) return;
         const isMultiLine = valueRef.current.includes("\n");
         if (isMultiLine) {
-          // In multi-line mode: only use history navigation when cursor is
-          // already at the very first character (can't go up further in text).
+          // Multi-line: move between text rows first; spill to transcript
+          // scrolling at the first/last row so the conversation stays reachable.
           const moved = moveVertical(currentParts, currentCursor, key.upArrow ? -1 : 1);
           if (moved.cursor !== currentCursor) {
             setCursor(moved.cursor);
             return;
           }
         }
-        if (inputHistory) {
-          const next = inputHistory.navigate(key.upArrow ? -1 : 1, valueRef.current);
-          if (next !== undefined) {
-            onChange(next);
-            // Move cursor to end of the restored text
-            setCursor(splitGraphemes(next).length);
-            return;
-          }
-        }
-        // An empty single-line prompt has no editing action left to consume.
-        // Let the parent use the arrow for transcript/context navigation.
-        if (!isMultiLine && valueRef.current === "") {
-          onScrollContext?.(key.upArrow ? "up" : "down");
-        }
+        onScrollContext?.(key.upArrow ? "up" : "down");
         return;
       }
 

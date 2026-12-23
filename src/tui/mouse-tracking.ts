@@ -1,14 +1,10 @@
-const ENABLE_MOUSE_TRACKING = "\x1b[?1000h\x1b[?1006h";
-const DISABLE_MOUSE_TRACKING = "\x1b[?1006l\x1b[?1000l";
+export const ENABLE_MOUSE_TRACKING = "\x1b[?1000h\x1b[?1006h";
+export const DISABLE_MOUSE_TRACKING = "\x1b[?1006l\x1b[?1000l";
 
-type WritableTerminal = { write(value: string): unknown };
-
-/** Enable button tracking plus SGR coordinates for wheel events. */
-export function enableMouseTracking(target: WritableTerminal): void {
-  target.write(ENABLE_MOUSE_TRACKING);
-}
-
-/** Restore terminal mouse handling before returning to the user's shell. */
-export function disableMouseTracking(target: WritableTerminal): void {
-  target.write(DISABLE_MOUSE_TRACKING);
-}
+/**
+ * Bracketed paste (`?2004`). Terminals wrap pasted text in
+ * `ESC[200~ … ESC[201~`, so the stdin filter can keep the interior as one
+ * read: a multi-line paste stays a draft instead of submitting per line.
+ */
+export const ENABLE_BRACKETED_PASTE = "\x1b[?2004h";
+export const DISABLE_BRACKETED_PASTE = "\x1b[?2004l";

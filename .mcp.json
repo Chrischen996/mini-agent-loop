@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "browser-use": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "browser-use[cli]",
+        "browser-use",
+        "--mcp"
+      ],
+      "timeoutMs": 60000,
+      "required": false
+    },
+    "excalidraw": {
+      "command": "excalidraw-mcp-server",
+      "args": [],
+      "timeoutMs": 30000,
+      "required": false
+    }
+  }
+}

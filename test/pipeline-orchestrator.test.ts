@@ -334,6 +334,49 @@ describe("PipelineOrchestrator (M1)", () => {
   // ── dispatch ───────────────────────────────────────────────────────────────
 
   describe("dispatch", () => {
+    it("keeps the parent gateway config when a model hint maps to the active model", async () => {
+      const parentLlm = makeLlmConfig({
+        apiKey: "profile-secret",
+        baseUrl: "https://private-gateway.example/v1",
+        model: "gpt-6.1-sol",
+        provider: "openai",
+      });
+      const childConfigs: Array<{ provider: string; model: string; baseUrl: string; apiKey: string }> = [];
+      const chat: ChatFn = async (config, messages) => {
+        childConfigs.push({
+          provider: config.provider,
+          model: config.model,
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+        });
+        const prompt = contentAsString(messages.find((message) => message.role === "user")?.content ?? "");
+        return {
+          role: "assistant",
+          content: prompt.includes(REVIEW_VERDICT_MARKER)
+            ? verdictText(true)
+            : workerResultText("T-13"),
+        };
+      };
+      for (const [index, modelReference] of ["gpt-6.1-sol", "openai/gpt-6.1-sol"].entries()) {
+        const orchestrator = makeOrchestrator(chat, {
+          parentLlm,
+          modelMapping: { light: modelReference },
+        });
+
+        const summary = await orchestrator.run([
+          makeSpec({ id: `T-13-${index}`, model_hint: "light" }),
+        ]);
+
+        assert.equal(summary.ok, true, `mapping ${modelReference} should pass`);
+      }
+
+      assert.equal(childConfigs.length, 4, "both coder and reviewer should use the injected chat for each mapping");
+      assert.ok(childConfigs.every((config) => config.provider === "openai"));
+      assert.ok(childConfigs.every((config) => config.model === parentLlm.model));
+      assert.ok(childConfigs.every((config) => config.baseUrl === "https://private-gateway.example/v1"));
+      assert.ok(childConfigs.every((config) => config.apiKey === "profile-secret"));
+    });
+
     it("returns the parsed worker callback with attempt=1", async () => {
       const { chat } = createPipelineChat({
         workerText: workerResultText("T-10", {

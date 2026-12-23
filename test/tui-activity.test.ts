@@ -12,19 +12,31 @@ import {
 } from "../src/tui/activity.ts";
 import { CLAUDE_SPINNER_FRAMES, SPINNER_INTERVAL_MS } from "../src/tui/loading.ts";
 import { terminalStringWidth } from "../src/tui/terminal-width.ts";
-import { createInitialState } from "../src/tui/state.ts";
+import { createInitialState, type ChatMessage } from "../src/tui/state.ts";
 
 describe("TUI activity presentation", () => {
   it("distinguishes first-response wait, reasoning, and answer streaming", () => {
     const state = { ...createInitialState("test-model"), busy: true, turnStartedAt: 1_000 };
-    assert.equal(activityPresentation(state, { now: 2_500 })?.label, "Waiting for model…");
+    assert.equal(activityPresentation(state, { now: 2_500 })?.label, "Waiting for the first response…");
+    assert.equal(
+      activityPresentation(state, { now: 1_000 + STREAM_STALL_NOTICE_MS })?.label,
+      "The model is taking longer than usual…",
+    );
 
     state.streamingReasoning = "inspect context";
     state.lastStreamAt = 2_000;
     assert.equal(activityPresentation(state, { now: 2_500 })?.label, "Thinking…");
+    assert.equal(
+      activityPresentation(state, { now: 2_000 + STREAM_STALL_NOTICE_MS })?.label,
+      "Reasoning paused; waiting for more tokens…",
+    );
 
     state.streamingText = "final answer";
     assert.equal(activityPresentation(state, { now: 2_500 })?.label, "Responding…");
+    assert.equal(
+      activityPresentation({ ...state, lastStreamAt: 2_000 }, { now: 2_000 + STREAM_STALL_NOTICE_MS })?.label,
+      "Response paused; waiting for more tokens…",
+    );
   });
 
   it("prioritizes retry, permission, and running tool stages", () => {
@@ -35,7 +47,100 @@ describe("TUI activity presentation", () => {
     assert.match(activityPresentation(state)?.label ?? "", /permission.*Bash/i);
     state.pendingPermission = undefined;
     state.status = "执行工具...";
-    state.messages = [{ kind: "tool_call", id: "t", name: "read", args: "{}", rawArgs: {}, status: "running", startedAt: 0 }];
+    const runningTool: ChatMessage = {
+      kind: "tool_call",
+      id: "t",
+      name: "read",
+      args: "{}",
+      rawArgs: {},
+      status: "running",
+      startedAt: 0,
+    };
+    state.messages = [runningTool];
+    state.toolById = { t: runningTool };
+    state.activeToolId = "t";
+    assert.equal(activityPresentation(state)?.label, "Running Read…");
+  });
+
+  it("does not scan a long transcript on every spinner tick when toolById is available", () => {
+    let indexReads = 0;
+    const messages = new Proxy([] as ChatMessage[], {
+      get(target, property, receiver) {
+        if (typeof property === "string" && /^\d+$/.test(property)) indexReads += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const state = {
+      ...createInitialState("test-model"),
+      busy: true,
+      status: "Thinking…",
+      messages,
+      toolById: {},
+      activeToolId: undefined,
+    };
+
+    activityPresentation(state, { now: 1_000 });
+
+    assert.equal(indexReads, 0, "the indexed production path must not walk messages");
+  });
+
+  it("finds running tools from the bounded overlay when activeToolId is absent", () => {
+    const first: ChatMessage = {
+      kind: "tool_call", id: "a", name: "bash", args: "{}", rawArgs: {}, status: "running", startedAt: 0,
+    };
+    const second: ChatMessage = {
+      kind: "tool_call", id: "b", name: "read", args: "{}", rawArgs: {}, status: "running", startedAt: 0,
+    };
+    const state = {
+      ...createInitialState("test-model"),
+      busy: true,
+      messages: [first, second],
+      toolById: { a: first, b: second },
+      activeToolId: undefined,
+    };
+
+    const activity = activityPresentation(state);
+    assert.equal(activity?.phase, "tool");
+    assert.match(activity?.label ?? "", /Running Bash \(\+1 more\)…/);
+  });
+
+  it("ignores a stale activeToolId that no longer references a running tool", () => {
+    const done: ChatMessage = {
+      kind: "tool_call", id: "a", name: "bash", args: "{}", rawArgs: {}, status: "done", startedAt: 0,
+    };
+    const running: ChatMessage = {
+      kind: "tool_call", id: "b", name: "read", args: "{}", rawArgs: {}, status: "running", startedAt: 0,
+    };
+    const state = {
+      ...createInitialState("test-model"),
+      busy: true,
+      messages: [done, running],
+      toolById: { a: done, b: running },
+      activeToolId: "a",
+    };
+
+    assert.equal(activityPresentation(state)?.label, "Running Read…");
+  });
+
+  it("keeps the legacy fallback for callers without a tool index", () => {
+    const runningTool: ChatMessage = {
+      kind: "tool_call",
+      id: "legacy",
+      name: "read",
+      args: "{}",
+      rawArgs: {},
+      status: "running",
+      startedAt: 0,
+    };
+    const state = {
+      ...createInitialState("test-model"),
+      busy: true,
+      status: "执行工具...",
+      messages: [runningTool],
+      toolById: undefined,
+      activeToolId: undefined,
+    };
+
     assert.equal(activityPresentation(state)?.label, "Running Read…");
   });
 
@@ -48,7 +153,7 @@ describe("TUI activity presentation", () => {
       lastStreamAt: 2_000,
     };
     const waiting = activityPresentation(state, { now: 2_000 + STREAM_STALL_NOTICE_MS, queuedCount: 2 });
-    assert.match(formatActivity(waiting!), /Waiting for response tokens.*6s.*tokens.*2 queued/);
+    assert.match(formatActivity(waiting!), /Response paused; waiting for more tokens.*6s.*tokens.*2 queued/);
     assert.equal(waiting?.stalled, false);
     assert.equal(activityPresentation(state, { now: 2_000 + STREAM_STALL_WARNING_MS })?.stalled, true);
   });

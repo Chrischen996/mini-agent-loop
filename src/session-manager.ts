@@ -161,6 +161,7 @@ export class SessionManager {
       messages: structuredClone(parent.messages),
       todos: structuredClone(parent.todos),
       skillNames: parent.skillNames ? [...parent.skillNames] : parent.skillNames,
+      origin: parent.origin ? { ...parent.origin } : parent.origin,
       currentPlan: parent.currentPlan
         ? { ...structuredClone(parent.currentPlan), sessionId: newSessionId }
         : undefined,
@@ -204,6 +205,13 @@ export class SessionManager {
       workspaceId: input.workspaceId ?? this.workspaceId,
     };
     return this.store.upsert(session);
+  }
+
+  async importSession(session: PersistedSession): Promise<PersistedSession> {
+    return this.store.importSession({
+      ...session,
+      workspaceId: session.workspaceId ?? this.workspaceId,
+    });
   }
 
   /** Persist the user input before the provider is called. */

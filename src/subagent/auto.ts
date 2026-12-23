@@ -45,7 +45,7 @@ export type AutoSubagentDecision = {
 
 /** Default threshold lowered so common implement/analyze prompts still preflight. */
 export const DEFAULT_MIN_SCORE = 2;
-export const DEFAULT_MAX_DIRECT_EXPLORATION = 2;
+export const DEFAULT_MAX_DIRECT_EXPLORATION = 3;
 
 /** Parent-side tools treated as "doing the research yourself". */
 export const EXPLORATION_TOOL_NAMES = new Set([
@@ -53,6 +53,8 @@ export const EXPLORATION_TOOL_NAMES = new Set([
   "grep",
   "find",
   "ls",
+  "batch_search",
+  "quick_outline",
   "codebase_open",
   "codebase_search",
   "codebase_read",

@@ -49,7 +49,7 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 } from "../types.ts";
-import { requiresExplicitMapping, toBaseEffortLevel } from "../thinking-levels.ts";
+import { toBaseEffortLevel } from "../thinking-levels.ts";
 import { normalizeProviderError } from "../utils/error-body.ts";
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { providerHeadersToRecord } from "../utils/headers.ts";

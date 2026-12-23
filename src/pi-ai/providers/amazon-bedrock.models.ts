@@ -1840,4 +1840,21 @@ export const AMAZON_BEDROCK_MODELS = {
 		contextWindow: 202752,
 		maxTokens: 101376,
 	} satisfies Model<"bedrock-converse-stream">,
+	"amazon.ergo-1-0": {
+		id: "amazon.ergo-1-0",
+		name: "Amazon Ergo",
+		api: "bedrock-converse-stream",
+		provider: "amazon-bedrock",
+		baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
+		reasoning: false,
+		input: ["text"],
+		cost: {
+			input: 1,
+			output: 3,
+			cacheRead: 0,
+			cacheWrite: 0,
+		},
+		contextWindow: 1000000,
+		maxTokens: 128000,
+	} satisfies Model<"bedrock-converse-stream">,
 } as const;

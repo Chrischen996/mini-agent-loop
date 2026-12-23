@@ -1,15 +1,8 @@
 import { resolveTranscriptMessage, type ChatMessage, type ThinkingDisplayMode } from "./state.ts";
-import { countTerminalRows } from "./terminal-width.ts";
-import { estimateThinkingRows } from "./thinking-lines.ts";
-import { compactStreamingText, stripLeadingBlankLines } from "./text-utils.ts";
-import { stripInlineMarkdown } from "./markdown-lines.ts";
-import { countMarkdownRenderRows } from "./markdown-lines.ts";
-import { isSubagentProtocolText, isSubagentToolName, subagentRenderLineCount } from "./subagent-lines.ts";
+import { messagePhysicalRows, projectAssistantBodyRows, streamingGapRow, type PhysicalRow } from "./message-rows.ts";
+import { computeCommitBoundary } from "./stream-commit.ts";
 
-const TOOL_PREVIEW_LINES = 15;
-
-type ClippedItem = { clipTop: number; clipTopActual: number; visibleHeight: number; actualHeight: number };
-type RawViewportItem =
+export type RawViewportItem =
   | { kind: "message"; index: number; message: ChatMessage }
   | { kind: "streaming_reasoning" }
   | { kind: "streaming_text" }
@@ -17,10 +10,10 @@ type RawViewportItem =
 
 export type ViewportItem =
   | { kind: "history_hint"; direction: "above" | "below"; hiddenRows: number }
-  | ({ kind: "message"; index: number; message: ChatMessage } & ClippedItem)
-  | ({ kind: "streaming_reasoning" } & ClippedItem)
-  | ({ kind: "streaming_text" } & ClippedItem)
-  | ({ kind: "busy_status" } & ClippedItem);
+  | ({ kind: "message"; index: number; message: ChatMessage } & ViewportSliceInfo)
+  | ({ kind: "streaming_reasoning" } & ViewportSliceInfo)
+  | ({ kind: "streaming_text" } & ViewportSliceInfo)
+  | ({ kind: "busy_status" } & ViewportSliceInfo);
 
 export type ViewportSelection = {
   items: ViewportItem[];
@@ -31,31 +24,40 @@ export type ViewportSelection = {
   totalHeight: number;
 };
 
-function thinkingRows(
-  content: string | undefined,
-  mode: ThinkingDisplayMode,
-  forceExpanded: boolean,
-  width: number,
-  isStreaming = false,
-): number {
-  return estimateThinkingRows(content, { mode, forceExpanded, width, isStreaming });
-}
+/** Physical-row slice handed to the feed for one viewport block. */
+export type ViewportSliceInfo = {
+  clipTop: number;
+  visibleHeight: number;
+  rows: PhysicalRow[];
+};
 
-const EMPTY_EXPANDED: ReadonlySet<number> = Object.freeze(new Set<number>());
+export type HistoryBlock = { item: RawViewportItem; height: number; rows: PhysicalRow[] };
 
-type HistoryBlock = { item: RawViewportItem; height: number; actual: number };
+type PerMessageEntry = { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; focused: boolean; rows: PhysicalRow[] };
 
-type PerMessageEntry = { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; height: number; actual: number };
+/**
+ * Variants kept per message. Resize is debounced to the final width, and
+ * thinking mode toggles between two modes; one slot threw the old projection
+ * away and forced a full cold reflow on every A→B→A transition. Two slots
+ * keep that common case warm without doubling memory further.
+ */
+const MESSAGE_VARIANT_CACHE_SIZE = 2;
 
 /** One cached walk of a specific messages array — the "window" layer. */
-type DynamicChange = { id: string; index: number; revision: number; kind?: "subagent" | "tool" };
+export type DynamicChange = { id: string; index: number; revision: number; kind?: "subagent" | "tool" };
 
-type ArrayBlocksEntry = {
+export type ArrayBlocksEntry = {
   messages: ChatMessage[];
+  /** First transcript index represented by `blocks[0]`. */
+  blockStart: number;
   width: number;
   thinkingMode: ThinkingDisplayMode;
   expandedKey: string;
   maxMessages: number;
+  /** Focused transcript index (or -1); part of the block cache identity. */
+  focusedMessageIndex: number;
+  /** First transcript index owned by the dynamic frame (sealed prefix excluded). */
+  historyStartIndex: number;
   subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
   toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
   subagentRevision: number;
@@ -64,34 +66,23 @@ type ArrayBlocksEntry = {
   /** Prefix sums let the viewport locate the visible tail without walking N blocks. */
   prefixHeights: number[];
   totalHeight: number;
-  totalActual: number;
 };
 
-type LiveBlocksKey = {
+export type LiveBlocksKey = {
   streamingText: string;
   streamingReasoning: string;
   busy: boolean;
   thinkingMode: ThinkingDisplayMode;
   width: number;
+  documentMode: boolean;
+  committedStreamingRows: number;
+  sealedAssistantRows?: readonly PhysicalRow[];
+  committedAssistantTexts?: readonly string[];
 };
 
 type LiveBlocksEntry = {
   key: LiveBlocksKey;
   blocks: HistoryBlock[];
-};
-
-type LiveTextEntry = {
-  text: string;
-  busy: boolean;
-  display: string;
-};
-
-type BlockCollection = {
-  historyBlocks: HistoryBlock[];
-  historyPrefixHeights: number[];
-  liveBlocks: HistoryBlock[];
-  totalHeight: number;
-  totalActual: number;
 };
 
 // Keep a handful of recent arrays so session restore / rewind (which swap in
@@ -100,44 +91,167 @@ type BlockCollection = {
 const ARRAY_ENTRIES_CAP = 8;
 
 /**
- * Two-layer row-count cache for completed history blocks.
+ * Two-layer physical-row cache for completed history blocks.
  *
  * Layer 1 (per message, WeakMap): ordinary `ChatMessage` entries are
- * immutable once appended, so the object reference is a safe key. Dynamic
- * subagent cards are resolved from the normalized overlay before reaching
- * this layer; lifecycle updates replace that snapshot and the targeted window
- * entry is repaired separately. `width` / `thinkingMode` / `expanded` act as
- * validity guards: a resize, mode switch, or expand toggle recomputes exactly
- * the affected entries. WeakMap keeps superseded message objects from leaking
- * as the session grows.
+ * immutable once appended, so the object reference is a safe key. The cached
+ * value is the projected `PhysicalRow[]` itself — scroll accounting and the
+ * rendered frame consume the exact same rows, so estimates can no longer
+ * drift from what the terminal shows (the root cause of clipped-row
+ * misalignment for CJK/emoji/long markdown). `width` / `thinkingMode` /
+ * `expanded` act as validity guards: a resize, mode switch, or expand toggle
+ * recomputes exactly the affected entries. WeakMap keeps superseded message
+ * objects from leaking as the session grows.
  *
- * Layer 2 (per messages array): the history walk, prefix sums, and aggregate
- * heights are cached for the specific array reference. While streaming,
- * `state.messages` is unchanged, so the two App estimates are O(1), and the
- * MessageFeed selects its visible tail with a binary search plus only the
- * visible blocks. The walk re-runs when a new messages array appears (a
- * message was added or replaced), and even then each entry is a cheap
- * layer-1 lookup.
+ * Layer 2 (per messages array): the history walk and prefix sums are cached
+ * for the specific array reference, with the same targeted single-block
+ * repair for dynamic subagent/tool overlays as before. While streaming,
+ * `state.messages` is unchanged, so the App estimates stay O(1).
  */
+// Key prefix shared by every streaming projection: `messagePhysicalRows`
+// for index -1 keys rows as `message--1-...`.
+const STREAMING_KEY_PREFIX = "message--1";
+
+/**
+ * Incremental projection of streaming assistant text. The settled prefix
+ * (per `computeCommitBoundary`) is projected once and cached; later calls
+ * project only the newly settled lines plus the growing tail. The entry
+ * is dropped when the text stops extending the cached prefix (new stream
+ * generation or the bounded-preview reset), which costs one full
+ * re-projection.
+ */
+type StreamingProjectionEntry = {
+  width: number;
+  thinkingMode: ThinkingDisplayMode;
+  /** Settled prefix; always ends at a commit boundary (a line end). */
+  text: string;
+  /** Rows for the settled prefix, including the leading gap row. */
+  rows: PhysicalRow[];
+  fence: { open: boolean; lang: string };
+  /** Source lines inside `text`; drives `lineIndexOffset` of the tail. */
+  lineCount: number;
+};
+
+/** Source lines in a settled fragment (char scan — no string allocation). */
+function countSettledLines(settled: string): number {
+  if (!settled) return 0;
+  let count = 0;
+  for (let i = 0; i < settled.length; i += 1) if (settled.charCodeAt(i) === 10) count += 1;
+  return count;
+}
+
 export class MessageHeightCache {
-  private entries = new WeakMap<ChatMessage, PerMessageEntry>();
+  private entries = new WeakMap<ChatMessage, PerMessageEntry[]>();
+  private cacheHits = 0;
+  private cacheMisses = 0;
   private arrayEntries: ArrayBlocksEntry[] = [];
   private liveEntry: LiveBlocksEntry | undefined;
-  private liveTextEntry: LiveTextEntry | undefined;
+  private sealedEntry:
+    | {
+      messages: ChatMessage[];
+      width: number;
+      thinkingMode: ThinkingDisplayMode;
+      expandedKey: string;
+      subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+      toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+      subagentRevision: number;
+      toolRevision: number;
+      sealedSubagentCards: boolean;
+      sealedCount: number;
+      items: SealedStaticItem[];
+    }
+    | undefined;
+  private streamingEntry: StreamingProjectionEntry | undefined;
 
   get(
     message: ChatMessage,
     index: number,
-    options: { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean },
-  ): { height: number; actual: number } {
+    options: { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean; focused?: boolean },
+  ): { height: number; rows: PhysicalRow[] } {
     const { width, thinkingMode, expanded } = options;
-    const hit = this.entries.get(message);
-    if (hit && hit.width === width && hit.thinkingMode === thinkingMode && hit.expanded === expanded) {
-      return { height: hit.height, actual: hit.actual };
+    const focused = options.focused === true;
+    const variants = this.entries.get(message);
+    if (variants) {
+      for (const hit of variants) {
+        if (
+          hit.width === width &&
+          hit.thinkingMode === thinkingMode &&
+          hit.expanded === expanded &&
+          hit.focused === focused
+        ) {
+          this.cacheHits += 1;
+          return { height: hit.rows.length, rows: hit.rows };
+        }
+      }
     }
-    const block = computeHistoryBlock(message, index, options);
-    this.entries.set(message, { width, thinkingMode, expanded, height: block.height, actual: block.actual });
-    return block;
+    this.cacheMisses += 1;
+    const rows = messagePhysicalRows(message, index, { width, thinkingMode, expanded, focused });
+    const next = variants ? [...variants, { width, thinkingMode, expanded, focused, rows }] : [
+      { width, thinkingMode, expanded, focused, rows },
+    ];
+    if (next.length > MESSAGE_VARIANT_CACHE_SIZE) next.shift();
+    this.entries.set(message, next);
+    return { height: rows.length, rows };
+  }
+
+  /**
+   * Find a cached entry whose blocks are a prefix of `messages`.
+   *
+   * The reducer appends by creating a new array with the same message object
+   * references, so an append-only update can reuse every already-projected
+   * block. Returns `undefined` when the array changed shape (rewind, offload,
+   * resume) and a full projection is required.
+   */
+  private findAppendPrefix(
+    messages: ChatMessage[],
+    blockStart: number,
+    options: {
+      width: number;
+      thinkingMode: ThinkingDisplayMode;
+      expandedKey: string;
+      maxMessages: number;
+      focusedMessageIndex: number;
+      historyStartIndex: number;
+      subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+      toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+      subagentRevision: number;
+      toolRevision: number;
+    },
+  ): { entry: ArrayBlocksEntry; reuseFrom: number; projectFrom: number } | undefined {
+    for (let candidate = this.arrayEntries.length - 1; candidate >= 0; candidate--) {
+      const entry = this.arrayEntries[candidate]!;
+      if (
+        entry.width !== options.width ||
+        entry.thinkingMode !== options.thinkingMode ||
+        entry.expandedKey !== options.expandedKey ||
+        entry.maxMessages !== options.maxMessages ||
+        entry.focusedMessageIndex !== options.focusedMessageIndex ||
+        entry.historyStartIndex !== options.historyStartIndex ||
+        entry.messages === messages ||
+        messages.length < entry.messages.length ||
+        // The new window may start later (sealing / maxMessages) but never
+        // earlier: earlier entries would have to be projected from scratch.
+        blockStart < entry.blockStart
+      ) continue;
+      const source = entry.messages;
+      // Pointer comparisons only: an append shares every message object with
+      // the cached array, and 2k of these cost microseconds. The expensive
+      // part this avoids is re-projecting physical rows, not the scan.
+      let shared = true;
+      for (let index = 0; index < source.length; index++) {
+        if (source[index] !== messages[index]) {
+          shared = false;
+          break;
+        }
+      }
+      if (!shared) continue;
+      return {
+        entry,
+        reuseFrom: Math.max(blockStart, entry.blockStart) - entry.blockStart,
+        projectFrom: Math.max(entry.messages.length, blockStart),
+      };
+    }
+    return undefined;
   }
 
   /**
@@ -147,9 +261,11 @@ export class MessageHeightCache {
    */
   getHistoryEntry(
     messages: ChatMessage[],
-    options: { width: number; thinkingMode: ThinkingDisplayMode; expandedThinking: number[]; maxMessages: number; subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>; toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>; subagentRevision?: number; toolRevision?: number; subagentChange?: DynamicChange; toolChange?: DynamicChange; },
+    options: { width: number; thinkingMode: ThinkingDisplayMode; expandedThinking: number[]; maxMessages: number; focusedMessageIndex?: number; historyStartIndex?: number; subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>; toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>; subagentRevision?: number; toolRevision?: number; subagentChange?: DynamicChange; toolChange?: DynamicChange },
   ): ArrayBlocksEntry {
     const expandedKey = options.expandedThinking.join(",");
+    const focusedMessageIndex = options.focusedMessageIndex ?? -1;
+    const historyStartIndex = Math.max(0, options.historyStartIndex ?? 0);
     const currentSubagentRevision = options.subagentRevision ?? options.subagentChange?.revision ?? 0;
     const currentToolRevision = options.toolRevision ?? options.toolChange?.revision ?? 0;
     for (const entry of this.arrayEntries) {
@@ -158,7 +274,9 @@ export class MessageHeightCache {
         entry.width !== options.width ||
         entry.thinkingMode !== options.thinkingMode ||
         entry.expandedKey !== expandedKey ||
-        entry.maxMessages !== options.maxMessages
+        entry.maxMessages !== options.maxMessages ||
+        entry.focusedMessageIndex !== focusedMessageIndex ||
+        entry.historyStartIndex !== historyStartIndex
       ) continue;
       if (
         entry.subagentById === options.subagentById &&
@@ -173,37 +291,29 @@ export class MessageHeightCache {
           : undefined;
       const changeKind = change === options.toolChange ? "tool" : "subagent";
       const expectedRevision = changeKind === "tool" ? currentToolRevision : currentSubagentRevision;
-      const startIndex = Math.max(0, messages.length - options.maxMessages);
+      const blockStart = Math.max(0, messages.length - options.maxMessages, historyStartIndex);
       if (
         change &&
         change.revision === expectedRevision &&
         ((changeKind === "subagent" && entry.subagentRevision + 1 === change.revision && entry.toolRevision === currentToolRevision) ||
           (changeKind === "tool" && entry.toolRevision + 1 === change.revision && entry.subagentRevision === currentSubagentRevision)) &&
-        change.index >= 0 &&
+        change.index >= blockStart &&
         change.index < messages.length
       ) {
-        if (change.index < startIndex) {
-          entry.subagentById = options.subagentById;
-          entry.toolById = options.toolById;
-          entry.subagentRevision = currentSubagentRevision;
-          entry.toolRevision = currentToolRevision;
-          return entry;
-        }
-        const localIndex = change.index - startIndex;
+        const localIndex = change.index - blockStart;
         const previous = entry.blocks[localIndex];
         const message = resolveTranscriptMessage(messages[change.index]!, options.subagentById ?? {}, options.toolById ?? {});
         const block = this.get(message, change.index, {
           width: options.width,
           thinkingMode: options.thinkingMode,
           expanded: options.expandedThinking.includes(change.index),
+          focused: change.index === focusedMessageIndex,
         });
-        const next: HistoryBlock = { item: { kind: "message", index: change.index, message }, height: block.height, actual: block.actual };
+        const next: HistoryBlock = { item: { kind: "message", index: change.index, message }, height: block.height, rows: block.rows };
         if (previous) {
           entry.blocks[localIndex] = next;
           const heightDelta = next.height - previous.height;
-          const actualDelta = Math.min(next.height, next.actual) - Math.min(previous.height, previous.actual);
           entry.totalHeight += heightDelta;
-          entry.totalActual += actualDelta;
           for (let index = localIndex; index < entry.prefixHeights.length; index++) {
             entry.prefixHeights[index] = (entry.prefixHeights[index] ?? 0) + heightDelta;
           }
@@ -216,28 +326,76 @@ export class MessageHeightCache {
       }
       break;
     }
-    const startIndex = Math.max(0, messages.length - options.maxMessages);
+    const blockStart = Math.max(0, messages.length - options.maxMessages, historyStartIndex);
     const expanded = new Set(options.expandedThinking);
-    const blocks: HistoryBlock[] = [];
-    for (let index = startIndex; index < messages.length; index++) {
-      const message = resolveTranscriptMessage(messages[index]!, options.subagentById ?? {}, options.toolById ?? {});
-      const block = this.get(message, index, { width: options.width, thinkingMode: options.thinkingMode, expanded: expanded.has(index) });
-      blocks.push({ item: { kind: "message", index, message }, height: block.height, actual: block.actual });
-    }
-    const prefixHeights: number[] = [];
-    let totalHeight = 0;
-    let totalActual = 0;
-    for (const block of blocks) {
-      totalHeight += block.height;
-      totalActual += Math.min(block.height, block.actual);
-      prefixHeights.push(totalHeight);
-    }
-    this.arrayEntries.push({
-      messages,
+    // Append-only growth is the hot path (every tool result / assistant
+    // message replaces the array). Reuse the longest cached prefix and
+    // project only the tail instead of walking the whole transcript again.
+    const reusable = this.findAppendPrefix(messages, blockStart, {
       width: options.width,
       thinkingMode: options.thinkingMode,
       expandedKey,
       maxMessages: options.maxMessages,
+      focusedMessageIndex,
+      historyStartIndex,
+      subagentById: options.subagentById,
+      toolById: options.toolById,
+      subagentRevision: currentSubagentRevision,
+      toolRevision: currentToolRevision,
+    });
+    const blocks: HistoryBlock[] = reusable
+      ? reusable.entry.blocks.slice(reusable.reuseFrom)
+      : [];
+    if (reusable) {
+      // Reuse the projected rows, but re-resolve cards whose overlay changed.
+      // `MessageHeightCache.get` is a WeakMap hit for unchanged messages, so
+      // this stays cheap while keeping a running subagent card current.
+      for (let offset = 0; offset < blocks.length; offset++) {
+        const index = reusable.entry.blockStart + reusable.reuseFrom + offset;
+        const raw = messages[index];
+        if (!raw) continue;
+        const message = resolveTranscriptMessage(raw, options.subagentById ?? {}, options.toolById ?? {});
+        const block = blocks[offset]!;
+        if (block.item.kind === "message" && block.item.message === message) continue;
+        const projected = this.get(message, index, {
+          width: options.width,
+          thinkingMode: options.thinkingMode,
+          expanded: expanded.has(index),
+          focused: index === focusedMessageIndex,
+        });
+        blocks[offset] = {
+          item: { kind: "message", index, message },
+          height: projected.height,
+          rows: projected.rows,
+        };
+      }
+    }
+    const projectFrom = reusable ? reusable.projectFrom : blockStart;
+    for (let index = projectFrom; index < messages.length; index++) {
+      const message = resolveTranscriptMessage(messages[index]!, options.subagentById ?? {}, options.toolById ?? {});
+      const block = this.get(message, index, {
+        width: options.width,
+        thinkingMode: options.thinkingMode,
+        expanded: expanded.has(index),
+        focused: index === focusedMessageIndex,
+      });
+      blocks.push({ item: { kind: "message", index, message }, height: block.height, rows: block.rows });
+    }
+    const prefixHeights: number[] = [];
+    let totalHeight = 0;
+    for (const block of blocks) {
+      totalHeight += block.height;
+      prefixHeights.push(totalHeight);
+    }
+    this.arrayEntries.push({
+      messages,
+      blockStart,
+      width: options.width,
+      thinkingMode: options.thinkingMode,
+      expandedKey,
+      maxMessages: options.maxMessages,
+      focusedMessageIndex,
+      historyStartIndex,
       subagentById: options.subagentById,
       toolById: options.toolById,
       subagentRevision: currentSubagentRevision,
@@ -245,27 +403,9 @@ export class MessageHeightCache {
       blocks,
       prefixHeights,
       totalHeight,
-      totalActual,
     });
     if (this.arrayEntries.length > ARRAY_ENTRIES_CAP) this.arrayEntries.shift();
     return this.arrayEntries.at(-1)!;
-  }
-
-  getHistoryBlocks(
-    messages: ChatMessage[],
-    options: { width: number; thinkingMode: ThinkingDisplayMode; expandedThinking: number[]; maxMessages: number; subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>; toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>; subagentRevision?: number; toolRevision?: number; subagentChange?: DynamicChange; toolChange?: DynamicChange; },
-  ): HistoryBlock[] {
-    return this.getHistoryEntry(messages, options).blocks;
-  }
-
-  getStreamingDisplayText(text: string, busy: boolean): string {
-    const previous = this.liveTextEntry;
-    if (previous && previous.text === text && previous.busy === busy) return previous.display;
-    const display = stripLeadingBlankLines(
-      busy ? compactStreamingText(stripInlineMarkdown(text)) : stripInlineMarkdown(text),
-    );
-    this.liveTextEntry = { text, busy, display };
-    return display;
   }
 
   getLiveBlocks(key: LiveBlocksKey, build: () => HistoryBlock[]): HistoryBlock[] {
@@ -276,19 +416,274 @@ export class MessageHeightCache {
       previous.streamingReasoning === key.streamingReasoning &&
       previous.busy === key.busy &&
       previous.thinkingMode === key.thinkingMode &&
-      previous.width === key.width
+      previous.width === key.width &&
+      previous.documentMode === key.documentMode &&
+      previous.committedStreamingRows === key.committedStreamingRows &&
+      previous.sealedAssistantRows === key.sealedAssistantRows &&
+      previous.committedAssistantTexts === key.committedAssistantTexts
     ) return this.liveEntry!.blocks;
     const blocks = build();
     this.liveEntry = { key, blocks };
     return blocks;
   }
 
+  /**
+   * Cached `<Static>` payload for the sealed transcript prefix. The `items`
+   * array identity is stable until the seal boundary, width, thinking mode,
+   * thinking expansion, or overlay state changes, so re-renders never re-emit
+   * already-scrolled static output; growth emits exactly the newly sealed tail.
+   */
+  getSealedStaticEntry(
+    messages: ChatMessage[],
+    options: {
+      width: number;
+      thinkingMode: ThinkingDisplayMode;
+      expandedThinking: number[];
+      subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+      toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+      subagentRevision?: number;
+      toolRevision?: number;
+      sealedSubagentCards?: boolean;
+    },
+  ): { sealedCount: number; items: SealedStaticItem[] } {
+    const expandedKey = options.expandedThinking.join(",");
+    const subagentRevision = options.subagentRevision ?? 0;
+    const toolRevision = options.toolRevision ?? 0;
+    const sealedSubagentCards = options.sealedSubagentCards === true;
+    const entry = this.sealedEntry;
+    if (
+      entry &&
+      entry.messages === messages &&
+      entry.width === options.width &&
+      entry.thinkingMode === options.thinkingMode &&
+      entry.expandedKey === expandedKey &&
+      entry.subagentById === options.subagentById &&
+      entry.toolById === options.toolById &&
+      entry.subagentRevision === subagentRevision &&
+      entry.toolRevision === toolRevision &&
+      entry.sealedSubagentCards === sealedSubagentCards
+    ) {
+      return { sealedCount: entry.sealedCount, items: entry.items };
+    }
+    const result = computeSealedStaticItems(messages, options, this);
+    this.sealedEntry = {
+      messages,
+      width: options.width,
+      thinkingMode: options.thinkingMode,
+      expandedKey,
+      subagentById: options.subagentById,
+      toolById: options.toolById,
+      subagentRevision,
+      toolRevision,
+      sealedSubagentCards,
+      sealedCount: result.sealedCount,
+      items: result.items,
+    };
+    return result;
+  }
+
+  /**
+   * Incremental streaming projection (document layout hot path).
+   *
+   * Re-projects only the lines that settled since the last call plus the
+   * growing tail; the settled prefix rows are cached. Cold start, width /
+   * thinking-mode changes, and new stream generations (text no longer
+   * extends the cached prefix) fall back to one full projection.
+   */
+  getStreamingAssistantRows(text: string, options: { width: number; thinkingMode: ThinkingDisplayMode }): PhysicalRow[] {
+    if (!text) return [];
+    const { width, thinkingMode } = options;
+    const entry = this.streamingEntry;
+    if (entry && entry.width === width && entry.thinkingMode === thinkingMode && text.startsWith(entry.text)) {
+      const settledEnd = computeCommitBoundary(text);
+      if (settledEnd >= entry.text.length) {
+        let settledRows = entry.rows;
+        let fence = entry.fence;
+        let settledText = entry.text;
+        let lineCount = entry.lineCount;
+        if (settledEnd > settledText.length) {
+          const newlySettled = text.slice(settledText.length, settledEnd);
+          const projected = projectAssistantBodyRows(newlySettled, {
+            keyPrefix: STREAMING_KEY_PREFIX,
+            width,
+            initialFence: fence,
+            lineIndexOffset: lineCount,
+          });
+          settledRows = [...settledRows, ...projected.rows];
+          fence = projected.fence;
+          settledText = text.slice(0, settledEnd);
+          lineCount += countSettledLines(newlySettled);
+        }
+        this.streamingEntry = { width, thinkingMode, text: settledText, rows: settledRows, fence, lineCount };
+        const tail = text.slice(settledEnd);
+        if (!tail) return settledRows;
+        const tailRows = projectAssistantBodyRows(tail, {
+          keyPrefix: STREAMING_KEY_PREFIX,
+          width,
+          initialFence: fence,
+          lineIndexOffset: lineCount,
+        }).rows;
+        return [...settledRows, ...tailRows];
+      }
+    }
+    // Cold start or invalidated prefix: one full projection, cache the settled part.
+    const boundary = computeCommitBoundary(text);
+    const prefixText = text.slice(0, boundary);
+    const projected = projectAssistantBodyRows(prefixText, { keyPrefix: STREAMING_KEY_PREFIX, width });
+    const prefixRows = [streamingGapRow(), ...projected.rows];
+    const prefixLineCount = countSettledLines(prefixText);
+    this.streamingEntry = {
+      width,
+      thinkingMode,
+      text: prefixText,
+      rows: prefixRows,
+      fence: projected.fence,
+      lineCount: prefixLineCount,
+    };
+    const tailText = text.slice(boundary);
+    if (!tailText) return prefixRows;
+    const tailRows = projectAssistantBodyRows(tailText, {
+      keyPrefix: STREAMING_KEY_PREFIX,
+      width,
+      initialFence: projected.fence,
+      lineIndexOffset: prefixLineCount,
+    }).rows;
+    return [...prefixRows, ...tailRows];
+  }
+
   clear(): void {
     this.entries = new WeakMap();
+    this.cacheHits = 0;
+    this.cacheMisses = 0;
     this.arrayEntries = [];
     this.liveEntry = undefined;
-    this.liveTextEntry = undefined;
+    this.sealedEntry = undefined;
+    this.streamingEntry = undefined;
   }
+
+  /** Test/benchmark counters: a long-session append should almost all hit. */
+  getCacheStats(): { hits: number; misses: number } {
+    return { hits: this.cacheHits, misses: this.cacheMisses };
+  }
+}
+
+// ─── sealed transcript prefix (native-scrollback layouts) ───────────────────
+
+export type SealedStaticItem = { index: number; kind: ChatMessage["kind"]; rows: PhysicalRow[] };
+
+export type SealOverlays = {
+  subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+  toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+};
+
+/**
+ * Whether a transcript message has reached its final rendered form.
+ *
+ * Sealed messages are emitted once through Ink's `<Static>` into the
+ * terminal's native scrollback (inline layout mode) and are never re-rendered
+ * by the dynamic frame afterwards.
+ *
+ * - user / assistant / notice / error entries are immutable once appended.
+ * - tool cards seal once their lifecycle leaves "running": the result, status
+ *   icon and duration are final.
+ * - subagent cards stay interactive in pinned frames (expand/collapse and
+ *   inner-event updates keep them in the dynamic region — mirroring Gemini
+ *   CLI's "tool_group is never static" rule). In burst-channel layouts
+ *   (inline/document, `sealedSubagentCards`), FINISHED cards seal into the
+ *   native scrollback like any other block: without that, one card pins the
+ *   sealed prefix forever and every later streamed answer is re-rendered by
+ *   the frame on top of the rows the commit channel already froze.
+ *
+ * Note: a sealed block's rows are a frozen snapshot. Thinking-mode switches
+ * and thinking-expansion toggles only affect the unsealed tail afterwards.
+ */
+export type SealOptions = {
+  /** Burst-channel layouts (inline/document) seal finished subagent cards. */
+  sealedSubagentCards?: boolean;
+};
+
+export function isSealableTranscriptMessage(
+  message: ChatMessage,
+  overlays: SealOverlays = {},
+  options: SealOptions = {},
+): boolean {
+  const resolved = resolveTranscriptMessage(message, overlays.subagentById ?? {}, overlays.toolById ?? {});
+  if (resolved.kind === "tool_call") return resolved.status !== "running";
+  if (resolved.kind === "subagent_call") {
+    return options.sealedSubagentCards === true && resolved.status !== "running";
+  }
+  return true;
+}
+
+/** Longest transcript prefix that has reached its final rendered form. */
+export function sealedTranscriptCount(
+  messages: readonly ChatMessage[],
+  overlays: SealOverlays = {},
+  options: SealOptions = {},
+): number {
+  let count = 0;
+  while (count < messages.length && isSealableTranscriptMessage(messages[count]!, overlays, options)) count += 1;
+  return count;
+}
+
+
+
+function computeSealedStaticItems(
+  messages: ChatMessage[],
+  options: {
+    width: number;
+    thinkingMode: ThinkingDisplayMode;
+    expandedThinking: number[];
+    subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+    toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+    /** Burst-channel layouts seal finished subagent cards (see SealOptions). */
+    sealedSubagentCards?: boolean;
+  },
+  cache?: MessageHeightCache,
+): { sealedCount: number; items: SealedStaticItem[] } {
+  const expanded = new Set(options.expandedThinking);
+  const items: SealedStaticItem[] = [];
+  let sealedCount = 0;
+  while (sealedCount < messages.length && isSealableTranscriptMessage(messages[sealedCount]!, options, { sealedSubagentCards: options.sealedSubagentCards })) {
+    const index = sealedCount;
+    const resolved = resolveTranscriptMessage(messages[index]!, options.subagentById ?? {}, options.toolById ?? {});
+    // Same projection + cache the dynamic viewport uses, so the static copy is
+    // pixel-identical to what the frame showed before the block sealed.
+    const rows = cache
+      ? cache.get(resolved, index, { width: options.width, thinkingMode: options.thinkingMode, expanded: expanded.has(index) }).rows
+      : messagePhysicalRows(resolved, index, {
+        width: options.width,
+        thinkingMode: options.thinkingMode,
+        expanded: expanded.has(index),
+        focused: false,
+      });
+    items.push({ index, kind: resolved.kind, rows });
+    sealedCount += 1;
+  }
+  return { sealedCount, items };
+}
+
+/**
+ * Build the `<Static>` payload for the sealed transcript prefix. Row arrays are
+ * snapshots from the shared height cache; the returned `items` array identity
+ * is stable across calls with unchanged inputs (via the cache), so Ink only
+ * emits newly sealed items.
+ */
+export function buildSealedStaticItems(options: {
+  messages: ChatMessage[];
+  width: number;
+  thinkingMode: ThinkingDisplayMode;
+  expandedThinking: number[];
+  subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
+  toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
+  subagentRevision?: number;
+  toolRevision?: number;
+  /** Burst-channel layouts seal finished subagent cards (see SealOptions). */
+  sealedSubagentCards?: boolean;
+  cache?: MessageHeightCache;
+}): { sealedCount: number; items: SealedStaticItem[] } {
+  if (!options.cache) return computeSealedStaticItems(options.messages, options);
+  return options.cache.getSealedStaticEntry(options.messages, options);
 }
 
 export function estimateMessageHeight(
@@ -298,305 +693,26 @@ export function estimateMessageHeight(
     thinkingMode: ThinkingDisplayMode;
     expandedThinking: ReadonlySet<number>;
     index: number;
+    /** Must match the render path: focus can change wrapped row counts. */
+    focused?: boolean;
   },
 ): number {
+  // The projection is the single source of truth; reuse it so estimates and
+  // rendered rows can never disagree.
   const { width, thinkingMode, expandedThinking, index } = options;
-  switch (message.kind) {
-    case "user":
-      // +1 for the marginTop={1} rendered above the user bubble in MessageFeed.
-      // MessageFeed has paddingX={1} (−2 cols) and the user Box adds another
-      // paddingX={1} (−2 cols), so the available wrap width is width − 4.
-      // The "❯ " marker shares the same Text node and is included in the fold,
-      // so we treat the full width−4 as the budget (first-line marker pushes
-      // text by 2 cols, but continuation lines recover them; using width−4
-      // keeps the estimate conservative and avoids under-counting).
-      return 1 + Math.max(1, countTerminalRows(message.displayText ?? message.text, Math.max(10, width - 4))) + (message.images?.length ? 1 : 0);
-    case "assistant":
-      if (isSubagentProtocolText(message.text)) return 0;
-      // Tool-only turns draw no rows: MessageFeed skips the block entirely
-      // when an assistant message has neither reasoning nor text, so no
-      // lone "⏺ " marker row is reserved.
-      if (!message.reasoning && !message.text) return 0;
-      // +1 for the marginTop={1} rendered above the assistant block in MessageFeed.
-      return 1 + Math.max(
-        1,
-        thinkingRows(message.reasoning, thinkingMode, expandedThinking.has(index), width) +
-          // Mirror countMarkdownRenderRows so scroll window and drawn rows use
-          // the same row space (blank lines / inline syntax don't inflate).
-          countMarkdownRenderRows(message.text, width),
-      );
-    case "notice":
-      // +1 for the marginTop={1} row. Divider-style notice: optional title
-      // row + one text row (no border box).
-      // feed paddingX={1} (−2) + notice Box paddingX={1} (−2) = width − 4.
-      return 1 + (message.title ? 1 : 0) + Math.max(1, countTerminalRows(message.text, Math.max(10, width - 4)));
-    case "tool_call":
-      if (isSubagentToolName(message.name)) return 0;
-      // +1 for the marginTop={1} row, plus the title row and the nested
-      // MessageResponse result (or Working... while the call is active).
-      // Keep this estimate in lockstep with ToolCallRow.
-      // ToolCallRow renders each \n-split line with wrap="truncate-end" (no
-      // reflowing), so count newlines rather than terminal-width-wrapped rows.
-      return 2 + (message.result
-        ? Math.min(TOOL_PREVIEW_LINES + 1, message.result.split("\n").length)
-        : message.status === "running" ? 1 : 0);
-    case "subagent_call":
-      // +1 for the marginTop={1} SubagentCard renders above the card rows.
-      return 1 + subagentRenderLineCount(message, { width });
-    case "error":
-      // +1 for the marginTop={1} row.
-      // feed paddingX={1} (−2) + "✗ " marker (−2) = width − 4 available.
-      return 1 + Math.max(1, countTerminalRows(message.text, Math.max(10, width - 4)));
-  }
+  return messagePhysicalRows(message, index, {
+    width,
+    thinkingMode,
+    expanded: expandedThinking.has(index),
+    focused: options.focused ?? false,
+  }).length;
 }
 
-function computeHistoryBlock(
-  message: ChatMessage,
-  index: number,
-  options: { width: number; thinkingMode: ThinkingDisplayMode; expanded: boolean },
-): { height: number; actual: number } {
-  const { width, thinkingMode, expanded } = options;
-  const expandedThinking = expanded ? new Set([index]) : EMPTY_EXPANDED;
-  const height = estimateMessageHeight(message, { width, thinkingMode, expandedThinking, index });
-  // Rows the Ink component actually draws. Markdown keeps one row per
-  // source line for truncated kinds, so wrapping text can render fewer
-  // rows than `countTerminalRows` estimates. The viewport clamps slice
-  // boxes to the smaller number to avoid blank padding above the prompt.
-  let actual = height;
-  if (message.kind === "assistant" && !isSubagentProtocolText(message.text) && (message.reasoning || message.text)) {
-    actual = 1 +
-      estimateThinkingRows(message.reasoning, { mode: thinkingMode, forceExpanded: expanded, width }) +
-      countMarkdownRenderRows(message.text, width);
-  }
-  return { height, actual };
-}
 
-function buildBlocks(options: {
-  messages: ChatMessage[];
-  streamingText: string;
-  streamingReasoning: string;
-  busy: boolean;
-  thinkingMode: ThinkingDisplayMode;
-  expandedThinking: number[];
-  width: number;
-  maxMessages: number;
-  cache?: MessageHeightCache;
-  subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
-  toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
-  subagentRevision?: number;
-  toolRevision?: number;
-  subagentChange?: DynamicChange;
-  toolChange?: DynamicChange;
-}): BlockCollection {
-  const startIndex = Math.max(0, options.messages.length - options.maxMessages);
-  const expanded = new Set(options.expandedThinking);
-  let historyBlocks: HistoryBlock[];
-  let historyPrefixHeights: number[];
-  let historyTotalHeight = 0;
-  let historyTotalActual = 0;
-  if (options.cache) {
-    const entry = options.cache.getHistoryEntry(options.messages, {
-      width: options.width,
-      thinkingMode: options.thinkingMode,
-      expandedThinking: options.expandedThinking,
-      maxMessages: options.maxMessages,
-      subagentById: options.subagentById,
-      toolById: options.toolById,
-      subagentRevision: options.subagentRevision,
-      toolRevision: options.toolRevision,
-      subagentChange: options.subagentChange,
-      toolChange: options.toolChange,
-    });
-    historyBlocks = entry.blocks;
-    historyPrefixHeights = entry.prefixHeights;
-    historyTotalHeight = entry.totalHeight;
-    historyTotalActual = entry.totalActual;
-  } else {
-    historyBlocks = [];
-    historyPrefixHeights = [];
-    for (let index = startIndex; index < options.messages.length; index++) {
-      const message = resolveTranscriptMessage(options.messages[index]!, options.subagentById ?? {}, options.toolById ?? {});
-      const { height, actual } = computeHistoryBlock(message, index, { width: options.width, thinkingMode: options.thinkingMode, expanded: expanded.has(index) });
-      historyBlocks.push({ item: { kind: "message", index, message }, height, actual });
-      historyTotalHeight += height;
-      historyTotalActual += Math.min(height, actual);
-      historyPrefixHeights.push(historyTotalHeight);
-    }
-  }
-  // Live stack (streaming_reasoning → streaming_text → busy_status) previews
-  // the next history assistant. Cache it by immutable string references so the
-  // App height estimates and MessageFeed selection share the same O(S) scan.
-  const buildLiveBlocks = (): HistoryBlock[] => {
-    const live: HistoryBlock[] = [];
-    if (options.streamingReasoning) {
-      const streamingThinkingRows = thinkingRows(options.streamingReasoning, options.thinkingMode, false, options.width, true);
-      live.push({
-        item: { kind: "streaming_reasoning" },
-        height: 1 + streamingThinkingRows,
-        actual: 1 + streamingThinkingRows,
-      });
-    }
-    const textTopMargin = options.streamingReasoning ? 0 : 1;
-    if (options.streamingText) {
-      const displayText = options.cache
-        ? options.cache.getStreamingDisplayText(options.streamingText, options.busy)
-        : stripLeadingBlankLines(
-          options.busy
-            ? compactStreamingText(stripInlineMarkdown(options.streamingText))
-            : stripInlineMarkdown(options.streamingText),
-        );
-      const rows = textTopMargin + Math.max(1, countTerminalRows(displayText, Math.max(10, options.width - 4)));
-      live.push({ item: { kind: "streaming_text" }, height: rows, actual: rows });
-    }
-    const busyTopMargin = options.streamingReasoning || options.streamingText ? 0 : 1;
-    if (options.busy) live.push({ item: { kind: "busy_status" }, height: 1 + busyTopMargin, actual: 1 + busyTopMargin });
-    return live;
-  };
-  const liveBlocks = options.cache
-    ? options.cache.getLiveBlocks({
-      streamingText: options.streamingText,
-      streamingReasoning: options.streamingReasoning,
-      busy: options.busy,
-      thinkingMode: options.thinkingMode,
-      width: options.width,
-    }, buildLiveBlocks)
-    : buildLiveBlocks();
-  const liveTotalHeight = liveBlocks.reduce((sum, block) => sum + block.height, 0);
-  const liveTotalActual = liveBlocks.reduce((sum, block) => sum + Math.min(block.height, block.actual), 0);
-  return {
-    historyBlocks,
-    historyPrefixHeights,
-    liveBlocks,
-    totalHeight: historyTotalHeight + liveTotalHeight,
-    totalActual: historyTotalActual + liveTotalActual,
-  };
-}
-
-export function estimateViewportContentHeight(options: Omit<Parameters<typeof selectMessageViewport>[0], "scrollOffset" | "availableHeight"> & { cache?: MessageHeightCache }): number {
-  return buildBlocks({ ...options, maxMessages: options.maxMessages ?? Number.MAX_SAFE_INTEGER }).totalHeight;
-}
-
-/**
- * Sum of the rows Ink will actually draw for the same content selection.
- * Used to size the TUI frame so over-estimated transcript height does not
- * pin the frame at full terminal height and leave a blank band above the
- * prompt. Never exceeds `estimateViewportContentHeight` for the same input.
- */
-export function estimateViewportActualHeight(options: Omit<Parameters<typeof selectMessageViewport>[0], "scrollOffset" | "availableHeight"> & { cache?: MessageHeightCache }): number {
-  return buildBlocks({ ...options, maxMessages: options.maxMessages ?? Number.MAX_SAFE_INTEGER }).totalActual;
-}
-
-function upperBound(values: readonly number[], target: number): number {
-  let low = 0;
-  let high = values.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (values[middle]! <= target) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-/** Build a bottom-anchored, row-addressable viewport. */
-export function selectMessageViewport(options: {
-  messages: ChatMessage[];
-  streamingText: string;
-  streamingReasoning: string;
-  busy: boolean;
-  thinkingMode: ThinkingDisplayMode;
-  expandedThinking: number[];
-  scrollOffset: number;
-  availableHeight: number;
-  width: number;
-  maxMessages?: number;
-  /** Renderers may hide the hint row while retaining scroll accounting. */
-  showHistoryHints?: boolean;
-  /** Optional per-message height cache for completed history blocks. */
-  cache?: MessageHeightCache;
-  subagentById?: Readonly<Record<string, Extract<ChatMessage, { kind: "subagent_call" }>>>;
-  toolById?: Readonly<Record<string, Extract<ChatMessage, { kind: "tool_call" }>>>;
-  subagentRevision?: number;
-  toolRevision?: number;
-  subagentChange?: DynamicChange;
-  toolChange?: DynamicChange;
-}): ViewportSelection {
-  const heightBudget = Math.max(3, options.availableHeight);
-  const showHistoryHints = options.showHistoryHints ?? true;
-  const collection = buildBlocks({ ...options, maxMessages: options.maxMessages ?? Number.MAX_SAFE_INTEGER });
-  const totalHeight = collection.totalHeight;
-  const maxScrollOffset = Math.max(0, totalHeight - Math.max(1, heightBudget - 1));
-  const scrollOffset = Math.max(0, Math.min(options.scrollOffset, maxScrollOffset));
-
-  let dataHeight = heightBudget;
-  let startRow = 0;
-  let endRow = totalHeight;
-  for (let pass = 0; pass < 3; pass++) {
-    endRow = Math.max(0, totalHeight - scrollOffset);
-    startRow = Math.max(0, endRow - dataHeight);
-    const hints = showHistoryHints
-      ? (startRow > 0 ? 1 : 0) + (endRow < totalHeight ? 1 : 0)
-      : 0;
-    dataHeight = Math.max(1, heightBudget - hints);
-  }
-
-  const items: ViewportItem[] = [];
-  if (showHistoryHints && startRow > 0) items.push({ kind: "history_hint", direction: "above", hiddenRows: startRow });
-
-  const appendVisibleBlock = (block: HistoryBlock, blockStart: number): void => {
-    const blockEnd = blockStart + block.height;
-    // The block's own rows Ink will actually draw. `block.height` is the
-    // wrap-aware estimate used for scroll accounting; `clippedActual` is the
-    // real row budget so the rendered slice never exceeds it.
-    const clippedActual = Math.min(block.actual, block.height);
-    const visibleStart = Math.max(blockStart, startRow);
-    const visibleEnd = Math.min(blockEnd, endRow);
-    if (visibleStart >= visibleEnd) return;
-    const clipTop = Math.min(
-      Math.max(0, visibleStart - blockStart),
-      Math.max(0, clippedActual - 1),
-    );
-    const clipTopActual = Math.max(0, Math.min(
-      Math.round(clipTop * clippedActual / Math.max(1, block.height)),
-      clippedActual - 1,
-    ));
-    items.push({
-      ...block.item,
-      clipTop,
-      clipTopActual,
-      visibleHeight: visibleEnd - visibleStart,
-      actualHeight: clippedActual,
-    } as ViewportItem);
-  };
-
-  // History blocks are indexed by prefix sums. Locate the visible tail with
-  // binary search, then visit only the blocks that can contribute rows.
-  const historyPrefix = collection.historyPrefixHeights;
-  const firstHistory = upperBound(historyPrefix, startRow);
-  const endHistory = endRow <= 0
-    ? 0
-    : Math.min(historyPrefix.length, upperBound(historyPrefix, endRow - 1) + 1);
-  for (let index = firstHistory; index < endHistory; index++) {
-    const blockStart = index === 0 ? 0 : historyPrefix[index - 1]!;
-    appendVisibleBlock(collection.historyBlocks[index]!, blockStart);
-  }
-
-  let liveStart = historyPrefix.at(-1) ?? 0;
-  for (const block of collection.liveBlocks) {
-    appendVisibleBlock(block, liveStart);
-    liveStart += block.height;
-  }
-
-  if (showHistoryHints && endRow < totalHeight) items.push({ kind: "history_hint", direction: "below", hiddenRows: totalHeight - endRow });
-  return {
-    items,
-    hiddenAbove: startRow,
-    hiddenBelow: totalHeight - endRow,
-    pinnedToBottom: scrollOffset === 0,
-    maxScrollOffset,
-    totalHeight,
-  };
-}
-
-export function clampScrollOffset(scrollOffset: number, maxScrollOffset: number): number {
-  return Math.max(0, Math.min(scrollOffset, Math.max(0, maxScrollOffset)));
-}
+export {
+  streamingAssistantRows,
+  estimateViewportContentHeight,
+  selectMessageViewport,
+  clampScrollOffset,
+  resolveViewportWindow,
+} from "./message-viewport-selection.ts";

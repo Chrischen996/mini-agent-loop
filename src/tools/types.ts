@@ -7,9 +7,50 @@ export type ToolResult = {
   /** Text and/or image parts (string still allowed). */
   content: MessageContent;
   isError?: boolean;
+  /** Machine-readable outcome for tool consumers; content remains the model-facing explanation. */
+  structuredContent?: Record<string, unknown>;
+  /** Present when the tool completed but the result is incomplete or truncated. */
+  partial?: boolean;
   files?: FileArtifact[];
   /** Structured session-state update consumed by the agent loop. */
   todoUpdate?: TodoItem[];
+  /**
+   * Structured request to change the session permission mode. The tool never
+   * switches the mode itself: the client surfaces a one-key confirmation and
+   * the permission manager performs the switch, so plan mode stays a human
+   * decision instead of something the model can grant itself.
+   */
+  modeRequest?: {
+    /** Mode the model asks the user to enable. */
+    mode: "plan" | "bypass";
+    /** One-line justification shown in the confirmation card. */
+    reason: string;
+  };
+  /**
+   * Structured question for the user (see the `ask_user` tool). Like
+   * `modeRequest`, the tool only records the intent: the client renders the
+   * question and the answer arrives as the next user turn, so nothing here can
+   * change session state on its own.
+   */
+  askUser?: {
+    question: string;
+    title?: string;
+    options?: string[];
+    recommended?: number[];
+    multiSelect?: boolean;
+    reason?: string;
+  };
+};
+
+/** Caller-owned execution identity passed to tools at invocation time. */
+export type ToolExecutionOptions = {
+  signal?: AbortSignal;
+  /** Active permission mode for tools that make nested permission-sensitive calls. */
+  permissionMode?: "plan" | "ask" | "bypass";
+  /** Session project cwd. Relative filesystem paths resolve from this directory. */
+  cwd?: string;
+  /** Stable conversation identity for session-owned background work. */
+  sessionId?: string;
 };
 
 export type FileArtifact = {
@@ -58,7 +99,7 @@ export type Tool<TArgs = Record<string, unknown>> = {
   capabilities?: ToolCapabilities;
   /** OpenAI function parameters object (JSON Schema). */
   parameters: JsonSchema;
-  execute: (args: TArgs, signal?: AbortSignal) => Promise<ToolResult>;
+  execute: (args: TArgs, signal?: AbortSignal, options?: ToolExecutionOptions) => Promise<ToolResult>;
 };
 
 export type ToolProvider = Tool[] | (() => Tool[]);

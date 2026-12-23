@@ -46,6 +46,10 @@ describe("TUI plan slash commands", () => {
 
     const run = SLASH_COMMANDS.find((cmd) => cmd.name === "plan-run");
     assert.equal(run?.usage, "/plan-run");
+
+    const specCoder = SLASH_COMMANDS.find((cmd) => cmd.name === "specdev-model");
+    assert.equal(specCoder?.usage, "/specdev-model <model> [url] [key] [--protocol ...]");
+    assert.match(specCoder?.description ?? "", /coder/i);
   });
 
   it("keeps ordinary prompts in the agent-turn path", async () => {
@@ -87,14 +91,14 @@ describe("TUI plan slash commands", () => {
       } as const;
 
       await parsePlanTurnOverride("/plan-show", deps);
-      const shown = actions.find((action) => action.type === "SET_TODO_PLAN");
-      assert.equal(shown?.type, "SET_TODO_PLAN");
+      const shown = actions.find((action) => action.type === "REFRESH_TODO_PLAN");
+      assert.equal(shown?.type, "REFRESH_TODO_PLAN");
       assert.equal(shown?.plan?.status, "pending");
 
       actions.length = 0;
       await parsePlanTurnOverride("/plan-approve", deps);
-      const approved = actions.find((action) => action.type === "SET_TODO_PLAN");
-      assert.equal(approved?.type, "SET_TODO_PLAN");
+      const approved = actions.find((action) => action.type === "REFRESH_TODO_PLAN");
+      assert.equal(approved?.type, "REFRESH_TODO_PLAN");
       assert.equal(approved?.plan?.status, "approved");
 
       actions.length = 0;
@@ -118,6 +122,32 @@ describe("TUI plan slash commands", () => {
       assert.equal(completed?.type, "SET_TODO_PLAN");
       assert.equal(completed?.plan?.status, "completed");
       assert.equal((await loadPlanDocument(cwd))?.status, "completed");
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("/plan-archive clears the saved plan and the Todo panel", async () => {
+    const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-tui-plan-"));
+    try {
+      await createAndSavePlan(cwd, "stale task", "1. Read\n- [ ] criterion");
+      const actions: TuiAction[] = [];
+      const deps = {
+        cwd,
+        dispatch: (action: TuiAction) => actions.push(action),
+        setInput: (_value: string) => {},
+        planCaptureRef: { current: null },
+        execCaptureRef: { current: null },
+        permissionManager: new PermissionManager("plan"),
+      } as const;
+
+      await parsePlanTurnOverride("/plan-archive", deps);
+
+      const cleared = actions.filter((action) => action.type === "SET_TODO_PLAN").at(-1);
+      assert.equal(cleared?.type, "SET_TODO_PLAN");
+      assert.equal(cleared?.plan, undefined, "panel should drop the archived plan");
+      assert.equal(await loadPlanDocument(cwd), null, "current plan file should be removed");
+      assert.ok(actions.some((action) => action.type === "ADD_NOTICE"));
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

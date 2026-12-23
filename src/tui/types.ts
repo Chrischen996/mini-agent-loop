@@ -1,3 +1,4 @@
+import type { CustomProviderProtocol } from "../profile-store.ts";
 import type { LlmGatewayProtocol, ModelRef } from "../models.ts";
 import type { listProfiles } from "../profile-store.ts";
 
@@ -5,9 +6,20 @@ export type ModelSetupState = {
   model: ModelRef;
   baseUrl: string;
   apiKey: string;
-  field: "baseUrl" | "apiKey";
+  field: "baseUrl" | "apiKey" | "protocol" | "effort" | "deleteConfirm";
+  /** All models must use the key typed in this form, never a saved fallback. */
+  requireExplicitApiKey?: boolean;
   /** Preserve `/model --protocol` across the Base URL / API key overlay. */
   protocol?: LlmGatewayProtocol;
+  /** Highlighted row in the protocol picker. */
+  protocolIndex?: number;
+  /** Field to restore when the user declines the delete confirmation. */
+  resumeField?: "baseUrl" | "apiKey";
+  /**
+   * Post-commit action for workflows that need a dedicated role model before
+   * they can continue (currently `/specdev`).
+   */
+  onComplete?: { kind: "specdev-coder" } | { kind: "specdev-coder-clarification" };
   error?: string;
 };
 
@@ -22,6 +34,26 @@ export type ProfileSummary = ReturnType<typeof listProfiles>[number];
 export type ProfileListState = {
   profiles: ProfileSummary[];
   selectedIndex: number;
+};
+
+/** `/model` → Add custom model wizard state. */
+export type CustomModelSetupState = {
+  field: "provider" | "baseUrl" | "apiKey" | "protocol" | "modelId" | "reasoning" | "thinkingLevel" | "displayName";
+  provider: string;
+  baseUrl: string;
+  apiKey: string;
+  protocol: CustomProviderProtocol;
+  /** Optional model id. Empty means discover all models from the provider. */
+  modelId: string;
+  reasoning: boolean;
+  /** Effort levels the provider accepts when reasoning is enabled (ascending). */
+  reasoningLevels: Array<"minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra">;
+  thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  /** Optional friendly name for the provider; empty keeps the provider id. */
+  displayName: string;
+  /** Highlighted row of the current choice field's picker (protocol, reasoning, thinking level). */
+  choiceIndex: number;
+  error?: string;
 };
 
 /**

@@ -8,6 +8,7 @@ import {
   createAgentHistory,
   restoreAgentHistory,
   MaxTurnsExceededError,
+  RunStoppedError,
   runAgentLoop,
   runAgentTurn,
   buildSystemPrompt,
@@ -133,6 +134,54 @@ describe("runAgentLoop", () => {
     assert.equal(runtimeRef.globalBudgetState?.used, 5);
   });
 
+  it("charges assistant usage to a cross-process token ledger", async () => {
+    let used = 3;
+    const runtimeRef: import("../src/loop.ts").AgentRuntimeRef = {
+      globalBudgetState: {
+        used,
+        limit: 20,
+        tokenLedger: {
+          readTokens: async () => used,
+          consumeTokens: async (delta) => (used += delta),
+        },
+      },
+    };
+    await runAgentLoop("shared budget usage", {
+      llm: dummyLlm,
+      tools: [],
+      globalTokenBudget: 20,
+      runtimeRef,
+      chat: async () => ({
+        role: "assistant",
+        content: "done",
+        usage: { promptTokens: 4, inputTokens: 4, completionTokens: 1, totalTokens: 5 },
+      } as import("../src/types.ts").AssistantMessage & { usage: { promptTokens: number; inputTokens: number; completionTokens: number; totalTokens: number } }),
+    });
+    assert.equal(used, 8);
+    assert.equal(runtimeRef.globalBudgetState?.used, 8);
+  });
+
+  it("injects messages sent to a running task before its next model turn", async () => {
+    let pollCount = 0;
+    let sawFollowUp = false;
+    const messages = await runAgentLoop("initial task", {
+      llm: dummyLlm,
+      tools: [],
+      getPendingUserMessages: async () => {
+        pollCount += 1;
+        return pollCount === 2 ? ["also inspect the edge case"] : [];
+      },
+      chat: async (_config, conversation) => {
+        sawFollowUp = conversation.some((message) => message.role === "user" && message.content === "also inspect the edge case");
+        return { role: "assistant", content: sawFollowUp ? "included the edge case" : "initial result" };
+      },
+    });
+
+    assert.equal(sawFollowUp, true);
+    assert.equal(messages.at(-1)?.role, "assistant");
+    assert.equal(messages.at(-1)?.content, "included the edge case");
+  });
+
   it("retries a transient network failure before failing the turn", async () => {
     let calls = 0;
     const events: import("../src/loop.ts").LoopEvent[] = [];
@@ -239,6 +288,7 @@ describe("runAgentLoop", () => {
           parameters: { type: "object" },
           execute: async () => ({ content: "written" }),
         }],
+        permissionMode: "bypass",
         autoValidate: true,
         validationWorkspace: root,
         chat: async () => {
@@ -255,6 +305,77 @@ describe("runAgentLoop", () => {
       if (validationAssistant?.role === "assistant" && validationTool?.role === "tool") {
         assert.equal(validationTool.toolCallId, validationAssistant.toolCalls?.[0]?.id);
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("skips automatic validation when runtime policy does not allow the tool", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-auto-validation-denied-"));
+    try {
+      await writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }), "utf8");
+      let calls = 0;
+      const messages = await runAgentLoop("write", {
+        llm: dummyLlm,
+        tools: [{
+          name: "write",
+          description: "write",
+          parameters: { type: "object" },
+          execute: async () => ({ content: "written" }),
+        }],
+        permissionMode: "bypass",
+        autoValidate: true,
+        validationWorkspace: root,
+        runtimeContext: { allowedTools: ["write"] },
+        chat: async () => {
+          calls += 1;
+          return calls === 1
+            ? { role: "assistant", content: "", toolCalls: [{ id: "write_1", name: "write", arguments: {} }] }
+            : { role: "assistant", content: "done" };
+        },
+      });
+      // The call/result pair must still exist so the transcript stays valid,
+      // but the result reports that policy skipped validation.
+      const validationTool = messages.find((message) => message.role === "tool" && message.name === "validate_workspace");
+      assert.ok(validationTool && validationTool.role === "tool");
+      assert.equal(validationTool.isError, true);
+      assert.match(String(validationTool.content), /not allowed by the active runtime policy/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("skips automatic validation when required sandbox isolation is unavailable", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-auto-validation-sandbox-"));
+    try {
+      await writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }), "utf8");
+      let calls = 0;
+      const messages = await runAgentLoop("write", {
+        llm: dummyLlm,
+        tools: [{
+          name: "write",
+          description: "write",
+          parameters: { type: "object" },
+          // Declared as non-writing on purpose: this test isolates the gate on
+          // the *validation* step, so the write call itself must clear the
+          // sandbox check before auto-validation is attempted.
+          capabilities: { writeWorkspace: false },
+          execute: async () => ({ content: "written" }),
+        }],
+        autoValidate: true,
+        validationWorkspace: root,
+        runtimeContext: { sandboxMode: "required", sandboxIsolation: "none" },
+        chat: async () => {
+          calls += 1;
+          return calls === 1
+            ? { role: "assistant", content: "", toolCalls: [{ id: "write_1", name: "write", arguments: {} }] }
+            : { role: "assistant", content: "done" };
+        },
+      });
+      const validationTool = messages.find((message) => message.role === "tool" && message.name === "validate_workspace");
+      assert.ok(validationTool && validationTool.role === "tool");
+      assert.equal(validationTool.isError, true);
+      assert.match(String(validationTool.content), /Sandbox policy|secure isolation/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -315,6 +436,30 @@ describe("runAgentLoop", () => {
     assert.match(contentAsString(toolMsg.content), /Missing required argument: path/);
   });
 
+  it("continues past 80 turns until the model completes when no cap is configured", async () => {
+    const tools: Tool[] = [createReadTool(process.cwd()) as Tool];
+    let calls = 0;
+    const messages = await runAgentLoop("continue until done", {
+      llm: dummyLlm,
+      tools,
+      chat: async () => {
+        calls += 1;
+        if (calls <= 81) {
+          return {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: `read_${calls}`, name: "read", arguments: { path: "package.json" } }],
+          };
+        }
+        return { role: "assistant", content: "finished" };
+      },
+    });
+
+    assert.equal(calls, 82);
+    assert.equal(messages.filter((message) => message.role === "tool").length, 81);
+    assert.equal(messages.at(-1)?.role, "assistant");
+  });
+
   it("exceeding maxTurns preserves partial history in a typed stop error", async () => {
     const tools = createDefaultTools(process.cwd());
     const chat = createInfiniteToolFauxChat();
@@ -323,17 +468,64 @@ describe("runAgentLoop", () => {
     await assert.rejects(
       () => runAgentLoop("loop forever", { llm: dummyLlm, tools, chat, maxTurns: 2, onEvent: (event) => events.push(event) }),
       (error: unknown) => {
-        assert.ok(error instanceof MaxTurnsExceededError);
-        assert.equal(error.maxTurns, 2);
+        assert.ok(error instanceof RunStoppedError);
+        assert.equal(error.stopReason, "safety_cap_reached");
         assert.equal(error.messages.filter((message) => message.role === "tool").length, 2);
         return true;
       },
     );
-    assert.ok(events.some((event) => event.type === "max_turns" && event.maxTurns === 2));
+    assert.ok(events.some((event) => event.type === "run_stopped" && event.stopReason === "safety_cap_reached"));
+    assert.equal(events.some((event) => event.type === "max_turns"), false);
   });
 });
 
 describe("runAgentTurn", () => {
+  it("attributes a generated plan to the runtime session, not a shared placeholder", async () => {
+    const sessionId = `plan-owner-${Date.now()}`;
+    const events: import("../src/plan/types.ts").PlanActEvent[] = [];
+
+    await runAgentTurn(createAgentHistory(), "plan it", {
+      llm: dummyLlm,
+      tools: [],
+      sessionPhase: "planning",
+      runtimeContext: { sessionId },
+      onPlanEvent: (event) => events.push(event),
+      chat: async () => ({
+        role: "assistant",
+        content: [
+          "```json",
+          JSON.stringify({
+            summary: "Do the thing",
+            steps: [{ id: "step_1", order: 1, description: "read the file", tool: "read", arguments: {} }],
+          }),
+          "```",
+        ].join("\n"),
+      }),
+    });
+
+    const started = events.find((event) => event.type === "planning_started");
+    assert.ok(started && started.type === "planning_started");
+    assert.equal(started.sessionId, sessionId);
+
+    const generated = events.find((event) => event.type === "plan_generated");
+    assert.ok(generated && generated.type === "plan_generated");
+    assert.equal(generated.plan.sessionId, sessionId);
+  });
+
+  it("does not report planning started when resuming another plan phase", async () => {
+    const events: import("../src/plan/types.ts").PlanActEvent[] = [];
+
+    await runAgentTurn(createAgentHistory(), "continue", {
+      llm: dummyLlm,
+      tools: [],
+      sessionPhase: "review",
+      onPlanEvent: (event) => events.push(event),
+      chat: async () => ({ role: "assistant", content: "ok" }),
+    });
+
+    assert.deepEqual(events, []);
+  });
+
   it("applies a leading thinking command before the first model call and cleans the prompt", async () => {
     let capturedConfig: typeof dummyLlm | undefined;
     let capturedMessages: import("../src/types.ts").AgentMessage[] | undefined;
@@ -1005,7 +1197,10 @@ describe("runAgentTurn", () => {
     assert.ok(!prompt.includes("manual mode"));
     assert.ok(!prompt.includes("auto mode"));
     assert.ok(prompt.includes("CANNOT write"));
-    assert.ok(prompt.includes("requires a different permission mode"));
+    // The mode-request tool is client-gated: a headless prompt must not name a
+    // tool it cannot call (see test/prompt-mode-request.test.ts).
+    assert.ok(!prompt.includes("request_permission_mode"));
+    assert.ok(prompt.includes("tell the user which mode to switch to"));
     for (const mode of ["plan", "bypass"] as const) {
       assert.ok(buildSystemPrompt(mode).includes(`mode=${mode}`));
     }
@@ -1224,6 +1419,11 @@ describe("LlmTimeoutError in loop", () => {
             `expected LlmTimeoutError but got ${(err as Error)?.constructor?.name ?? String(err)}`,
           );
           assert.ok(!(err instanceof MaxTurnsExceededError), "must not throw MaxTurnsExceededError");
+          assert.equal(
+            (err as LlmTimeoutError).messages?.filter((message) => message.role === "assistant").length,
+            1,
+            "partial assistant message must be added to history once",
+          );
           return true;
         },
       );
@@ -1231,6 +1431,11 @@ describe("LlmTimeoutError in loop", () => {
       assert.equal(calls, 1, "partial answer timeouts must not be automatically replayed");
       assert.ok(events.some((e) => e.type === "assistant_delta" && e.kind === "answer"), "should have emitted answer delta");
       assert.ok(events.some((e) => e.type === "assistant"), "should have emitted partial assistant message");
+      const assistantMessages = (events.find((event) => event.type === "assistant") as
+        | { type: "assistant"; message: { role: "assistant"; content: string } }
+        | undefined)?.message;
+      assert.ok(assistantMessages, "partial assistant event is missing");
+      assert.equal(assistantMessages.content, "par");
     } finally {
       globalThis.fetch = originalFetch;
     }

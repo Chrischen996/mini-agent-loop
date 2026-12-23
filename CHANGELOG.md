@@ -5,7 +5,225 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - 2026-08-20
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- Model setup now offers an API protocol picker for every model setup flow
+  (model default, Chat Completions, Responses, or Anthropic Messages), and
+  relay configuration accepts `openai-responses` alongside the existing
+  protocols.
+- Goal completion verification: goals can record completion criteria, the new
+  `verify_goal` tool records evidence for each criterion, and `update_goal`
+  refuses model-initiated completion until every criterion passes.
+- Add custom model wizard: a new optional **display name** step after the
+  thinking level (empty keeps the provider id), persisted on the
+  `CustomProviderProfile` and used for the auto-saved profile. The success
+  notice now names the display name, lists the discovered models, and points
+  to **/effort** / `Ctrl+R` (off + the enabled levels) for reasoning models.
+  The status bar and header use the entered friendly name while the picker
+  keeps the canonical `provider/model` reference for selection and lookup.
+  The reasoning step explains the `no` / `yes` / `all` / custom-list choices
+  (e.g. `low,high,xhigh`), so the thinking levels a user enables are the ones
+  the post-save Effort picker offers.
+- TUI model identity is now the qualified `provider/model` reference in the
+  status bar, header, model picker current marker, and `/context` lookup
+  (previously the bare model id, which never matched the picker's
+  `provider/id` keys). All `MODEL_CHANGED` dispatch sites and the initial
+  session state now carry the qualified reference.
+- Long-session TUI responsiveness fixes:
+  - Opt-in worker-thread turn isolation (`MINI_AGENT_TUI_LOOP_WORKER=1`):
+    the agent loop and provider streaming run off the Ink thread, while tools
+    are executed back on the main thread through the existing permission turn
+    (`tool_execute` RPC). Turns needing goals, vision preprocessors,
+    auto-checkpoint, dynamic API-key resolvers, or broker/audit-only features
+    fall back to the in-process loop.
+  - One shared wall clock (`src/tui/tui-clock.ts`) drives every animated
+    surface at its own cadence. The spinner row, todo panel, and goal status
+    used to own separate `setInterval` timers, so each tick could reconcile a
+    different subtree and a blocked event loop made all of them fire at once.
+  - Appending to the transcript now reuses the cached physical-row prefix
+    instead of re-projecting every message. On a 2,000-message session this
+    drops a viewport build from ~145ms to ~0.05ms, which is the difference
+    between a smooth tail and a visibly stalling frame.
+  - The incremental renderer honors terminal backpressure: when
+    `stream.write()` returns `false`, intermediate frames are coalesced and
+    only the newest frame repaints on `drain` instead of queueing without
+    bound behind a slow terminal. Static transcript bursts use an ordered,
+    byte-bounded queue; overflow flushes the oldest burst to the stream in
+    order rather than dropping transcript content.
+  - Terminal resize events are trailing-debounced (120ms), so dragging the
+    window no longer re-projects the whole transcript on every intermediate
+    width.
+  - Each message keeps up to two physical-row variants, so switching back
+    to a previous width/thinking mode (the common A→B→A resize or toggle)
+    reuses the warm projection instead of reflowing the transcript again.
+  - `/search` reuses the App's physical-row cache instead of building a cold
+    `MessageHeightCache`, and the activity row finds running tools from the
+    bounded overlay map so restored or parallel turns still name what is
+    running.
+  - The 1 Hz goal status text is computed inside the status bar leaf instead
+    of the session hook, so a long-running goal no longer re-renders the whole
+    session tree once per second.
+  - Checkpoint persistence is throttled to at most one full snapshot per
+    second during a turn (the turn-final save still flushes immediately), so
+    a tool-heavy turn no longer writes a 4MB transcript at every step.
+  - Append-only session updates now write a `session_delta` (new messages plus
+    metadata) instead of repeating the full transcript. The first write,
+    history rewrites, and writes after another process changes the log still
+    use a self-contained snapshot; compaction folds deltas into one snapshot.
+  - Event-loop lag is sampled and reported alongside render stats
+    (`MINI_AGENT_EVENT_LOOP_LAG_MS`, `MINI_AGENT_RENDER_STATS=1`), so the
+    stall that precedes "window not responding" is measurable. Stalls above
+    the threshold are also written (rate-limited) to
+    `logs/tui-event-loop.log`, which survives a force-kill.
+  - Sandboxed and directly-spawned command output is capped on a UTF-8
+    boundary, so a byte-limited cap can no longer split a multi-byte
+    character into a replacement glyph. Stdout and stderr keep separate
+    budgets, so a stdout flood cannot starve the stderr error text, and each
+    stream keeps both its head and tail with an explicit omission marker.
+  - The incremental renderer has an explicit `dispose()`, called before the
+    terminal restore, so a late `drain` or resize can no longer repaint the
+    TUI over the shell.
+- `/specdev` clarification now uses interactive answer cards: the planning
+  model asks one `ask_user` question at a time with 2-5 choices, marks its
+  suggestions as `★ Recommended` (pre-focused, Enter accepts), and keeps the
+  `Other (type your own answer)` row for custom input. The spec capture stays
+  alive across question turns, so the answer continues the same clarification
+  and the eventual spec is saved without retyping the requirement.
+- Uniform `@path` reference expansion at every user-typed prompt boundary
+  (Claude Code `@file`/`@folder` / Gemini CLI at-mention convention). New
+  `src/at-refs.ts` shared expander: files are inlined as `[File: …]` blocks,
+  directories are listed as `[Directory: …]` entries, unreadable or
+  workspace-escaping references stay literal so the `read` tool remains the
+  fallback, and expansion is idempotent. Wired into the one-shot CLI prompt
+  (including detached goal/subagent workers), TUI mid-turn steering
+  (`/now`, Ctrl+Enter), the `/bg` task text, goal objectives (`/goal`,
+  `--goal`), and the server message API; the TUI composer tokenizer was
+  unified onto the same parser.
+- Persistent thread goals (Codex-style), opt-in via `MINI_AGENT_GOALS=1`
+  across CLI, TUI, and Web server:
+  - One goal per session: objective, status (`active`, `paused`, `blocked`,
+    `usage_limited`, `budget_limited`, `complete`), optional token budget,
+    and accumulated token/time usage, persisted under
+    `AGENT_DATA_DIR/goals/<session-id>.json`.
+  - Model tools `get_goal`, `create_goal`, `update_goal`; the model may only
+    move a goal to `complete`, `blocked`, or (at the user's explicit
+    request) `paused`.
+  - Automatic goal continuations: while the goal stays active the loop
+    re-enters with bounded continuation turns and injects continuation
+    steering (objective, budgets, completion and blocked audits). Objectives
+    are always treated as untrusted user data.
+  - Budget accounting: token usage is charged per assistant response; a
+    budgeted goal flips to `budget_limited` at the budget and receives a
+    wrap-up steering message instead of new substantive work.
+  - TUI: `/goal` inspect/create/edit and `clear` / `pause` / `resume` /
+    `complete` actions, a compact goal segment on the status bar, and
+    `goal_updated` loop events streamed to the UI.
+  - HTTP: `GET/PUT/DELETE /api/sessions/:id/goal` and a `goals` capability
+    flag on `/api/config`; `goal_updated` events stream in NDJSON.
+  - CLI: `--goal <objective> [--goal-token-budget N]`, `--goal clear`,
+    `--goal pause|resume|complete`, and `--goal-status`.
+- Requirement spec loop (`/specdev [<requirement>]`) across the TUI, built on
+  the saved-plan store and `src/requirement/` pure helpers:
+  - `/specdev <requirement>` runs a plan-mode clarification turn whose capture
+    is tagged `kind: "spec"`; a turn that only asks clarifying questions (no
+    `## 验收标准` section) saves nothing and says what a spec still needs.
+  - Bare `/specdev` always asks which coder subagent model to use before any
+    spec or approval check, with options
+    for saved profiles, a newly configured model, the already bound coder, or
+    cancellation. It executes only after approval and refuses to run without a
+    coder model — the executor never falls back to the planning model.
+    `/specdev-model <provider/model> [base-url] [api-key]` collects the Base
+    URL, API key and thinking level in the TUI, binds the result to the `coder`
+    role without switching the planning model, and resumes the confirmed run.
+    Coder rounds run under
+    `bypass`, read-only reviewer rounds under `plan`, and the previous
+    permission mode is restored in a `finally` on every exit path.
+  - Default `maxRounds = 2`; a failing round retries with only the unmet
+    criteria and a gap continuation never starts a round beyond that budget.
+    The per-criterion PASS/FAIL verdict (with reviewer evidence) is appended to
+    the main session history as a model-visible event; gap reports list only
+    failing criteria, unparseable or incomplete verdicts count as failing, and
+    cancelled runs retain no stale verdict.
+  - Progress is persisted on the plan document (`requirement.phase`: running,
+    done, gap-report, cancelled, needs-coder-model) and shown by `/plan-show`;
+    bare `/specdev` resumes from a gap report with one coder round against only
+    the unmet criteria plus one read-only review. A missing coder model records
+    `needs-coder-model` without destroying the gap-report continuation.
+
+### Fixed
+
+- Plan-mode shell policy now rejects write and execute options on safe-listed
+  utilities and Git commands (`sort`, `uniq`, `file`, `diff`, `rg`, `git
+  branch`, `git tag`, and `git diff`), including clustered short options,
+  abbreviated long options, and operands after `--`.
+- Background goal workers re-arm steering when they resume without rewriting
+  the persisted completion criteria, verification report, usage, or task
+  links.
+- MCP-backed web search reuses the entry point's connected MCP runtime and
+  authorization gate instead of creating a separate connection, and skill
+  entry and permission-boundary checks were hardened.
+- TUI activity row: `validate_workspace` now completes like every other tool.
+  Its dedicated status wording previously returned before updating the tool
+  record, so the card stayed `running`, `activeToolId` was never cleared, and
+  the row kept showing `Running validate_workspace…` with an ever-growing
+  elapsed time (for example `102m 55s`) after validation had finished.
+- `/specdev` clarification now guarantees the card contract even when the
+  planning model ignores the prompt: the card heading and recommended option
+  are normalized for spec questions, and one prose clarification response is
+  re-prompted once to emit the same question through `ask_user` instead of
+  falling back to a plain numbered list.
+- TUI supervisor: the packaged bin (`dist/tui-supervisor.js`) resolved its
+  child entry with `dir.includes("/dist/")`, which never matches a directory
+  that *is* `.../dist`. Every `mini-agent-loop` launch therefore spawned the
+  non-existent `dist/ink-main.tsx` (MODULE_NOT_FOUND) and, when it did start,
+  forced the tsx loader onto an already-bundled entry. Entry resolution is now
+  extension-based (`needsTsxLoader`), so the bundle starts directly.
+
+### Performance
+
+- TUI long sessions: checkpoints no longer re-read and `JSON.parse` the whole
+  append-only `events.jsonl` (which holds up to 20 full transcript snapshots)
+  just to learn the session's `createdAt`/workspace. A size+mtime fingerprint
+  cache answers the write path instead, so checkpoint cost no longer grows
+  quadratically with conversation length. Snapshot byte-trimming also reuses
+  cached per-message sizes instead of re-stringifying the full history on
+  every pass.
+- Sandboxed commands (`bash` under the node/docker runner) cap captured
+  stdout/stderr at 100 KiB and report truncation, so a long build that streams
+  logs cannot grow the TUI heap until the terminal front end stops responding.
+- TUI long sessions: the 240 ms activity-row refresh no longer falls back to
+  scanning the entire transcript when the indexed `toolById` map is present,
+  and state pruning uses an O(1) fast path instead of rebuilding every
+  tool/subagent index on each message event. The goal status ticker now
+  updates only when its rendered elapsed text changes, so a goal running for
+  minutes no longer re-renders the session every second.
+- TUI startup: the cursor probe (DSR `CSI 6 n`) is now issued from
+  `early-cursor-probe.ts`, evaluated before the rest of the UI module graph, so
+  its wait overlaps module loading, MCP handshake and the other startup tasks
+  instead of adding to the first-frame path. On terminals that never answer
+  DSR, `npm run tui` reaches its first frame in ~1.22 s instead of ~1.46 s.
+  The wait is tunable with `MINI_AGENT_CURSOR_PROBE_MS` (`0` disables it).
+- TUI (document layout, the default): streaming assistant projection is now
+  incremental. Each 80 ms delta flush projects only the newly settled lines
+  plus the growing tail; the settled prefix is cached per width/thinking mode
+  via `MessageHeightCache.getStreamingAssistantRows`. A 15.7k-char
+  code-heavy response drops from ~1.06 ms to ~0.05 ms of projection work
+  per flush (~20x) — see `scripts/bench-streaming-projection.ts`.
+- `highlightCodeLine` is a linear single-pass scan (the previous version
+  took `line.slice(i)` per character and ran token regexes against that
+  suffix — O(line²)). Token boundaries are unchanged.
+- `parseMarkdownLines` no longer treats the trailing split artifact of a
+  source ending in `"\n"` as a line (a spurious empty `▌` code row
+  appeared at the end of streaming messages while a fence was open).
+- Terminal width caches evict their oldest half on overflow instead of
+  clearing wholesale, removing periodic re-measure hitches in long sessions.
+- TUI startup: MCP runtime, sandbox spawn, bg-task suite and
+  system-prompt load now run in parallel instead of serializing on the
+  first-frame path.
+
+## [0.2.3] - 2026-09-28
 
 ### Changed
 

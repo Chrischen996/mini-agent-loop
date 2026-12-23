@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 import { platform } from "node:os";
-import { isPathInsideCwd } from "../workspace.ts";
-import { resolve } from "node:path";
-import type { SandboxRunner, SandboxExecOptions, SandboxResult } from "./types.ts";
+import { SANDBOX_MAX_OUTPUT_BYTES, type SandboxRunner, type SandboxExecOptions, type SandboxResult } from "./types.ts";
 import { terminateProcessTree } from "../process-tree.ts";
+import { createBoundedOutput } from "../bounded-output.ts";
 
 const INHERITED_ENVIRONMENT = new Set([
   "PATH",
@@ -64,8 +63,8 @@ export class NodeSandboxRunner implements SandboxRunner {
         detached: platform() !== "win32",
       });
 
-      let stdout = "";
-      let stderr = "";
+      const stdoutCapture = createBoundedOutput(SANDBOX_MAX_OUTPUT_BYTES);
+      const stderrCapture = createBoundedOutput(SANDBOX_MAX_OUTPUT_BYTES);
       let timedOut = false;
       let timeoutHandle: NodeJS.Timeout | undefined;
       let forceKillHandle: NodeJS.Timeout | undefined;
@@ -102,13 +101,16 @@ export class NodeSandboxRunner implements SandboxRunner {
         }
       };
 
-      proc.stdout?.on("data", (chunk) => {
-        stdout += chunk.toString();
-      });
+      // A long-running command can stream unbounded output. Keeping only the
+      // first N bytes (and reporting truncation) prevents the TUI process from
+      // growing until the event loop stalls or the app is killed.
+      const collect = (chunk: Buffer, stream: "stdout" | "stderr"): void => {
+        if (stream === "stdout") stdoutCapture.push(chunk);
+        else stderrCapture.push(chunk);
+      };
 
-      proc.stderr?.on("data", (chunk) => {
-        stderr += chunk.toString();
-      });
+      proc.stdout?.on("data", (chunk) => collect(chunk, "stdout"));
+      proc.stderr?.on("data", (chunk) => collect(chunk, "stderr"));
 
       if (stdin) {
         proc.stdin?.write(stdin);
@@ -130,11 +132,12 @@ export class NodeSandboxRunner implements SandboxRunner {
           return;
         }
         resolve({
-          stdout,
-          stderr,
           exitCode: exitCode ?? -1,
           timedOut,
           signal: signal ?? undefined,
+          stdout: stdoutCapture.text(),
+          stderr: stderrCapture.text(),
+          ...(stdoutCapture.truncated || stderrCapture.truncated ? { truncated: true } : {}),
         });
       });
 

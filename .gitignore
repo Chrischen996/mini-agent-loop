@@ -3,9 +3,20 @@ node_modules/
 dist/
 *.log
 .env
+# Environment backups/variants (`.env.bak-*`, `.env.local`, ...) carry real
+# provider keys; only the canonical `.env` above was covered before.
+.env.*
+!.env.example
 .DS_Store
 .history/
+.subagent-tasks/
 coverage/
 *.tgz
 package-lock.json
 yarn.lock
+
+# Background-task runtime store (logs, pids, task state)
+.bg-tasks/
+
+# Before/after benchmark baseline (git archive of HEAD)
+.bench-head/

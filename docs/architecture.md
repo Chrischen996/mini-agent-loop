@@ -46,8 +46,37 @@ Loop invariants:
 2. A tool failure is a *message* (`isError`), not a loop crash.
 3. Every tool call receives a tool result before the next LLM call.
 4. The loop stops when the assistant emits zero tool calls.
-5. `maxTurns` hard-stops runaway loops with a typed `MaxTurnsExceededError`
-   carrying the partial history.
+5. Runs finish when the assistant returns no tool calls, the caller cancels, or
+   a policy emits a typed `RunStoppedError` carrying partial history, the stop
+   reason and usage. There is no default 80-turn stop; `maxTurns` is an optional
+   compatibility safety cap.
+
+## Web policy and checkpoints
+
+`src/server/run-policy.ts` resolves defaults, environment variables and
+`AgentServerOptions.runPolicy`, and validates Continue budget requests.
+`src/server/turn-runner.ts` drives policy execution and serializes checkpoints.
+The core checks configured token, time, tool, write and compaction budgets plus
+stalled actions. The emergency iteration cap is an optional safety fallback
+configured by entrypoints that need one. Explicit `maxTurns` remains a
+compatibility safety cap when no policy cap is supplied.
+The Ink TUI resolves a policy by default using `MINI_AGENT_TUI_*` limits and
+pauses at policy boundaries. `/continue` starts a new allocation from the saved
+history without appending a synthetic user message. Setting
+`MINI_AGENT_MAX_TURNS` (or passing `maxTurns`) opts callers into a compatibility
+safety cap.
+
+Policy pauses checkpoint their actual reason before emitting a single
+`run_stopped` event. They bypass the error checkpoint handler, so ordinary
+budget exhaustion never produces a transient `failed/model_error` state.
+Successful completion is also held until persistence succeeds.
+
+`WebRunState` persists allocation usage, cumulative session usage, selected
+policy, checkpoint revision and a digest of the latest action. Continue defaults
+to a new allocation; remaining mode restores the saved policy and charged usage,
+excluding downtime. Frontend pause rendering uses the same formatter for live
+NDJSON events and reloaded sessions. See [Web policy and API events](web-run-policy.md)
+for request validation, stop reasons and counter semantics.
 
 ## Directory map
 
@@ -66,8 +95,11 @@ Loop invariants:
 | `src/skills/` | Skill discovery, progressive loading, activation |
 | `src/mcp/` | MCP client, config, tool adapter, approval gate |
 | `src/subagent/` | Subagent tool, profiles, auto-delegation, cost accounting |
-| `src/plan-act/` | In-memory plan lifecycle and phase state machine |
-| `src/plan/` | On-disk plan-document kernel (create/approve/archive/history) |
+| `src/triggers/` | Trigger subsystem: cron/interval/file-watch/webhook definitions, `TriggerManager`, model-facing `trigger_*` tools (opt-in via `MINI_AGENT_TRIGGERS=1`) |
+| `src/communication/` | `ask_user` tool and question channel: result validation, answer prompt, key mapping |
+| `src/plan/` | Plan kernel: in-memory plan lifecycle, phase state machine, LLM plan parser, and on-disk document workflow (create/approve/archive/history) |
+| `src/requirement/` | Requirement-spec helpers: acceptance-criteria parsing, coder→review round loop, verdict decisions (pure logic; TUI wiring in `src/tui/requirement-commands.ts`) |
+| `src/goal/` | Persistent thread goal: state store, manager, model tools, steering, runtime controller |
 | `src/orchestration/` | Background jobs, pause gate, session gate, memory store |
 | `src/session-*.ts` | Session persistence, history sanitization, workspace scoping |
 | `src/sandbox/` | Docker/Podman/Node sandbox runners and detection |
@@ -95,11 +127,15 @@ can be read and changed in isolation.
 | `plan-document.ts` | `/api/sessions/:id/plan*` |
 | `skills.ts` | `/api/sessions/:id/skills` |
 | `files.ts` | `/api/sessions/:id/files/:fileId` |
+| `background-tasks.ts` | `/api/background-tasks*` (list, get, create, logs, input, kill, wait) |
+| `model-providers.ts` | `/api/model-providers*` (CRUD, discover) |
+| `sessions.ts` | `/api/sessions*` (list, create, get, delete, fork, rewind, tree, import), `/api/foreign-sessions`, `/api/sessions/:id/goal` |
+| `triggers.ts` | `/api/triggers*` (list, create, pause, delete, fire) |
 
-Still owned by `src/server.ts`: `/api/config`, session CRUD (list, create, fork,
-rewind, tree, delete), per-session model switching, and the streaming
-`POST /api/sessions/:id/messages` turn endpoint, which is tightly coupled to
-session mutation and abort handling.
+Still owned by `src/server.ts`: `/api/config`, the plan run endpoints
+(`POST /api/sessions/:id/plan/{generate,execute,retry}`), and the streaming
+`POST /api/sessions/:id/messages` and `/api/sessions/:id/continue` endpoints,
+which are tightly coupled to session mutation and abort handling.
 
 ## Generated artifacts
 

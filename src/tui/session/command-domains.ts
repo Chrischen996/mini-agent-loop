@@ -1,0 +1,635 @@
+// Domain-grouped handlers for the slash-command cascade.
+//
+// Split out of `runCommandCascade` (command-cascade.ts), whose single 500-line
+// `if` chain interleaved five command families. The original sequential order
+// is preserved by the dispatcher in command-cascade.ts; each handler here
+// returns `HANDLED`/a result when it consumed the input, or `undefined` to
+// fall through to the next family — byte-for-byte the same early-return
+// semantics as the inline chain it came from.
+//
+// Behavior is locked by test/tui-command-cascade.test.ts (27 assertions over
+// dispatches, input mutations, refs, and callback calls), added before this
+// split was written.
+
+import { randomUUID } from "node:crypto";
+import { resolveToolProvider } from "../../tools/types.ts";
+import { initAgentMd } from "../../init-agent-md.ts";
+import { applySkillCommand } from "../../skills/index.ts";
+import { GitWorkflow } from "../../git/workflow.ts";
+import { formatMcpStatusDetails } from "../../mcp/status.ts";
+import type { CommandCascadeContext, CascadeResult } from "./command-cascade.ts";
+import type { PlanOverrideResult } from "../plan-commands.ts";
+import { serializeTuiModelConfig } from "../model-isolation.ts";
+import { bgTaskStatusGlyph } from "../bg-task-status-color.ts";
+import { parseBackgroundTaskCommand, parseBackgroundSubagentCommand, parseSlashCommand, parseUnknownSlashCommand } from "../slash-commands.ts";
+import { parseInitCommand } from "../init-command.ts";
+import { parseTodoCommand, todoViewModeForCommand } from "../todo-commands.ts";
+import { parseCopyCommand } from "../copy-text.ts";
+import {
+  isBareTranscriptSearchCommand,
+  parseTranscriptSearchCommand,
+  planTranscriptSearch,
+  TRANSCRIPT_SEARCH_NOTICE_TITLE,
+} from "../transcript-search.ts";
+import { loadImageAttachment } from "../image-attachments.ts";
+import { expandKnownPromptCommand, loadPromptCommandsForCwd, promptCommandDefs } from "../prompt-commands.ts";
+import { parseForeignResumeCommand, parseResumeCommand } from "../session-serialization.ts";
+import { createTuiAgentHistory } from "../system-prompt.ts";
+import { KNOWN_SLASH_COMMAND_NAMES } from "../slash-commands.ts";
+import { SLASH_COMMANDS } from "../components/FileAutocomplete.tsx";
+import { expandAtRefsText } from "../../at-refs.ts";
+import { handlePlanAndModelCommands } from "./plan-model-commands.ts";
+import {
+  rejectSessionSwitchWhileForegroundCommandRuns,
+  runSessionSwitchWhileForegroundIdle,
+} from "./session-switch-guard.ts";
+export { handlePlanAndModelCommands } from "./plan-model-commands.ts";
+export type { PlanModelOutcome } from "./plan-model-commands.ts";
+
+/** Re-exported so command-cascade.ts keeps its existing public surface. */
+export { HANDLED } from "./command-cascade.ts";
+
+type CascadeHandler = (
+  ctx: CommandCascadeContext,
+  trimmed: string,
+) => Promise<CascadeResult | undefined>;
+
+/**
+ * `/bg` task text is user-typed: expand @file/@folder references with the
+ * same shared core expander as every other prompt boundary, so a
+ * `/bg investigate @src/foo` starts with the content inline.
+ */
+async function expandCommandAtRefs(text: string, ctx: CommandCascadeContext): Promise<string> {
+  return expandAtRefsText(text, ctx.cwd);
+}
+
+/**
+ * Session lifecycle: foreign-transcript import, CLI resume, and the session
+ * list overlay trigger. First in the cascade — resume commands must win over
+ * any later family.
+ */
+export const handleSessionCommands: CascadeHandler = async (ctx, trimmed) => {
+  const { setInput, importForeign, resumeSession } = ctx;
+
+  const foreignResume = parseForeignResumeCommand(trimmed);
+  if (foreignResume) {
+    setInput("");
+    if (!foreignResume.reference) {
+      await importForeign(foreignResume.source, foreignResume.reference);
+      return { handled: true };
+    }
+    await runSessionSwitchWhileForegroundIdle(
+      ctx.foregroundCommandRunningRef,
+      ctx.dispatch,
+      setInput,
+      () => importForeign(foreignResume.source, foreignResume.reference),
+    );
+    return { handled: true };
+  }
+  const resumeCommand = parseResumeCommand(trimmed);
+  if (resumeCommand) {
+    setInput("");
+    if (resumeCommand.prefix) {
+      await runSessionSwitchWhileForegroundIdle(
+        ctx.foregroundCommandRunningRef,
+        ctx.dispatch,
+        setInput,
+        () => resumeSession(resumeCommand.prefix),
+      );
+    } else {
+      setInput("/resume");
+    }
+    return { handled: true };
+  }
+  if (trimmed === "/sessions") {
+    setInput("/sessions");
+    return { handled: true };
+  }
+  return undefined;
+};
+
+/** Background tasks: sending input to a task, listing, and pane toggles. */
+export const handleBackgroundCommands: CascadeHandler = async (ctx, trimmed) => {
+  const {
+    setInput,
+    dispatch,
+    getBgManager,
+    refreshBgTaskCount,
+    setBgPanelOpen,
+    setTasksPaneOpen,
+    setAcMode,
+    launchBackgroundTask,
+  } = ctx;
+
+  // /bg <task> — run a read-only research sub-agent in the background. The
+  // result is delivered back into this session automatically by the existing
+  // completion auto-wake, so the foreground stays free the whole time.
+  const backgroundSubagent = parseBackgroundSubagentCommand(trimmed);
+  if (backgroundSubagent !== undefined) {
+    setInput("");
+    if (backgroundSubagent.task === null) {
+      dispatch({ type: "ADD_NOTICE", title: "Background task", text: "Usage: /bg <task> — run a read-only research task in the background; its result is delivered here when it finishes." });
+      return { handled: true };
+    }
+    if (!launchBackgroundTask) {
+      dispatch({ type: "ADD_NOTICE", title: "Background task", text: "Background sub-agents are unavailable in this session." });
+      return { handled: true };
+    }
+    const outcome = await launchBackgroundTask(await expandCommandAtRefs(backgroundSubagent.task, ctx));
+    if (outcome.error) {
+      dispatch({ type: "ADD_NOTICE", title: "Background task failed", text: outcome.error });
+    } else {
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Background task started",
+        text: `Running a read-only research task in the background; its result is delivered here automatically when it finishes. Track it in /tasks-pane, or stop it with subagent_kill.${outcome.taskId ? ` Task: ${outcome.taskId}.` : ""}`,
+      });
+    }
+    return { handled: true };
+  }
+
+  const backgroundTaskCommand = parseBackgroundTaskCommand(trimmed);
+  if (backgroundTaskCommand) {
+    setInput("");
+    const manager = getBgManager();
+    if (!manager) {
+      dispatch({ type: "ADD_NOTICE", title: "Background tasks", text: "Background tasks are unavailable in this session." });
+      return { handled: true };
+    }
+    try {
+      await manager.initialize();
+      const matches = (await manager.list()).filter((task) => task.taskId.startsWith(backgroundTaskCommand.reference));
+      if (matches.length !== 1) {
+        dispatch({
+          type: "ADD_NOTICE",
+          title: "Background tasks",
+          text: matches.length === 0
+            ? `No task matches ${backgroundTaskCommand.reference}.`
+            : `Task reference ${backgroundTaskCommand.reference} is ambiguous: ${matches.map((task) => task.taskId).join(", ")}`,
+        });
+        return { handled: true };
+      }
+      await manager.send(matches[0]!.taskId, { text: backgroundTaskCommand.text, enter: true });
+      dispatch({ type: "ADD_NOTICE", title: "Background task", text: `Input sent to ${matches[0]!.taskId}.` });
+    } catch (error) {
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Background task input failed",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return { handled: true };
+  }
+
+  if (trimmed === "/bg-tasks") {
+    setBgPanelOpen(true);
+    const manager = getBgManager();
+    if (!manager) {
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Background tasks",
+        text: process.env.MINI_AGENT_BG_TASKS === "0" || process.env.MINI_AGENT_BG_TASKS === "false"
+          ? "Background tasks are disabled (MINI_AGENT_BG_TASKS=0)."
+          : "Background tasks are unavailable in this session.",
+      });
+      setInput("");
+      return { handled: true };
+    }
+    try {
+      await manager.initialize();
+      const tasks = await manager.list();
+      if (tasks.length === 0) {
+        dispatch({ type: "ADD_NOTICE", title: "Background tasks", text: "No background tasks started yet." });
+      } else {
+        const lines = tasks.map((task) => {
+          const duration = task.durationMs !== undefined ? ` · ${Math.round(task.durationMs / 1000)}s` : "";
+          const exit = task.exitCode !== null && task.exitCode !== undefined ? ` · exit ${task.exitCode}` : "";
+          return `${bgTaskStatusGlyph(task.status)} ${task.status.padEnd(10)} ${task.taskId.slice(0, 8)}  ${task.name}${duration}${exit}`;
+        });
+        dispatch({
+          type: "ADD_NOTICE",
+          title: `Background tasks (${tasks.length})`,
+          text: lines.join("\n"),
+        });
+      }
+      void refreshBgTaskCount();
+    } catch (error) {
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Background tasks",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    }
+    setInput("");
+    return { handled: true };
+  }
+  // /tasks-pane opens the per-session tasks pane. /tasks remains the todo
+  // runner (/tasks run --parallel), so the pane command is separate.
+  if (trimmed === "/tasks-pane") {
+    setTasksPaneOpen(true);
+    setAcMode(null);
+    setInput("");
+    return { handled: true };
+  }
+  return undefined;
+};
+
+/** Local, model-free utilities: mcp, exit, clear, context, todos view,
+ *  images, copy, help, skills. */
+export const handleLocalCommands: CascadeHandler = async (ctx, trimmed) => {
+  const {
+    cwd,
+    state,
+    dispatch,
+    setInput,
+    termWidth,
+    feedHeight,
+    getSealedStaticCount,
+    llm,
+    historyRef,
+    activeTodosRef,
+    localRoleLlmConfigsRef,
+    pendingImagesRef,
+    skillNamesRef,
+    thinkingPolicyModeRef,
+    sessionProvenanceRef,
+    workspaceSnapshotRef,
+    planCaptureRef,
+    execCaptureRef,
+    sessionManagerRef,
+    mcpStatuses,
+    mcpTools,
+    setMcpDetails,
+    allToolsRef,
+    modelContextWindows,
+    systemPromptContext,
+    getPermissionManager,
+    getSessionManager,
+    copyResolvedText,
+    addPendingImageRef,
+    handlePasteImageRef,
+    setSkillNames,
+    setConversationId,
+    exit,
+  } = ctx;
+
+  if (trimmed === "/clear" && rejectSessionSwitchWhileForegroundCommandRuns(ctx.foregroundCommandRunningRef, dispatch, setInput)) {
+    return { handled: true };
+  }
+
+  let commandInput = trimmed;
+  if (/^\/[a-z][a-z0-9-]*(?:\s|$)/i.test(trimmed) && /@/.test(trimmed)) {
+    commandInput = await expandCommandAtRefs(trimmed, ctx);
+  }
+
+  if (/^\/mcp(?:\s+.*)?$/i.test(trimmed)) {
+    const command = parseSlashCommand(trimmed);
+    if (command?.cmd === "mcp") {
+      let text: string;
+      try {
+        const tools = command.serverId
+          ? mcpTools?.() ?? resolveToolProvider(allToolsRef.current)
+          : [];
+        text = formatMcpStatusDetails(
+          mcpStatuses?.(),
+          tools,
+          command.serverId,
+        );
+      } catch {
+        text = "Unable to read MCP status in this session.";
+      }
+      setMcpDetails({ title: command.serverId ? `MCP ${command.serverId}` : "MCP status", text });
+    } else {
+      setMcpDetails({ title: "MCP status", text: "Usage: /mcp [server]" });
+    }
+    setInput("");
+    return { handled: true };
+  }
+  if (trimmed === "/exit" || trimmed === "/quit") { exit(); return { handled: true }; }
+  if (trimmed === "/clear") {
+    historyRef.current = createTuiAgentHistory(getPermissionManager().getMode(), systemPromptContext);
+    pendingImagesRef.current = [];
+    dispatch({ type: "RESET" });
+    setInput("");
+    // Generate new conversation ID for fresh session
+    const nextSessionId = randomUUID();
+    sessionManagerRef.current?.newSession(nextSessionId);
+    localRoleLlmConfigsRef.current = {};
+    const nextLlm = ctx.llmRef.current;
+    void getSessionManager().save({
+      id: nextSessionId,
+      modelId: `${nextLlm.provider}/${nextLlm.model}`,
+      modelConfig: serializeTuiModelConfig(nextLlm),
+      thinkingLevel: nextLlm.thinkingLevel,
+      thinkingMode: thinkingPolicyModeRef.current,
+      permissionMode: getPermissionManager().getMode(),
+      cwd,
+      messages: historyRef.current,
+    }).catch((error) => dispatch({
+      type: "ADD_NOTICE",
+      title: "Session save failed",
+      text: error instanceof Error ? error.message : String(error),
+    }));
+    sessionProvenanceRef.current = {};
+    workspaceSnapshotRef.current = undefined;
+    activeTodosRef.current = undefined;
+    setConversationId(nextSessionId);
+    return { handled: true };
+  }
+  if (trimmed === "/context") {
+    const compactions = state.contextCompactions;
+    const tokenEst = state.contextTokens;
+    const ctxWindow = modelContextWindows[state.modelName] ?? llm.contextWindow ?? 128000;
+    const pct = ctxWindow > 0 ? Math.round(tokenEst / ctxWindow * 100) : 0;
+    const lines = [
+      `Context usage: ${tokenEst} / ${ctxWindow} tokens (${pct}%)`,
+      '',
+    ];
+    if (compactions.length === 0) {
+      lines.push('No compaction history (context is below the threshold)');
+    } else {
+      lines.push(`Compacted ${compactions.length} times:`);
+      for (const c of compactions.slice(-5)) {
+        lines.push(`  turn${c.turn}: ${c.before} → ${c.after} (${c.reason})`);
+      }
+    }
+    dispatch({ type: "ADD_NOTICE", title: "Context usage", text: lines.join("\n") });
+    setInput("");
+    return { handled: true };
+  }
+
+  const todoCommand = parseTodoCommand(trimmed);
+  if (todoCommand) {
+    if (todoCommand === "clear") {
+      dispatch({ type: "CLEAR_TODO_ITEMS" });
+    } else {
+      dispatch({
+        type: "SET_TODO_VIEW_MODE",
+        mode: todoViewModeForCommand(todoCommand, state.todoViewMode),
+      });
+    }
+    setInput("");
+    return { handled: true };
+  }
+
+  if (/^\/paste-image$/i.test(trimmed)) {
+    setInput("");
+    await handlePasteImageRef();
+    return { handled: true };
+  }
+
+  // /image <path> - add pending image
+  const imageMatch = trimmed.match(/^\/image\s+(.+)$/i);
+  if (imageMatch) {
+    const imagePath = imageMatch[1]!.trim();
+    if (imagePath.toLowerCase() === "clear") {
+      pendingImagesRef.current = [];
+      dispatch({ type: "CLEAR_PENDING_IMAGES" });
+      setInput("");
+      return { handled: true };
+    }
+    try {
+      addPendingImageRef(await loadImageAttachment(imagePath, cwd));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      dispatch({ type: "ATTACHMENT_ERROR", message: `Unable to attach image: ${detail}` });
+    }
+    setInput("");
+    return { handled: true };
+  }
+  const copyTarget = parseCopyCommand(trimmed);
+  if (copyTarget) {
+    setInput("");
+    await copyResolvedText(copyTarget);
+    return { handled: true };
+  }
+
+  const searchCommand = parseTranscriptSearchCommand(trimmed);
+  if (searchCommand) {
+    setInput("");
+    // Plan against the transcript this command is about to publish: the notice
+    // adds rows and may trigger the alternate layout's one-time prune, so an
+    // offset derived from the pre-notice messages lands on the wrong rows.
+    const plan = planTranscriptSearch({
+      state,
+      query: searchCommand.query,
+      width: termWidth,
+      availableHeight: feedHeight,
+      // Flow layouts keep sealed history in the terminal's scrollback; the
+      // offset math below only describes the dynamic frame.
+      historyStartIndex: getSealedStaticCount(),
+      thinkingMode: state.thinkingMode,
+      expandedThinking: state.expandedThinking,
+      streamingText: state.streamingText,
+      streamingReasoning: state.streamingReasoning,
+      busy: state.busy,
+      ...(ctx.getMessageHeightCache ? { cache: ctx.getMessageHeightCache() } : {}),
+    });
+    dispatch({
+      type: "ADD_NOTICE",
+      title: TRANSCRIPT_SEARCH_NOTICE_TITLE,
+      text: plan.noticeText,
+    });
+    // Only a single unambiguous match is scrolled to: with several hits the
+    // user needs the notice list first, and jumping to an arbitrary one would
+    // hide the others.
+    if (plan.offset !== undefined) dispatch({ type: "SCROLL_TO", offset: plan.offset, intent: "explicit" });
+    return { handled: true };
+  }
+  if (isBareTranscriptSearchCommand(trimmed)) {
+    setInput("");
+    dispatch({
+      type: "ADD_NOTICE",
+      title: TRANSCRIPT_SEARCH_NOTICE_TITLE,
+      text: "Usage: /search <text>",
+    });
+    return { handled: true };
+  }
+
+  if (trimmed === "/help" || trimmed === "/?") {
+    let templateDefs: readonly import("../slash-commands.ts").CommandDef[] = [];
+    try {
+      templateDefs = promptCommandDefs(await loadPromptCommandsForCwd(cwd));
+    } catch {
+      templateDefs = [];
+    }
+    dispatch({
+      type: "ADD_NOTICE",
+      title: "Available commands",
+      text: [...SLASH_COMMANDS, ...templateDefs]
+        .map((command) => `${command.usage.padEnd(28)} ${command.description}`)
+        .join("\n"),
+    });
+    setInput("");
+    return { handled: true };
+  }
+
+  // Claude-Code-style template commands: `.mini-agent/commands/<name>.md`
+  // becomes `/name <args>` and expands to a plain agent prompt. Routed after
+  // every built-in family so built-ins keep priority; the expansion returns
+  // as a plan-turn override, so it runs a normal turn with the expanded text.
+  if (trimmed.startsWith("/")) {
+    const templateCommand = await expandKnownPromptCommand(
+      await loadPromptCommandsForCwd(cwd).catch(() => []),
+      commandInput,
+      cwd,
+      KNOWN_SLASH_COMMAND_NAMES,
+    );
+    if (templateCommand) {
+      planCaptureRef.current = null;
+      execCaptureRef.current = null;
+      setInput("");
+      const expandedCommand = templateCommand.prompt.trim();
+      // A shortcut may expand into another built-in command (for example a
+      // custom `/dev` template whose body is `/specdev $ARGUMENTS`). Re-enter
+      // only the plan/model family: built-in slash routing must win over the
+      // template's plain-prompt fallback, but recursion into this template
+      // branch must stay bounded.
+      if (/^\/specdev(?:\s|$)/i.test(expandedCommand)) {
+        const nested = await handlePlanAndModelCommands(ctx, expandedCommand, trimmed);
+        if (nested.handled) return nested.handled;
+        return { handled: false, planTurnOverride: nested.planTurnOverride };
+      }
+      return {
+        handled: false,
+        planTurnOverride: {
+          // Display what the user typed; the model still receives the
+          // expanded template. Otherwise an inlined @file dumps the whole
+          // document into the transcript.
+          displayText: trimmed,
+          prompt: templateCommand.prompt,
+        },
+      };
+    }
+  }
+
+  const skillCommand = applySkillCommand(trimmed, skillNamesRef.current);
+  if (skillCommand) {
+    setSkillNames(skillCommand.activation.activeNames);
+    dispatch({
+      type: "ADD_NOTICE",
+      title: "Skills",
+      text: skillCommand.message,
+    });
+    setInput("");
+    return { handled: true };
+  }
+  return undefined;
+};
+
+/** `/clear` helper no longer needed: the handler destructures
+ *  `sessionManagerRef` directly, matching the original inline chain. */
+
+/** Workspace commands: /diff, /init, direct tool slash commands, and the
+ *  unknown-command guard. Runs last so specific families win first. The
+ *  plan-turn override flows through so `/plan ...` prompts are not rejected
+ *  as unknown commands. */
+export const handleWorkspaceCommands = async (
+  ctx: CommandCascadeContext,
+  trimmed: string,
+  planTurnOverride?: PlanOverrideResult | null,
+): Promise<CascadeResult | undefined> => {
+  const {
+    cwd,
+    dispatch,
+    setInput,
+    llm,
+    historyRef,
+    diffFilesRef,
+    setDiffFileCandidates,
+    setAcIndex,
+    setAcMode,
+    runTodosCommand,
+    runDirectToolRef,
+  } = ctx;
+
+  // /diff opens a picker over the workspace's changed files; Enter shows
+  // the selected file's Git diff as a local notice (no model turn).
+  if (/^\/diff$/i.test(trimmed)) {
+    setInput("");
+    try {
+      const files = await new GitWorkflow(cwd).changedFiles();
+      if (files.length === 0) {
+        dispatch({ type: "ADD_NOTICE", title: "Git diff", text: "No changed files in this workspace." });
+        return { handled: true };
+      }
+      diffFilesRef.current = files.map((file) => file.path);
+      setDiffFileCandidates(diffFilesRef.current);
+      setAcIndex(0);
+      setAcMode("workspace-diff-files");
+    } catch (error) {
+      dispatch({ type: "ADD_NOTICE", title: "Git diff", text: error instanceof Error ? error.message : String(error) });
+    }
+    return { handled: true };
+  }
+
+  // /init uses the bounded LLM project snapshot from initAgentMd. --print
+  // previews the deterministic template without calling the model or writing.
+  const initCommand = parseInitCommand(trimmed);
+  if (initCommand) {
+    setInput("");
+    if (initCommand.kind === "error") {
+      dispatch({ type: "ADD_NOTICE", title: "Init", text: initCommand.message });
+      return { handled: true };
+    }
+    try {
+      const result = await initAgentMd({
+        cwd,
+        force: initCommand.force,
+        print: initCommand.print,
+        llm: !initCommand.print,
+        llmConfig: llm,
+      });
+      if (initCommand.print) {
+        dispatch({ type: "ADD_NOTICE", title: "AGENT.MD Template Preview", text: result.content });
+        return { handled: true };
+      }
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "AGENT.MD",
+        text: `${result.overwritten ? "Overwrote" : "Created"} AGENT.MD. Instructions are now active for subsequent turns.${result.llmFallback ? " Model generation failed; used the template instead." : ""}`,
+      });
+    } catch (error) {
+      dispatch({
+        type: "ADD_NOTICE",
+        title: "Init Failed",
+        text: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return { handled: true };
+  }
+
+  // Slash commands → direct tool
+  const slashCmd = parseSlashCommand(trimmed);
+  if (slashCmd) {
+    if (slashCmd.cmd === "todos-run") {
+      void runTodosCommand(trimmed, slashCmd);
+      return { handled: true };
+    }
+    setInput("");
+    dispatch({ type: "USER_MESSAGE", text: trimmed });
+    switch (slashCmd.cmd) {
+      case "read": await runDirectToolRef("read", { path: slashCmd.path }); break;
+      case "bash": await runDirectToolRef("bash", { command: slashCmd.command }); break;
+      case "ls":   await runDirectToolRef("ls",   { path: slashCmd.path }); break;
+      case "find": await runDirectToolRef("find", { pattern: slashCmd.pattern, path: slashCmd.path }); break;
+      case "grep": await runDirectToolRef("grep", { pattern: slashCmd.pattern, path: slashCmd.path }); break;
+    }
+    dispatch({ type: "LOOP_EVENT", event: { type: "done", messages: historyRef.current } });
+    return { handled: true };
+  }
+
+  // A leading "/" that is not a known command is a typo or free text. Claude-
+  // Code-style: do not block the submission — note it and let it reach the
+  // model as an ordinary prompt, so a `/deploy the app` style message still works.
+  const unknownCommand = parseUnknownSlashCommand(trimmed);
+  if (unknownCommand && !planTurnOverride) {
+    dispatch({
+      type: "ADD_NOTICE",
+      title: "Unknown command",
+      text: `${unknownCommand} is not a command; sending it as a message. Use /help to list the available commands.`,
+    });
+  }
+
+  return undefined;
+};

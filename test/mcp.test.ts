@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { contentAsString } from "../src/content.ts";
 import { loadMcpConfig } from "../src/mcp/config.ts";
 import { createMcpApprovalGate, isMcpCallAllowed, parseMcpAllowlist } from "../src/mcp/approval.ts";
-import { formatMcpStatus } from "../src/mcp/status.ts";
+import { formatMcpStatus, formatMcpStatusDetails } from "../src/mcp/status.ts";
 import { createMcpToolName, createMcpTools, mcpResultToToolResult } from "../src/mcp/tool-adapter.ts";
 import { McpRuntime, mergeToolSets } from "../src/mcp/runtime.ts";
 import type {
@@ -221,6 +221,41 @@ describe("MCP approval gate", () => {
     assert.equal(formatMcpStatus([
       { id: "off", transport: "stdio", required: false, state: "disabled", toolCount: 0 },
     ]), undefined);
+  });
+
+  it("formats detailed, credential-free MCP server status and tool lists", () => {
+    const statuses = [
+      {
+        id: "docs", transport: "http", required: false, state: "ready", toolCount: 1,
+        warning: "Skipped task-required tools: long_task",
+      },
+      {
+        id: "local", transport: "stdio", required: true, state: "reconnecting", toolCount: 0,
+        reconnectAttempt: 2, error: "connection closed",
+      },
+    ] as const;
+    const tools: Tool[] = [{
+      name: "mcp__docs__search",
+      displayName: "Search",
+      description: "Remote search",
+      source: { kind: "mcp", serverId: "docs", toolName: "search" },
+      parameters: { type: "object" },
+      execute: async () => ({ content: "unused" }),
+    }];
+
+    const overview = formatMcpStatusDetails(statuses, tools);
+    assert.match(overview, /docs  ready/);
+    assert.match(overview, /Transport: http/);
+    assert.match(overview, /Warning: Skipped task-required tools: long_task/);
+    assert.match(overview, /Reconnect attempt: 2/);
+    assert.doesNotMatch(overview, /Tool names:/);
+
+    const detail = formatMcpStatusDetails(statuses, tools, "docs");
+    assert.match(detail, /Tool names:\n    search/);
+    assert.doesNotMatch(detail, /connection closed/);
+    assert.match(formatMcpStatusDetails(statuses, tools, "missing"), /No MCP server found: missing/);
+    assert.match(formatMcpStatusDetails(undefined), /unavailable/);
+    assert.match(formatMcpStatusDetails([]), /No MCP servers configured/);
   });
 });
 
@@ -559,5 +594,140 @@ describe("MCP runtime", () => {
       execute: async () => ({ content: "ok" }),
     };
     assert.throws(() => mergeToolSets([tool], [{ ...tool }]), /Duplicate tool name/);
+  });
+
+  it("deferConnect returns a usable runtime immediately and whenReady resolves after handshakes", async () => {
+    let resolveFactory: ((connection: McpClientConnection) => void) | undefined;
+    const factoryCalledAt: number[] = [];
+    const slowFactory: McpClientFactory = () => new Promise<McpClientConnection>((resolve) => {
+      factoryCalledAt.push(Date.now());
+      resolveFactory = resolve;
+    });
+    const runtimePromise = McpRuntime.create({
+      path: "inline",
+      servers: [fixtureServer({ required: false })],
+    }, { clientFactory: slowFactory, deferConnect: true });
+
+    // The runtime object is usable before any handshake completes.
+    const first = await runtimePromise;
+    assert.equal(first.statuses()[0]?.state, "connecting");
+    assert.deepEqual(first.snapshot(), []);
+    // toolProvider is callable pre-ready and returns just the base tools.
+    const localTool: Tool = {
+      name: "local",
+      description: "local",
+      parameters: { type: "object" },
+      execute: async () => ({ content: "local" }),
+    };
+    const tools = first.toolProvider([localTool]);
+    assert.deepEqual(tools().map((tool) => tool.name), ["local"]);
+
+    // Handshakes settle in the background; whenReady tracks them.
+    const ready = first.whenReady();
+    resolveFactory!({
+      listTools: async () => [{ name: "echo", inputSchema: { type: "object" } }],
+      callTool: async () => ({ content: [] }),
+      close: async () => undefined,
+    });
+    await ready;
+    await waitFor(() => first.statuses()[0]?.state === "ready");
+    assert.ok(first.snapshot().some((tool) => tool.name.startsWith("mcp__")));
+    // whenReady is idempotent after settle.
+    await first.whenReady();
+
+    // The factory was invoked immediately (parallel start), not on first use.
+    assert.equal(factoryCalledAt.length, 1);
+    await first.close();
+    await runtimePromise;
+  });
+
+  it("deferConnect rejects whenReady for a required failure but keeps the runtime closeable", async () => {
+    const runtime = await McpRuntime.create({
+      path: "inline",
+      servers: [fixtureServer({ required: true, reconnect: false })],
+    }, {
+      clientFactory: async () => { throw new Error("offline"); },
+      deferConnect: true,
+    });
+    try {
+      await assert.rejects(runtime.whenReady(), /Required MCP server fixture failed: offline/);
+      // The runtime still exposes statuses and a safe empty snapshot.
+      assert.equal(runtime.statuses()[0]?.state, "error");
+      assert.deepEqual(runtime.snapshot(), []);
+    } finally {
+      await runtime.close();
+    }
+    assert.equal(runtime.statuses()[0]?.state, "closed");
+  });
+
+  it("deferConnect starts every enabled server handshake in parallel", async () => {
+    const started: string[] = [];
+    const release: Array<() => void> = [];
+    const runtime = await McpRuntime.create({
+      path: "inline",
+      servers: [
+        fixtureServer({ id: "first", required: false, reconnect: false }),
+        fixtureServer({ id: "second", required: false, reconnect: false }),
+      ],
+    }, {
+      clientFactory: async (config) => {
+        started.push(config.id);
+        await new Promise<void>((resolve) => release.push(resolve));
+        return {
+          listTools: async () => [{ name: "ping", inputSchema: { type: "object" } }],
+          callTool: async () => ({ content: [] }),
+          close: async () => undefined,
+        };
+      },
+      deferConnect: true,
+    });
+    try {
+      // Both handshakes are in flight before either resolves.
+      await waitFor(() => started.length === 2);
+      assert.deepEqual(started.slice().sort(), ["first", "second"]);
+      release.forEach((releaseServer) => releaseServer());
+      await runtime.whenReady();
+      await waitFor(() => runtime.statuses().every((status) => status.state === "ready"));
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("whenReady resolves immediately for a runtime without servers", async () => {
+    const runtime = await McpRuntime.create(undefined, { deferConnect: true });
+    await runtime.whenReady();
+    await runtime.close();
+  });
+
+  it("close aborts a catalog request stalled during the handshake", async () => {
+    // A server that answers listTools but never answers prompts/list used to
+    // keep close() waiting for the full handshake timeout. The catalog
+    // request now observes the connect abort, so teardown settles immediately.
+    let catalogStarted = false;
+    let catalogAborted = false;
+    const runtime = await McpRuntime.create({
+      path: "inline",
+      servers: [fixtureServer({ required: false, reconnect: false })],
+    }, {
+      clientFactory: async () => ({
+        listTools: async () => [{ name: "ping", inputSchema: { type: "object" } }],
+        listPrompts: (signal?: AbortSignal) => new Promise((_, reject) => {
+          catalogStarted = true;
+          signal?.addEventListener("abort", () => {
+            catalogAborted = true;
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          }, { once: true });
+        }),
+        listResources: async () => [],
+        callTool: async () => ({ content: [] }),
+        close: async () => undefined,
+      }),
+      deferConnect: true,
+    });
+    await waitFor(() => catalogStarted);
+    const startedAt = Date.now();
+    await runtime.close();
+    assert.ok(catalogAborted, "the stalled catalog request should observe the abort");
+    assert.ok(Date.now() - startedAt < 1_000, "close must not wait for the handshake timeout");
   });
 });

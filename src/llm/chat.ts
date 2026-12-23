@@ -2,11 +2,11 @@
  * LLM request execution: completeChat, streamChat, SSE parsing.
  * Orchestrates config, wire-format, vision, retry, and Hermes format modules.
  */
+import { applyCompletionsThinking } from "../pi-ai/completions-thinking.ts";
 import { supportsImageInput } from "../models.ts";
 import { getPiModels } from "../models.ts";
 import {
   postProcessAssistantResponse,
-  shouldEmbedToolsInPrompt,
 } from "../hermes/format-adapter.ts";
 import type { Tool } from "../tools/types.ts";
 import type { AgentMessage, AssistantMessage } from "../types.ts";
@@ -34,10 +34,8 @@ import { clampThinkingLevelForModel } from "../think-intensity.ts";
 import {
   isAbortError,
   throwIfAborted,
-  type StreamChatEvent,
   type StreamChatUsage,
   type LlmStreamEvent,
-  type ToolCallDelta,
   IncompleteLlmResponseError,
   LlmTimeoutError,
   ProtocolError,
@@ -98,19 +96,14 @@ function reasoningOption(config: LlmConfig): ThinkingLevel | undefined {
 }
 
 function addReasoningOption(body: Record<string, unknown>, config: LlmConfig): void {
-  const effort = reasoningOption(config);
-  if (!effort) return;
-
-  // Some provider model definitions explicitly reject OpenAI's generic
-  // reasoning_effort field (notably xAI/Grok). Sending it through a custom
-  // OpenAI-compatible gateway can produce reasoning-only responses.
-  if (config.compat?.supportsReasoningEffort === false) return;
-
-  if (config.compat?.thinkingFormat === "openrouter") {
-    body.reasoning = { effort };
-    return;
-  }
-  body.reasoning_effort = effort;
+  applyCompletionsThinking(body, {
+    reasoning: config.reasoning,
+    thinkingLevelMap: config.thinkingLevelMap ?? config.piModel?.thinkingLevelMap,
+  }, { reasoningEffort: reasoningOption(config) }, {
+    thinkingFormat: "openai",
+    supportsReasoningEffort: true,
+    ...config.compat,
+  });
 }
 
 // ─── Pi-AI chat (internal) ───────────────────────────────────────────────────
@@ -323,7 +316,7 @@ export async function completeChat(
   request.cleanup();
   if (!response.ok) {
     const { createLlmHttpError } = await import("./http-error.ts");
-    throw createLlmHttpError(response.status, response.statusText, rawText);
+    throw createLlmHttpError(response.status, response.statusText, rawText, config.model);
   }
   throwIfHtmlGatewayResponse(config, response, rawText);
 
@@ -476,7 +469,7 @@ export async function* streamChat(
     const { createLlmHttpError } = await import("./http-error.ts");
     const rawText = await response.text();
     request.cleanup();
-    throw createLlmHttpError(response.status, response.statusText, rawText);
+    throw createLlmHttpError(response.status, response.statusText, rawText, config.model);
   }
   const htmlHint = response.headers.get("content-type") ?? "";
   if (htmlHint.toLowerCase().includes("text/html")) {
@@ -561,7 +554,6 @@ export async function* streamChat(
           : "";
       if (terminalContent && !content) {
         content = terminalContent;
-        yield { type: "answer_delta", text: terminalContent };
       }
       for (const field of [choice.message.reasoning_content, choice.message.reasoning, choice.message.reasoning_text]) {
         if (typeof field === "string" && field.length > 0) {

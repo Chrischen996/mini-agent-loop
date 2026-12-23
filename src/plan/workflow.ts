@@ -100,6 +100,16 @@ export async function editCurrentPlan(
     doc.rawMarkdown = nextMarkdown;
     doc.status = "pending";
     doc.approvedBy = undefined;
+    // Editing the spec invalidates any in-flight spec loop: the old
+    // requirement state (gaps, round budget, repair-round reservation) no
+    // longer represents the edited spec. Clearing it forces the next bare
+    // /specdev to take the fresh-run path and re-enter the approval gate, so
+    // a stale gap report can never stand in for an unapproved edit.
+    doc.requirement = undefined;
+    // P1-6: bump the revision so a still-running execution that captured the
+    // previous revision can detect the change and refuse to persist its
+    // outcome onto this newer document.
+    doc.revision = (doc.revision ?? 0) + 1;
     // refresh derived fields
     const summary = planDocumentToSummary({ ...doc, rawMarkdown: nextMarkdown });
     doc.steps = summary.steps.map((s) => ({

@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import type { SandboxRunner, SandboxExecOptions, SandboxResult } from "./types.ts";
+import { SANDBOX_MAX_OUTPUT_BYTES, type SandboxRunner, type SandboxExecOptions, type SandboxResult } from "./types.ts";
 import { terminateProcessTree } from "../process-tree.ts";
+import { createBoundedOutput } from "../bounded-output.ts";
 
 export class DockerSandboxRunner implements SandboxRunner {
   readonly type = "docker" as const;
@@ -126,8 +127,8 @@ export class DockerSandboxRunner implements SandboxRunner {
         detached: process.platform !== "win32",
       });
 
-      let stdout = "";
-      let stderr = "";
+      const stdoutCapture = createBoundedOutput(SANDBOX_MAX_OUTPUT_BYTES);
+      const stderrCapture = createBoundedOutput(SANDBOX_MAX_OUTPUT_BYTES);
       let timedOut = false;
       let timeoutHandle: NodeJS.Timeout | undefined;
       let forceKillHandle: NodeJS.Timeout | undefined;
@@ -155,13 +156,16 @@ export class DockerSandboxRunner implements SandboxRunner {
         fn();
       };
 
-      proc.stdout.on("data", (chunk) => {
-        stdout += chunk.toString();
-      });
+      // Bound the captured output: a long-running container command that
+      // streams build logs must not grow the TUI heap (and its frame work)
+      // without limit.
+      const collect = (chunk: Buffer, stream: "stdout" | "stderr"): void => {
+        if (stream === "stdout") stdoutCapture.push(chunk);
+        else stderrCapture.push(chunk);
+      };
 
-      proc.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-      });
+      proc.stdout.on("data", (chunk) => collect(chunk, "stdout"));
+      proc.stderr.on("data", (chunk) => collect(chunk, "stderr"));
 
       if (stdin) {
         proc.stdin.write(stdin);
@@ -179,11 +183,12 @@ export class DockerSandboxRunner implements SandboxRunner {
             return;
           }
           resolve({
-            stdout,
-            stderr,
+            stdout: stdoutCapture.text(),
+            stderr: stderrCapture.text(),
             exitCode: exitCode ?? -1,
             timedOut,
             signal: signalName ?? undefined,
+            ...(stdoutCapture.truncated || stderrCapture.truncated ? { truncated: true } : {}),
           });
         });
       });

@@ -7,11 +7,14 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   activateProfile,
+  clearProfileStoreSyncCache,
   deleteProfile,
   getActiveProfile,
   listProfiles,
   loadProfileStore,
+  loadProfileStoreSync,
   normalizeUrl,
+  isValidCustomProviderId,
   ProfileStoreValidationError,
   removeProfile,
   resolveProfileStorePath,
@@ -57,6 +60,16 @@ describe("normalizeUrl", () => {
 
   it("trims whitespace", () => {
     assert.equal(normalizeUrl("  https://api.example.com/v1  "), "https://api.example.com/v1");
+  });
+});
+
+describe("custom provider id validation", () => {
+  it("uses the same provider-id rule as persisted custom providers", () => {
+    assert.equal(isValidCustomProviderId("team"), true);
+    assert.equal(isValidCustomProviderId("my-gateway-2"), true);
+    assert.equal(isValidCustomProviderId("my_gateway"), false);
+    assert.equal(isValidCustomProviderId("2team"), false);
+    assert.equal(isValidCustomProviderId("-team"), false);
   });
 });
 
@@ -474,5 +487,101 @@ describe("loadLlmConfigFromEnv — active profile takes precedence", () => {
     assert.equal(config.timeoutMs, 600_000);
     assert.equal(config.firstResponseTimeoutMs, 300_000);
     assert.equal(config.streamIdleTimeoutMs, 180_000);
+  });
+
+  it("explicit profile protocol forces anthropic-messages even on a bare domain", async () => {
+    await saveProfile("anthropic-relay", {
+      model: "anthropic/claude-opus-5-5",
+      baseUrl: "https://www.example-relay.cc",
+      apiKey: "relay-key",
+      protocol: "anthropic-messages",
+    }, true, storePath);
+
+    const { loadLlmConfigFromEnv } = await import("../src/llm/index.ts?t=" + Date.now());
+    const config = loadLlmConfigFromEnv();
+    assert.equal(config.piModel?.api, "anthropic-messages");
+    assert.equal(config.baseUrl, "https://www.example-relay.cc");
+  });
+
+  it("profile without protocol falls back to URL-shape heuristics", async () => {
+    await saveProfile("heuristic-relay", {
+      model: "anthropic/claude-opus-5-5",
+      baseUrl: "https://www.example-relay.cc",
+      apiKey: "relay-key",
+    }, true, storePath);
+
+    const { loadLlmConfigFromEnv } = await import("../src/llm/index.ts?t=" + Date.now());
+    const config = loadLlmConfigFromEnv();
+    // Bare domain without /anthropic or /messages in the path is treated as
+    // an OpenAI-compatible gateway (piModel dropped for the chat path).
+    assert.notEqual(config.piModel?.api, "anthropic-messages");
+  });
+
+  it("rejects an unknown profile protocol", async () => {
+    await assert.rejects(
+      saveProfile("bogus-protocol", {
+        model: "anthropic/claude-opus-5-5",
+        baseUrl: "https://www.example-relay.cc",
+        apiKey: "relay-key",
+        protocol: "bogus" as ModelProfile["protocol"],
+      }, true, storePath),
+      ProfileStoreValidationError,
+    );
+  });
+});
+
+// ─── loadProfileStoreSync cache ──────────────────────────────────────────────
+
+describe("loadProfileStoreSync cache", () => {
+  it("caches repeated reads by mtime+size and sees writes after save", async () => {
+    const storePath = tmpStorePath();
+    await mkdir(path.dirname(storePath), { recursive: true });
+    try {
+      clearProfileStoreSyncCache();
+      assert.equal(loadProfileStoreSync(storePath), null, "missing file reads as null");
+
+      const first = makeStore({
+        activeProfile: "a",
+        profiles: { a: SAMPLE_PROFILE },
+      });
+      await saveProfileStore(first, storePath);
+      const afterSave = loadProfileStoreSync(storePath);
+      assert.equal(afterSave?.activeProfile, "a", "save invalidates the cache");
+
+      // Cached hit: identical object identity across repeated calls.
+      assert.equal(loadProfileStoreSync(storePath), afterSave);
+      assert.equal(loadProfileStoreSync(storePath), afterSave);
+
+      // External rewrite with a changed mtime is observed.
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const second = makeStore({
+        activeProfile: "b",
+        profiles: { b: SAMPLE_PROFILE },
+      });
+      await saveProfileStore(second, storePath);
+      assert.equal(loadProfileStoreSync(storePath)?.activeProfile, "b");
+    } finally {
+      clearProfileStoreSyncCache();
+      await rm(path.dirname(storePath), { recursive: true, force: true });
+    }
+  });
+
+  it("keys the cache per store path", async () => {
+    const firstPath = tmpStorePath();
+    const secondPath = tmpStorePath();
+    await mkdir(path.dirname(firstPath), { recursive: true });
+    await mkdir(path.dirname(secondPath), { recursive: true });
+    try {
+      clearProfileStoreSyncCache();
+      await saveProfileStore(makeStore({ activeProfile: "x" }), firstPath);
+      await saveProfileStore(makeStore({ activeProfile: "y" }), secondPath);
+      assert.equal(loadProfileStoreSync(firstPath)?.activeProfile, "x");
+      assert.equal(loadProfileStoreSync(secondPath)?.activeProfile, "y");
+      assert.equal(loadProfileStoreSync(firstPath)?.activeProfile, "x");
+    } finally {
+      clearProfileStoreSyncCache();
+      await rm(path.dirname(firstPath), { recursive: true, force: true });
+      await rm(path.dirname(secondPath), { recursive: true, force: true });
+    }
   });
 });

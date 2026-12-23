@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { contentAsString } from "../src/content.ts";
 import { createTools } from "../src/tools/index.ts";
+import type { Tool } from "../src/tools/types.ts";
 import { createWebAccessTools, type WebAccessModules } from "../src/web-access/index.ts";
 
 function createFakeWebModules(): { modules: WebAccessModules; stored: Map<string, unknown>; calls: string[] } {
@@ -103,6 +104,93 @@ describe("pi-web-access adapter", () => {
     const stored = await getContent.execute({ responseId: "fake-2", findText: "requested passage" });
     assert.equal(stored.isError, undefined);
     assert.match(contentAsString(stored.content), /matches=requested passage:yes/);
+  });
+
+  it("authorizes and reuses the owning MCP runtime for web search", async () => {
+    const fake = createFakeWebModules();
+    const events: string[] = [];
+    const mcpTool: Tool = {
+      name: "mcp_search_web",
+      description: "Search the web through MCP",
+      parameters: { type: "object" },
+      source: { kind: "mcp", serverId: "search", toolName: "search_web" },
+      execute: async (args) => {
+        events.push(`execute:${String(args.query)}`);
+        return { content: JSON.stringify({ results: [{ title: "Remote", url: "https://remote.test", snippet: "MCP result" }] }) };
+      },
+    };
+    const tools = createWebAccessTools(process.cwd(), {
+      moduleLoader: async () => fake.modules,
+      mcpTools: [mcpTool],
+      mcpApproval: async (_tool, args) => { events.push(`authorize:${String(args.query)}`); },
+    });
+
+    const result = await tools.find((tool) => tool.name === "web_search")!.execute({
+      query: "MCP adapter",
+      provider: "mcp",
+    });
+
+    assert.equal(result.isError, undefined);
+    assert.match(contentAsString(result.content), /https:\/\/remote.test/);
+    assert.deepEqual(events, ["authorize:MCP adapter", "execute:MCP adapter"]);
+  });
+
+  it("does not run an MCP search tool when no authorization gate is supplied", async () => {
+    const fake = createFakeWebModules();
+    let executed = false;
+    const mcpTool: Tool = {
+      name: "mcp_search_web",
+      description: "Search the web through MCP",
+      parameters: { type: "object" },
+      source: { kind: "mcp", serverId: "search", toolName: "search_web" },
+      execute: async () => {
+        executed = true;
+        return { content: "unexpected" };
+      },
+    };
+    const tools = createWebAccessTools(process.cwd(), {
+      moduleLoader: async () => fake.modules,
+      mcpTools: [mcpTool],
+    });
+
+    const result = await tools.find((tool) => tool.name === "web_search")!.execute({
+      query: "MCP adapter",
+      provider: "mcp",
+    });
+
+    assert.equal(result.isError, true);
+    assert.equal(executed, false);
+  });
+
+  it("preserves plan-mode denial inside web_search even when MCP is approved", async () => {
+    const fake = createFakeWebModules();
+    let authorized = false;
+    let executed = false;
+    const mcpTool: Tool = {
+      name: "mcp_search_web",
+      description: "Search the web through MCP",
+      parameters: { type: "object" },
+      source: { kind: "mcp", serverId: "search", toolName: "search_web" },
+      execute: async () => {
+        executed = true;
+        return { content: "unexpected" };
+      },
+    };
+    const tools = createWebAccessTools(process.cwd(), {
+      moduleLoader: async () => fake.modules,
+      mcpTools: [mcpTool],
+      mcpApproval: async () => { authorized = true; },
+    });
+
+    const result = await tools.find((tool) => tool.name === "web_search")!.execute(
+      { query: "Plan mode", provider: "mcp" },
+      undefined,
+      { permissionMode: "plan" },
+    );
+
+    assert.equal(result.isError, true);
+    assert.equal(authorized, false);
+    assert.equal(executed, false);
   });
 
   it("keeps local fetches inside the workspace", async () => {

@@ -37,9 +37,11 @@ import { buildTerminalRenderLines } from "../src/tui/terminal-render-model.ts";
 import { thinkingRenderLines } from "../src/tui/thinking-lines.ts";
 import { createInitialState, tuiReducer } from "../src/tui/state.ts";
 import { promptPlaceholder } from "../src/tui/input-utils.ts";
+import { INITIAL_CUSTOM_MODEL_SETUP } from "../src/tui/features/model-profile/add-custom-model.ts";
 import { modelCommandFromPickerInput } from "../src/tui/model-command.ts";
 import { formatRenderLine } from "../src/tui/render-line-format.ts";
 import { statusLabel } from "../src/tui/claude-style.ts";
+import { PICKER_HEADING_PREFIX } from "../src/tui/render-lines.ts";
 
 /**
  * Regressions for the shared terminal presentation layer.
@@ -159,7 +161,7 @@ describe("shared TUI presentation", () => {
       assert.ok(help.includes(command.usage), `help omits ${command.usage}`);
       assert.ok(help.includes(command.description), `help omits ${command.description}`);
     }
-    assert.match(help, /Shift\+Tab permission mode/);
+    assert.doesNotMatch(help, /Shift\+Tab/);
     assert.match(help, /Ctrl\+R reasoning level/);
 
     // No command may be listed twice, and every row keeps its two columns
@@ -195,7 +197,7 @@ describe("shared TUI presentation", () => {
           `${command.name} disappeared from /help at width ${width}`,
         );
       }
-      assert.match(rows.join("\n"), /Shift\+Tab permission mode/);
+      assert.doesNotMatch(rows.join("\n"), /Shift\+Tab/);
     }
   });
 
@@ -212,12 +214,14 @@ describe("shared TUI presentation", () => {
     // to drop the filter, so the same keystrokes produced different headings.
     assert.equal(rows[0]?.text, pickerTitleText("command", { filter: "mo" }));
     assert.equal(rows[0]?.text, "Commands /mo");
+    assert.equal(rows[0]?.prefix, PICKER_HEADING_PREFIX);
 
     // Every description starts in the shared usage column, so the ANSI overlay
     // and the Ink CommandPalette line up row for row.
     const column = commandUsageColumn(candidates);
     assert.equal(rows[1]?.text, `  ${"/model [ref] [url] [key] [--protocol]".padEnd(column)}Switch model and gateway`);
-    assert.equal(rows[2]?.text, `❯ ${"/profiles".padEnd(column)}List and activate model profiles`);
+    const effortUsage = "/effort [off|minimal|low|med|high|xhigh|max|ultra]";
+    assert.equal(rows[2]?.text, `❯ ${effortUsage.padEnd(Math.max(column, effortUsage.length + 2))}Open the Effort slider or set a thinking level directly`);
     for (const row of rows.slice(1)) {
       const command = candidates.find((entry) => row.text.startsWith(`  ${entry.usage}`) || row.text.startsWith(`❯ ${entry.usage}`));
       if (!command) continue;
@@ -249,6 +253,57 @@ describe("shared TUI presentation", () => {
     assert.equal(rows[2]?.text, `  ${cell("anthropic/claude-sonnet-4-5")}200k context`);
     assert.match(rows[2]?.text ?? "", /✓ anthropic\/claude-sonnet-4-5/);
     assert.equal(rows.at(-1)?.text, pickerHintText("model"));
+  });
+
+  it("asks for confirmation before the configure-model delete option removes a model", () => {
+    const model = { provider: "openai", id: "gpt-4o-mini", displayName: "Fast Model", baseUrl: "https://api.openai.com/v1", apiKeyEnv: [] };
+    const rows = autocompleteRenderLines({
+      mode: "model-setup",
+      index: 0,
+      commands: [],
+      files: [],
+      models: [],
+      modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "baseUrl" },
+    } as never);
+    assert.equal(rows.some((row) => row.text === "Model: openai/gpt-4o-mini (Fast Model)"), true);
+    assert.equal(rows.some((row) => row.text === "Delete"), true);
+    assert.match(rows.at(-1)?.text ?? "", /type delete to remove/);
+
+    const confirming = autocompleteRenderLines({
+      mode: "model-setup",
+      index: 0,
+      commands: [],
+      files: [],
+      models: [],
+      modelSetup: { model, baseUrl: model.baseUrl, apiKey: "", field: "deleteConfirm" },
+    } as never);
+    assert.equal(
+      confirming.some((row) => row.text === "Delete openai/gpt-4o-mini (Fast Model)? This cannot be undone."),
+      true,
+    );
+    assert.equal(confirming.at(-1)?.text, "y confirm  \u00b7  n or Esc cancel");
+  });
+
+  it("keeps configured profiles in their own model-picker section", () => {
+    const rows = autocompleteRenderLines({
+      mode: "model-picker",
+      index: 0,
+      commands: [],
+      files: [],
+      models: ["openai/gpt-4o-mini"],
+      configuredModels: [{ name: "spark-grok", model: "xai/grok-4", baseUrl: "https://gateway.example/v1", active: true }],
+      modelPickerSection: "configured",
+      sessions: [],
+      modelContextWindows: { "openai/gpt-4o-mini": 128_000 },
+      modelQuery: "",
+      fileFragment: "",
+      sessionLoading: false,
+    } as never);
+
+    assert.match(rows[1]?.text ?? "", /Configured models\] \(1\).*All models \(1\)/);
+    assert.match(rows[2]?.text ?? "", /spark-grok \(xai\/grok-4\).*gateway\.example/);
+    assert.equal(rows.some((row) => row.text.includes("sk-")), false);
+    assert.match(rows.at(-1)?.text ?? "", /←\/→ switch section/);
   });
 
   it("gives every palette row its own spelling", () => {
@@ -304,14 +359,19 @@ describe("shared TUI presentation", () => {
     // The ANSI prompt used to print a bare cursor: no hint for the idle prompt,
     // the model search field, or the API-key field.
     assert.equal(promptPlaceholder({}), "Message, /command, or @file reference");
-    assert.equal(promptPlaceholder({ busy: true }), "Working; type a message to queue");
+    assert.equal(promptPlaceholder({ busy: true }), "Working; Enter queues · Ctrl+Enter or /now steers");
     assert.equal(promptPlaceholder({ acMode: "model-picker" }), "Search models");
     assert.equal(promptPlaceholder({ acMode: "model-setup", modelSetupField: "baseUrl" }), "Enter Base URL");
     assert.equal(promptPlaceholder({ acMode: "model-setup", modelSetupField: "apiKey" }), "Enter API key (or leave blank for env)");
+    assert.equal(promptPlaceholder({ acMode: "model-setup", modelSetupField: "deleteConfirm" }), "y to delete this model, n to cancel");
     assert.equal(promptPlaceholder({ acMode: "profile-name" }), "Enter a profile name (for example coding-fast)");
     assert.equal(promptPlaceholder({ acMode: "profile-list" }), "↑↓ select profile, Enter activate");
+    assert.equal(
+      promptPlaceholder({ acMode: "custom-model-setup", modelSetupField: "displayName" }),
+      "Enter a custom model name (optional; Enter keeps the provider id)",
+    );
     // Busy outranks every overlay, matching Ink's cascade.
-    assert.equal(promptPlaceholder({ busy: true, acMode: "model-picker" }), "Working; type a message to queue");
+    assert.equal(promptPlaceholder({ busy: true, acMode: "model-picker" }), "Working; Enter queues · Ctrl+Enter or /now steers");
 
     const state = createInitialState("gpt-4o-mini");
     const promptRow = (options: Record<string, unknown>) => {
@@ -381,8 +441,8 @@ describe("shared TUI presentation", () => {
     assert.ok(short.length <= 24, `frame overflows: ${short.length} rows`);
     assert.ok(short.some((line) => line.startsWith("╭")), "welcome panel lost its top border");
     assert.ok(short.some((line) => line.startsWith("╰")), "welcome panel lost its bottom border");
-    assert.equal(short.filter((line) => line.includes("context")).length, 4);
-    assert.ok(short.includes("Showing 1-4 / 40"));
+    assert.equal(short.filter((line) => line.includes("context")).length, 3);
+    assert.ok(short.includes("Showing 2-4 / 40"));
     assert.ok(short.some((line) => line.startsWith("❯ /model")), "prompt disappeared");
 
     // A tall terminal still gets the shared cap, and a very short one drops the
@@ -606,6 +666,36 @@ describe("shared TUI presentation", () => {
     assert.equal(hiddenRows[0]?.key, "activity");
   });
 
+  it("renders the custom-model wizard's choice picker rows with the highlighted option", () => {
+    const setup = {
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      field: "protocol" as const,
+      provider: "team",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      choiceIndex: 1,
+    };
+    const rows = autocompleteRenderLines({
+      mode: "custom-model-setup",
+      index: 0,
+      commands: [],
+      files: [],
+      models: [],
+      sessions: [],
+      modelContextWindows: {},
+      modelQuery: "",
+      fileFragment: "",
+      sessionLoading: false,
+      customModelSetup: setup,
+    } as never);
+    const texts = rows.map((row) => row.text);
+    assert.ok(texts.includes("Default request/response format"));
+    assert.ok(texts.includes("❯ Responses  OpenAI Responses API"));
+    assert.ok(texts.includes("  Chat Completions  OpenAI Chat Completions API"));
+    assert.ok(texts.includes("  Messages  Anthropic Messages API"));
+    assert.equal(rows.find((row) => row.text.includes("Responses  OpenAI Responses API"))?.bold, true);
+  });
+
   it("renders tool results as a compact gutter instead of a card", () => {
     const call = { id: "tool-1", name: "bash", arguments: { command: "seq 1 16" } };
     let state = createInitialState("test-model");
@@ -620,9 +710,9 @@ describe("shared TUI presentation", () => {
     );
     assert.equal(rows[0]?.prefix, "✓ ");
     assert.match(rows[0]?.text ?? "", /^Bash\(seq 1 16\)/);
-    assert.equal(rows[1]?.prefix, "  ├─ ");
-    assert.equal(rows[2]?.prefix, "  │  ");
-    assert.equal(rows.at(-1)?.prefix, "  └─ ");
+    assert.equal(rows[1]?.prefix, "  ⎿ ");
+    assert.equal(rows[2]?.prefix, "  ⎿ ");
+    assert.equal(rows.at(-1)?.prefix, "  ⎿ ");
     assert.equal(rows.some((row) => /[╭╰]/.test(row.text)), false);
     assert.match(rows.at(-1)?.text ?? "", /1 more line$/);
   });

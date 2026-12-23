@@ -61,6 +61,12 @@ describe("classifyError", () => {
     assert.equal(classifyError(new Error("504 Gateway Timeout")), "server_overload");
   });
 
+  it("does not retry a typed model-not-found error", () => {
+    const error = new Error("Model \"deepseek-v4.1-flash-1214\" is unavailable at this gateway (model_not_found; HTTP 503)");
+    error.name = "LlmModelNotFoundError";
+    assert.equal(classifyError(error), null);
+  });
+
   it("classifies network errors", () => {
     assert.equal(classifyError(new Error("ECONNREFUSED")), "network");
     assert.equal(classifyError(new Error("ETIMEDOUT")), "network");

@@ -18,8 +18,7 @@
 import { contentAsString } from "../../content.ts";
 import type { ChatFn, LlmConfig } from "../../llm/index.ts";
 import { createSubagentTool, researcherProfile } from "../../subagent/index.ts";
-import type { SubagentArgs } from "../../subagent/types.ts";
-import type { Tool, ToolProvider } from "../../tools/types.ts";
+import type { ToolProvider } from "../../tools/types.ts";
 import type { ModelHint, PipelineLogEvent, TaskSpec } from "./types.ts";
 import { topologicalBatches } from "./orchestrator.ts";
 

@@ -26,11 +26,11 @@
  */
 
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ModelThinkingLevel } from "./pi-ai/types.ts";
+import type { OpenAICompletionsCompat, ModelThinkingLevel } from "./pi-ai/types.ts";
 import { ALL_THINKING_LEVELS, THINKING_EFFORT_LEVELS } from "./pi-ai/thinking-levels.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -39,6 +39,8 @@ export type ModelProfile = {
   model: string;
   baseUrl: string;
   apiKey: string;
+  /** Optional explicit gateway protocol; skips URL-based heuristic detection. */
+  protocol?: CustomProviderProtocol;
   /** Optional for backwards compatibility with existing profiles. */
   thinkingLevel?: ModelThinkingLevel;
   /** Optional per-model total request timeout (ms). */
@@ -47,6 +49,34 @@ export type ModelProfile = {
   firstResponseTimeoutMs?: number;
   /** Optional per-model stream-idle timeout (ms). */
   streamIdleTimeoutMs?: number;
+};
+
+export type CustomProviderProtocol = "openai-completions" | "openai-responses" | "anthropic-messages";
+
+export type ReasoningEfforts = false | Partial<Record<ModelThinkingLevel, string | null>>;
+export type CustomThinkingCompat = Pick<OpenAICompletionsCompat, "thinkingFormat" | "supportsReasoningEffort">;
+
+export type CustomProviderModel = {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  input?: Array<"text" | "image">;
+  tools?: boolean;
+  reasoning?: boolean;
+  reasoningEfforts?: ReasoningEfforts;
+  defaultThinkingLevel?: ModelThinkingLevel;
+  compat?: CustomThinkingCompat;
+};
+
+/** A user-defined gateway persisted with the profile store. */
+export type CustomProviderProfile = {
+  displayName?: string;
+  baseUrl: string;
+  protocol: CustomProviderProtocol;
+  apiKey: string;
+  compat?: CustomThinkingCompat;
+  models: CustomProviderModel[];
 };
 
 export type ModelProfileStore = {
@@ -63,6 +93,8 @@ export type ModelProfileStore = {
    * @example { researcher: "agnes-ai-agnes-2-0-flash", coder: "anthropic-claude-opus-4-6" }
    */
   subagentRoles?: Record<string, string>;
+  /** Custom gateways configured from the Web settings page. */
+  customProviders?: Record<string, CustomProviderProfile>;
 };
 
 // ─── Defaults & Path Resolution ───────────────────────────────────────────────
@@ -101,6 +133,12 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
   if (typeof p.apiKey !== "string") {
     throw new ProfileStoreValidationError(`Profile "${name}".apiKey must be a string`);
   }
+  const validProtocols = new Set(["openai-completions", "openai-responses", "anthropic-messages"]);
+  if (p.protocol !== undefined && !validProtocols.has(p.protocol as string)) {
+    throw new ProfileStoreValidationError(
+      `Profile "${name}".protocol must be one of openai-completions,openai-responses,anthropic-messages`,
+    );
+  }
   const validThinkingLevels = new Set(ALL_THINKING_LEVELS);
   if (p.thinkingLevel !== undefined && !validThinkingLevels.has(p.thinkingLevel as ModelThinkingLevel)) {
     throw new ProfileStoreValidationError(
@@ -123,12 +161,156 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
     model: p.model.trim(),
     baseUrl: normalizeUrl(p.baseUrl),
     apiKey: p.apiKey,
+    ...(p.protocol !== undefined
+      ? { protocol: p.protocol as ModelProfile["protocol"] }
+      : {}),
     ...(p.thinkingLevel !== undefined
       ? { thinkingLevel: p.thinkingLevel as ModelThinkingLevel }
       : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs } : {}),
     ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
+  };
+}
+
+const CUSTOM_PROVIDER_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+/**
+ * Return whether a custom provider id can be persisted in the profile store.
+ * Keep this check exported so interactive setup flows use the same rule as
+ * the store validator instead of accepting values that fail only at save time.
+ */
+export function isValidCustomProviderId(providerName: string): boolean {
+  return CUSTOM_PROVIDER_ID.test(providerName.trim().toLowerCase());
+}
+
+function positiveInteger(value: unknown, fallback: number, maximum = 2_000_000_000): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
+  return Math.min(Math.floor(value), maximum);
+}
+
+function validateThinkingCompat(raw: unknown, protocol: unknown): CustomThinkingCompat | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ProfileStoreValidationError("compat must be an object");
+  const value = raw as Record<string, unknown>;
+  if (Object.keys(value).length && protocol !== "openai-completions") throw new ProfileStoreValidationError("Thinking compat fields require openai-completions");
+  const formats = ["openai", "deepseek", "openrouter", "qwen", "qwen-chat-template", "zai", "together", "string-thinking", "ant-ling"];
+  for (const key of Object.keys(value)) if (key !== "thinkingFormat" && key !== "supportsReasoningEffort") throw new ProfileStoreValidationError(`Unsupported compat field: ${key}`);
+  if (value.thinkingFormat !== undefined && !formats.includes(String(value.thinkingFormat))) throw new ProfileStoreValidationError("Unsupported thinkingFormat");
+  if (value.supportsReasoningEffort !== undefined && typeof value.supportsReasoningEffort !== "boolean") throw new ProfileStoreValidationError("supportsReasoningEffort must be boolean");
+  return { ...value } as CustomThinkingCompat;
+}
+
+function validateReasoningEfforts(raw: unknown): ReasoningEfforts | undefined {
+  if (raw === undefined || raw === false) return raw;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ProfileStoreValidationError("reasoningEfforts must be false or a non-empty object");
+  const result: Exclude<ReasoningEfforts, false> = {};
+  for (const [level, wire] of Object.entries(raw)) {
+    if (!ALL_THINKING_LEVELS.includes(level as ModelThinkingLevel)) throw new ProfileStoreValidationError(`Invalid thinking level: ${level}`);
+    if (wire !== null && (typeof wire !== "string" || !wire.trim())) throw new ProfileStoreValidationError(`reasoningEfforts.${level} must be a non-empty string`);
+    if (wire === null && level !== "off") throw new ProfileStoreValidationError(`Only reasoningEfforts.off may be null`);
+    result[level as ModelThinkingLevel] = typeof wire === "string" ? wire.trim() : null;
+  }
+  if (!Object.keys(result).some((level) => level !== "off")) throw new ProfileStoreValidationError("reasoningEfforts must offer a thinking level");
+  return result;
+}
+
+function validateCustomProviderModel(provider: string, raw: unknown, protocol: unknown): CustomProviderModel {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}" model must be an object`);
+  }
+  const value = raw as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}" model.id must be a non-empty string`);
+  }
+  const reasoningEfforts = validateReasoningEfforts(value.reasoningEfforts);
+  const reasoning = reasoningEfforts === undefined ? value.reasoning === true : reasoningEfforts !== false;
+  const compat = validateThinkingCompat(value.compat, protocol);
+  const defaultThinkingLevel = value.defaultThinkingLevel as ModelThinkingLevel | undefined;
+  if (defaultThinkingLevel !== undefined && (!ALL_THINKING_LEVELS.includes(defaultThinkingLevel) ||
+    (!reasoning && defaultThinkingLevel !== "off") ||
+    (reasoningEfforts && !Object.hasOwn(reasoningEfforts, defaultThinkingLevel)) ||
+    (reasoning && reasoningEfforts === undefined && ["xhigh", "max", "ultra"].includes(defaultThinkingLevel)))) {
+    throw new ProfileStoreValidationError("defaultThinkingLevel must be supported by the model");
+  }
+  const id = value.id.trim();
+  const name = typeof value.name === "string" && value.name.trim() ? value.name.trim() : undefined;
+  const contextWindow = positiveInteger(value.contextWindow, 128_000);
+  const maxTokens = Math.min(positiveInteger(value.maxTokens, 16_384), Math.max(1, contextWindow - 1));
+  const input = Array.isArray(value.input)
+    ? value.input.filter((item): item is "text" | "image" => item === "text" || item === "image")
+    : ["text" as const];
+  const uniqueInput = [...new Set(input.length > 0 ? input : ["text" as const])];
+  return {
+    id,
+    ...(name ? { name } : {}),
+    contextWindow,
+    maxTokens,
+    input: uniqueInput,
+    tools: value.tools !== false,
+    reasoning,
+    ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+    ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
+    ...(compat ? { compat } : {}),
+  };
+}
+
+export function validateCustomProvider(
+  providerName: string,
+  raw: unknown,
+): CustomProviderProfile {
+  const provider = providerName.trim().toLowerCase();
+  if (!isValidCustomProviderId(provider)) {
+    throw new ProfileStoreValidationError(
+      `Custom provider id must match ${CUSTOM_PROVIDER_ID.source}`,
+    );
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}" must be an object`);
+  }
+  const value = raw as Record<string, unknown>;
+  if (typeof value.baseUrl !== "string" || !value.baseUrl.trim()) {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}".baseUrl must be a non-empty string`);
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(value.baseUrl.trim());
+  } catch {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}".baseUrl must be a valid http(s) URL`);
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}".baseUrl must use http or https`);
+  }
+  if (typeof value.apiKey !== "string" || !value.apiKey.trim()) {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}".apiKey must be a non-empty string`);
+  }
+  if (value.protocol !== "openai-completions" && value.protocol !== "openai-responses" && value.protocol !== "anthropic-messages") {
+    throw new ProfileStoreValidationError(
+      `Custom provider "${provider}".protocol must be openai-completions, openai-responses, or anthropic-messages`,
+    );
+  }
+  if (!Array.isArray(value.models) || value.models.length === 0) {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}".models must contain at least one model`);
+  }
+  const models = value.models.map((model) => validateCustomProviderModel(provider, model, value.protocol));
+  const ids = new Set<string>();
+  for (const model of models) {
+    const key = model.id.toLowerCase();
+    if (ids.has(key)) {
+      throw new ProfileStoreValidationError(`Custom provider "${provider}" contains duplicate model "${model.id}"`);
+    }
+    ids.add(key);
+  }
+  const displayName = typeof value.displayName === "string" && value.displayName.trim()
+    ? value.displayName.trim()
+    : undefined;
+  return {
+    ...(displayName ? { displayName } : {}),
+    baseUrl: normalizeUrl(parsedUrl.toString()),
+    protocol: value.protocol,
+    ...(value.compat !== undefined ? { compat: validateThinkingCompat(value.compat, value.protocol) } : {}),
+    apiKey: value.apiKey,
+    models,
   };
 }
 
@@ -168,11 +350,23 @@ function validateStore(raw: unknown): ModelProfileStore {
     }
   }
 
+  let customProviders: Record<string, CustomProviderProfile> | undefined;
+  if (obj.customProviders !== undefined) {
+    if (typeof obj.customProviders !== "object" || Array.isArray(obj.customProviders)) {
+      throw new ProfileStoreValidationError("customProviders must be an object");
+    }
+    customProviders = {};
+    for (const [provider, value] of Object.entries(obj.customProviders as Record<string, unknown>)) {
+      customProviders[provider] = validateCustomProvider(provider, value);
+    }
+  }
+
   return {
     version: 1,
     activeProfile: typeof obj.activeProfile === "string" ? obj.activeProfile : null,
     profiles,
     ...(subagentRoles ? { subagentRoles } : {}),
+    ...(customProviders ? { customProviders } : {}),
   };
 }
 
@@ -214,20 +408,51 @@ export async function loadProfileStore(
 }
 
 /**
- * Synchronous variant used during startup in `loadLlmConfigFromEnv`.
+ * mtime+size key for the sync-load cache. One `statSync` per call is far
+ * cheaper than `readFileSync` + `JSON.parse` + schema validation, and keeps
+ * external edits visible without explicit invalidation.
+ */
+let syncLoadCache: { key: string; store: ModelProfileStore | null } | undefined;
+
+function profileStoreSyncKey(storePath: string): string | undefined {
+  try {
+    const stat = statSync(storePath);
+    return `${storePath}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Synchronous variant used during startup in `loadLlmConfigFromEnv` and on
+ * interactive paths (model switching, subagent role configs).
  * Returns `null` when the file is missing or unreadable without throwing.
+ *
+ * Cached by mtime+size: repeated calls within one turn hit the cache and only
+ * pay a single `stat`. `saveProfileStore` invalidates it so the next read
+ * observes the write even when mtime granularity hides it.
  */
 export function loadProfileStoreSync(
   storePath = resolveProfileStorePath()
 ): ModelProfileStore | null {
-  if (!existsSync(storePath)) return null;
+  const key = profileStoreSyncKey(storePath);
+  if (key !== undefined && syncLoadCache?.key === key) return syncLoadCache.store;
+  let store: ModelProfileStore | null;
+  if (key === undefined) return null;
   try {
     const text = readFileSync(storePath, "utf8");
     const parsed: unknown = JSON.parse(text);
-    return validateStore(parsed);
+    store = validateStore(parsed);
   } catch {
-    return null;
+    store = null;
   }
+  syncLoadCache = { key, store };
+  return store;
+}
+
+/** Test/diagnostics hook: drop the sync-load cache (see `saveProfileStore`). */
+export function clearProfileStoreSyncCache(): void {
+  syncLoadCache = undefined;
 }
 
 // ─── Save (Atomic) ────────────────────────────────────────────────────────────
@@ -244,6 +469,10 @@ export async function saveProfileStore(
   await mkdir(dir, { recursive: true });
 
   const content = JSON.stringify(store, null, 2) + "\n";
+  // The rename below changes the file identity; drop the cached read so the
+  // next `loadProfileStoreSync` cannot serve stale profiles (mtime-only
+  // invalidation can miss sub-millisecond write bursts in tests).
+  clearProfileStoreSyncCache();
   const tmpPath = `${storePath}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmpPath, content, { encoding: "utf8" });
@@ -332,6 +561,34 @@ export function listProfiles(
   }));
 }
 
+export function upsertCustomProvider(
+  store: ModelProfileStore,
+  provider: string,
+  profile: CustomProviderProfile,
+): ModelProfileStore {
+  const normalizedProvider = provider.trim().toLowerCase();
+  const validated = validateCustomProvider(normalizedProvider, profile);
+  return {
+    ...store,
+    customProviders: {
+      ...(store.customProviders ?? {}),
+      [normalizedProvider]: validated,
+    },
+  };
+}
+
+export function deleteCustomProvider(store: ModelProfileStore, provider: string): ModelProfileStore {
+  const normalizedProvider = provider.trim().toLowerCase();
+  if (!(normalizedProvider in (store.customProviders ?? {}))) {
+    throw new Error(`Custom provider "${normalizedProvider}" does not exist`);
+  }
+  const { [normalizedProvider]: _removed, ...remaining } = store.customProviders ?? {};
+  return {
+    ...store,
+    ...(Object.keys(remaining).length > 0 ? { customProviders: remaining } : { customProviders: undefined }),
+  };
+}
+
 // ─── Convenience: load + operate + save ──────────────────────────────────────
 
 /** Load, upsert a profile, and persist. Returns the updated store. */
@@ -365,6 +622,29 @@ export async function removeProfile(
 ): Promise<ModelProfileStore> {
   const store = await loadProfileStore(storePath);
   const updated = deleteProfile(store, name);
+  await saveProfileStore(updated, storePath);
+  return updated;
+}
+
+/** Load, upsert a custom provider, and persist it. */
+export async function saveCustomProvider(
+  provider: string,
+  profile: CustomProviderProfile,
+  storePath = resolveProfileStorePath(),
+): Promise<ModelProfileStore> {
+  const store = await loadProfileStore(storePath);
+  const updated = upsertCustomProvider(store, provider, profile);
+  await saveProfileStore(updated, storePath);
+  return updated;
+}
+
+/** Load, delete a custom provider, and persist it. */
+export async function removeCustomProvider(
+  provider: string,
+  storePath = resolveProfileStorePath(),
+): Promise<ModelProfileStore> {
+  const store = await loadProfileStore(storePath);
+  const updated = deleteCustomProvider(store, provider);
   await saveProfileStore(updated, storePath);
   return updated;
 }

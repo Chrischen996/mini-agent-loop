@@ -1,12 +1,29 @@
-import type { LlmConfig, ModelSwitchOverrides } from "../llm/index.ts";
+import type { ModelSwitchOverrides } from "../llm/index.ts";
 import type { ModelRef } from "../models.ts";
 import { findExactModelReferenceMatch, getAllModels, resolveModel } from "../models.ts";
+import { loadProfileStoreSync } from "../profile-store.ts";
 import { hasGatewayOverrides } from "./model-command.ts";
 
 export type ModelSwitcherCallbacks = {
   openModelPicker: (reference?: string, matches?: ModelRef[]) => void;
+  openProfileList: (profileNames?: string[]) => void;
+  activateSavedProfile: (profileName: string) => void;
   commitModelSetup: (setup: { model: ModelRef; baseUrl: string; apiKey: string; field: "apiKey" }, apiKey: string) => Promise<void>;
-  startModelSetup: (model: ModelRef, overrides: ModelSwitchOverrides) => void;
+  startModelSetup: (model: ModelRef, overrides: ModelSwitchOverrides, options?: ModelSelectOptions) => void | Promise<void>;
+};
+
+export type ModelSelectOptions = {
+  /**
+   * Skip saved-profile reuse: open the credential setup form even when a
+   * saved profile or an environment key already matches the model. The model
+   * picker's catalog ("All models") side uses this so selecting a model
+   * re-enters its Base URL / API key / level with the API key field empty
+   * (the key must be re-entered, never reused silently); saved profiles are
+   * only activated from the configured side.
+   */
+  forceSetup?: boolean;
+  /** Run a follow-up workflow after the setup form commits. */
+  onComplete?: { kind: "specdev-coder" } | { kind: "specdev-coder-clarification" };
 };
 
 /**
@@ -16,11 +33,36 @@ export function selectModel(
   reference: string,
   overrides: ModelSwitchOverrides,
   callbacks: ModelSwitcherCallbacks,
+  options: ModelSelectOptions = {},
 ): void {
-  const { openModelPicker, commitModelSetup, startModelSetup } = callbacks;
+  const { openModelPicker, openProfileList, activateSavedProfile, commitModelSetup, startModelSetup } = callbacks;
+  const forceSetup = options.forceSetup === true;
 
   const applyModel = (model: ModelRef) => {
-    if (hasGatewayOverrides(overrides)) {
+    const hasOverrides = Boolean(overrides.baseUrl || overrides.apiKey || overrides.protocol);
+    if (!hasOverrides && !forceSetup) {
+      const store = loadProfileStoreSync();
+      const reference = `${model.provider}/${model.id}`.toLowerCase();
+      const savedProfiles = Object.entries(store?.profiles ?? {})
+        .filter(([, profile]) => profile.model.toLowerCase() === reference)
+        .map(([name]) => name);
+      const activeProfile = store?.activeProfile;
+
+      if (activeProfile && savedProfiles.includes(activeProfile)) {
+        activateSavedProfile(activeProfile);
+        return;
+      }
+      if (savedProfiles.length === 1) {
+        activateSavedProfile(savedProfiles[0]!);
+        return;
+      }
+      if (savedProfiles.length > 1) {
+        openProfileList(savedProfiles);
+        return;
+      }
+    }
+
+    if (hasGatewayOverrides(overrides) && !forceSetup) {
       void commitModelSetup(
         {
           model,
@@ -28,12 +70,17 @@ export function selectModel(
           apiKey: overrides.apiKey!,
           field: "apiKey",
           ...(overrides.protocol ? { protocol: overrides.protocol } : {}),
+          ...(options.onComplete ? { onComplete: options.onComplete } : {}),
         },
         overrides.apiKey!,
       );
       return;
     }
-    startModelSetup(model, overrides);
+    const setupOptions = {
+      ...(forceSetup ? { forceSetup: true } : {}),
+      ...(options.onComplete ? { onComplete: options.onComplete } : {}),
+    };
+    startModelSetup(model, overrides, Object.keys(setupOptions).length > 0 ? setupOptions : undefined);
   };
 
   const match = findExactModelReferenceMatch(reference, getAllModels());

@@ -15,8 +15,10 @@ import {
   toPersistedTodos,
   getResumeMessageCandidates,
   messageBoundaryForSelection,
+  pendingQuestionSnapshotFields,
 } from "../src/tui/session-serialization.ts";
 import type { AgentMessage } from "../src/types.ts";
+import { nextTodoRevision } from "../src/todo.ts";
 
 describe("TUI session serialization", () => {
   it("moves through session picker candidates and returns the selected session", () => {
@@ -43,21 +45,31 @@ describe("TUI session serialization", () => {
     assert.deepEqual(getStartupSessionRequest(["--continue"], {}), {
       sessionId: undefined,
       resume: true,
+      continueSession: true,
+      fork: false,
+    });
+    assert.deepEqual(getStartupSessionRequest(["--continue"], { MINI_AGENT_SESSION_ID: "older-session" }), {
+      sessionId: undefined,
+      resume: true,
+      continueSession: true,
       fork: false,
     });
     assert.deepEqual(getStartupSessionRequest(["--resume", "abc123", "--fork-session"], {}), {
       sessionId: "abc123",
       resume: true,
+      continueSession: false,
       fork: true,
     });
     assert.deepEqual(getStartupSessionRequest(["--resume"], { MINI_AGENT_SESSION_ID: "env-session" }), {
       sessionId: "env-session",
       resume: true,
+      continueSession: false,
       fork: false,
     });
     assert.deepEqual(getStartupSessionRequest(["--fork-session"], {}), {
       sessionId: undefined,
       resume: true,
+      continueSession: false,
       fork: true,
     });
   });
@@ -85,21 +97,21 @@ describe("TUI session serialization", () => {
     assert.match(formatAmbiguousSessionNotice("abc", sessions), /msgs=1/);
   });
 
-  it("normalizes TUI-only todo statuses for persistence and restores the TUI shape", () => {
-    const persisted = toPersistedTodos([
-      { id: "done", content: "Done", activeForm: "Finishing", status: "completed", source: "model" },
-      { id: "failed", content: "Failed", activeForm: "Retrying", status: "failed", source: "plan", error: "nope" },
-    ]);
+  it("round-trips rich todo status, source, and error through persistence", () => {
+    const todos = [
+      { id: "done", content: "Done", activeForm: "Finishing", status: "completed" as const, source: "model" as const },
+      { id: "failed", content: "Failed", activeForm: "Retrying", status: "failed" as const, source: "plan" as const, error: "nope" },
+      { id: "skipped", content: "Skipped", activeForm: "Skipping", status: "skipped" as const, source: "plan" as const },
+    ];
 
-    assert.deepEqual(persisted, [
-      { id: "done", content: "Done", activeForm: "Finishing", status: "completed" },
-      { id: "failed", content: "Failed", activeForm: "Retrying", status: "pending" },
-    ]);
-    assert.deepEqual(fromPersistedTodos([
-      { id: "restored", content: "Restore", status: "pending" },
-    ]), [
-      { id: "restored", content: "Restore", activeForm: "Restore", status: "pending", source: "model" },
-    ]);
+    const persisted = toPersistedTodos(todos);
+    assert.deepEqual(persisted, todos);
+    assert.deepEqual(fromPersistedTodos(persisted), todos);
+  });
+
+  it("advances generated todo revisions beyond a restored session version", () => {
+    restoreTuiSession({ id: "saved", createdAt: 1, messages: [], todos: [], todoVersion: 100_000 }, "system");
+    assert.ok(nextTodoRevision() > 100_000);
   });
 
   it("maps selectable resume messages to safe visible boundaries", () => {
@@ -137,5 +149,109 @@ describe("TUI session serialization", () => {
       { role: "user", content: "hello" },
     ]);
     assert.equal(restored.todoRevision, 7);
+  });
+
+  it("carries the saved Todo panel view mode through a restore", () => {
+    const session = { id: "s", createdAt: 1, messages: [] as AgentMessage[], todoViewMode: "hidden" as const };
+    const restored = restoreTuiSession(session, "system");
+    assert.equal(restored.todoViewMode, "hidden");
+  });
+
+  it("leaves the view mode undefined when the record predates the field", () => {
+    // An older snapshot has no `todoViewMode`; the reducer then keeps the fresh
+    // default, so resuming behaves exactly as before the field existed.
+    const restored = restoreTuiSession({ id: "s", createdAt: 1, messages: [] }, "system");
+    assert.equal(restored.todoViewMode, undefined);
+  });
+
+  it("restores a pending spec capture so an unanswered clarification can continue", () => {
+    const snapshotFields = pendingQuestionSnapshotFields({
+      question: "Which cache should be used?",
+      title: "Requirement clarification",
+      options: ["Redis", "SQLite"],
+      workflow: "specdev-clarification",
+      cursor: 1,
+      selected: [1],
+    }, { prompt: "Ship the cache layer.", kind: "spec" });
+    const restored = restoreTuiSession({
+      id: "saved-spec-clarification",
+      createdAt: 1,
+      messages: [],
+      ...snapshotFields,
+    }, "system");
+
+    assert.deepEqual(restored.planCapture, { prompt: "Ship the cache layer.", kind: "spec" });
+    assert.equal(restored.pendingQuestion?.workflow, "specdev-clarification");
+    assert.deepEqual(restored.pendingQuestion?.options, ["Redis", "SQLite"]);
+    assert.equal("cursor" in (restored.pendingQuestion ?? {}), false, "view state is rebuilt by the reducer");
+  });
+
+  it("keeps the spec capture when turn start clears the answered question", () => {
+    const fields = pendingQuestionSnapshotFields(
+      { question: "Which cache?", workflow: "specdev-clarification" },
+      { prompt: "Ship the cache layer.", kind: "spec" },
+      { clearPendingQuestion: true },
+    );
+    assert.deepEqual(fields, {
+      pendingSpecCapture: { prompt: "Ship the cache layer." },
+    });
+
+    const restored = restoreTuiSession({
+      id: "answer-turn-interrupted",
+      createdAt: 1,
+      messages: [{ role: "user", content: "<answer>Redis</answer>" }],
+      ...fields,
+    }, "system");
+    assert.equal(restored.pendingQuestion, undefined);
+    assert.deepEqual(restored.planCapture, { prompt: "Ship the cache layer.", kind: "spec" });
+  });
+
+  it("clears both the question and spec capture in a skip snapshot", () => {
+    assert.deepEqual(
+      pendingQuestionSnapshotFields(
+        { question: "Which cache?", workflow: "specdev-clarification" },
+        null,
+        { clearPendingQuestion: true },
+      ),
+      {},
+    );
+  });
+
+  it("does not restore a spec capture when none was persisted", () => {
+    const restored = restoreTuiSession({
+      id: "orphan-spec-capture",
+      createdAt: 1,
+      messages: [],
+    }, "system");
+    assert.equal(restored.pendingQuestion, undefined);
+    assert.equal(restored.planCapture, undefined);
+  });
+
+  it("recovers the clarification marker from older captures that did not persist it", () => {
+    const restored = restoreTuiSession({
+      id: "legacy-spec-clarification",
+      createdAt: 1,
+      messages: [],
+      pendingQuestion: { question: "Which cache?" },
+      pendingSpecCapture: { prompt: "Ship the cache layer." },
+    }, "system");
+
+    assert.equal(restored.pendingQuestion?.workflow, "specdev-clarification");
+  });
+
+  it("does not label ordinary pending questions as specdev clarifications", () => {
+    const restored = restoreTuiSession({
+      id: "ordinary-question",
+      createdAt: 1,
+      messages: [],
+      pendingQuestion: { question: "Which cache?" },
+    }, "system");
+
+    assert.equal(restored.pendingQuestion?.workflow, undefined);
+  });
+
+  it("ignores a persisted view mode that is not a known mode", () => {
+    const session = { id: "s", createdAt: 1, messages: [], todoViewMode: "bogus" as never };
+    assert.equal(restoreTuiSession(session, "system").todoViewMode, undefined);
   });
 });

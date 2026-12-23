@@ -4,7 +4,7 @@
 // The shipped Ink TUI and this module both depend on the shared Agent Core.
 
 import type { LlmConfig } from "../../llm/index.ts";
-import { switchLlmModel } from "../../llm/index.ts";
+import { buildLlmConfigFromProfile } from "../../llm/index.ts";
 import {
   loadProfileStoreSync,
   resolveSubagentRoleLlmConfigs,
@@ -18,6 +18,7 @@ import { createSandboxRunner, type SandboxRunner } from "../../sandbox/index.ts"
 import { createCodebaseRuntimeFromEnv, type CodebaseRuntime } from "../../codebase/runtime.ts";
 import { createMcpRuntimeFromEnv, type McpRuntime } from "../../mcp/runtime.ts";
 import { createTools, createAllTools } from "../../tools/index.ts";
+import { getAvailableModels } from "../../models.ts";
 import type { ToolProvider } from "../../tools/types.ts";
 import { SubagentToolsFactory } from "../subagent-tools-factory.ts";
 import {
@@ -26,8 +27,8 @@ import {
 } from "../../subagent/auto.ts";
 import type { SkillRegistry } from "../../skills/types.ts";
 import {
-  defaultSkillRegistry,
   discoverWorkspaceSkills,
+  getWorkspaceSkillRegistry,
   loadSkillNamesFromEnv,
 } from "../../skills/index.ts";
 import {
@@ -35,18 +36,23 @@ import {
   loadVisionConfigFromEnv,
   type VisionConfig,
 } from "../../preprocessors/index.ts";
+import {
+  loadTuiSystemPromptContext,
+  type TuiSystemPromptContext,
+} from "../system-prompt.ts";
 
 export { createVisionPreprocessor, loadVisionConfigFromEnv };
 export type { VisionConfig };
 export { loadAutoSubagentOptionsFromEnv };
 export type { AutoSubagentOptions };
+export { loadTuiSystemPromptContext };
+export type { TuiSystemPromptContext };
 export { defaultSkillRegistry, discoverWorkspaceSkills } from "../../skills/index.ts";
 export {
   createSubagentTool,
   createSubagentBatchTool,
   defaultProfiles,
 } from "../../subagent/index.ts";
-import { defaultProfiles } from "../../subagent/index.ts";
 export type { ToolProvider } from "../../tools/types.ts";
 export { createTools, createAllTools } from "../../tools/index.ts";
 
@@ -76,6 +82,12 @@ export type TuiBootstrap = {
   skillRegistry: SkillRegistry;
   vision: VisionConfig | undefined;
   thinkingMode: "fixed" | "adaptive";
+  /**
+   * Boot-time system prompt context (agentsMd + memory + workspace snapshot).
+   * Generated once at bootstrap so headless consumers can feed it to
+   * `TurnRunner` and get the same session-start baseline as the Ink client.
+   */
+  systemPromptContext: TuiSystemPromptContext;
   /**
    * Subagent tool provider pre-composed for the current LLM and subagent
    * settings. `SubagentToolsFactory` caches its result, so re-invoking
@@ -172,6 +184,13 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
       codebaseStore: codebase.store,
       codebaseProvider: codebase.semanticProvider,
       sandboxRunner,
+      // `tui-core` owns the same reducer as the Ink client, so it can carry the
+      // mode-request card and resolve it through `TurnRunner.resolveModeRequest`.
+      // Headless consumers that do not call that method still never switch the
+      // mode themselves: the card just stays pending until they answer it.
+      modeRequest: true,
+      // The tui-core client owns the same question panel state, so it may ask.
+      askUser: true,
     }),
   );
   const allTools = mcp.toolProvider(createAllTools(cwd, { sandboxRunner }));
@@ -180,12 +199,20 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
   const vision = loadVisionConfigFromEnv();
   const autoSubagent = loadAutoSubagentOptionsFromEnv();
   const skillNames = loadSkillNamesFromEnv();
-  await discoverWorkspaceSkills(cwd).catch(() => undefined);
+  const skillRegistry = getWorkspaceSkillRegistry(cwd);
+  await discoverWorkspaceSkills(cwd, skillRegistry).catch(() => undefined);
 
   const roleLlmConfigs = options.llm ? buildRoleLlmConfigs(options.llm) : {};
   const globalTokenBudget = loadGlobalTokenBudgetFromEnv();
   const globalConcurrencyLimit = loadGlobalConcurrencyLimitFromEnv();
   const activeThinkingMode = options.thinkingMode ?? loadThinkingModeFromEnv();
+  // Opt-in: exposes `search_orchestrate`, which fans a web-researched question
+  // out to subagents. Off by default so the tool set is unchanged unless asked.
+  const searchOrchestrationEnabled = process.env.MINI_AGENT_SEARCH_ORCHESTRATION === "1";
+  // Generate the boot-time prompt context (agentsMd, memory, workspace
+  // snapshot) once. A failure here degrades to an empty context rather than
+  // blocking headless startup.
+  const systemPromptContext = await loadTuiSystemPromptContext(cwd).catch(() => ({}) as TuiSystemPromptContext);
 
   return {
     cwd,
@@ -200,9 +227,10 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
     globalTokenBudget,
     globalConcurrencyLimit,
     skillNames,
-    skillRegistry: defaultSkillRegistry,
+    skillRegistry,
     vision,
     thinkingMode: activeThinkingMode,
+    systemPromptContext,
   subagentTools(wiring: SubagentToolsWiring) {
     return subagentFactory.getTools({
       parentLlm: wiring.parentLlm,
@@ -214,6 +242,16 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
       globalTokenBudget,
       globalConcurrencyLimit,
       roleLlmConfigs,
+      searchOrchestrationEnabled,
+      ...(searchOrchestrationEnabled
+        ? {
+            orchestratorModels: () => getAvailableModels().map((model) => ({
+              id: model.id,
+              provider: model.provider,
+              name: model.name,
+            })),
+          }
+        : {}),
     });
   },
     async close() {
@@ -237,10 +275,7 @@ export function buildRoleLlmConfigs(parentLlm: LlmConfig): Record<string, LlmCon
   const result: Record<string, LlmConfig> = {};
   for (const [role, profile] of Object.entries(roleProfiles)) {
     try {
-      result[role] = switchLlmModel(parentLlm, profile.model, {
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-      });
+      result[role] = buildLlmConfigFromProfile(parentLlm, profile);
     } catch {
       // profile invalid → skip, subagent falls back to parent model
     }

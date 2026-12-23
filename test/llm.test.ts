@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import { imagePart, textPart } from "../src/content.ts";
 import {
   completeChat,
+  buildLlmConfigFromProfile,
   createRequestSignal,
   makeLlmConfig,
+  outputTokenCapFromEnv,
   resolveOutputTokenLimit,
   switchLlmModel,
   timeoutLimitForPhase,
@@ -46,6 +48,16 @@ describe("completeChat wire protocol", () => {
     assert.equal(resolveOutputTokenLimit(100_000, 16_000, 6_000), 6_000);
     assert.equal(resolveOutputTokenLimit(100_000, 16_000, 99_000), 15_999);
     assert.equal(resolveOutputTokenLimit(100_000, 16_000, Number.NaN), 1);
+    assert.equal(resolveOutputTokenLimit(100_000, 200_000, undefined, 8_000), 8_000);
+    assert.equal(resolveOutputTokenLimit(4_000, 200_000, undefined, 8_000), 4_000);
+  });
+
+  it("loads a validated output token cap from the environment", () => {
+    assert.equal(outputTokenCapFromEnv({ MINI_AGENT_OUTPUT_TOKEN_CAP: "12000" }), 12_000);
+    assert.equal(outputTokenCapFromEnv({ MINI_AGENT_OUTPUT_TOKEN_CAP: "0" }), 32_768);
+    assert.equal(outputTokenCapFromEnv({ MINI_AGENT_OUTPUT_TOKEN_CAP: "-2" }), 32_768);
+    assert.equal(outputTokenCapFromEnv({ MINI_AGENT_OUTPUT_TOKEN_CAP: "12.5" }), 32_768);
+    assert.equal(outputTokenCapFromEnv({}), 32_768);
   });
 
   it("passes the configured thinking level to an OpenAI-compatible reasoning model", async () => {
@@ -433,6 +445,27 @@ describe("per-model timeout configuration", () => {
     assert.equal(switchedBack.streamIdleTimeoutMs, undefined);
   });
 
+  it("builds role configs with saved profile protocol, thinking level, and timeouts", () => {
+    const configured = buildLlmConfigFromProfile(llm, {
+      model: "openai/gpt-5.2",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "profile-key",
+      protocol: "openai-responses",
+      thinkingLevel: "high",
+      timeoutMs: 12_000,
+      firstResponseTimeoutMs: 14_000,
+      streamIdleTimeoutMs: 16_000,
+    });
+
+    assert.equal(configured.piModel?.api, "openai-responses");
+    assert.equal(configured.piModel?.baseUrl, "https://gateway.example/v1");
+    assert.equal(configured.apiKey, "profile-key");
+    assert.equal(configured.thinkingLevel, "high");
+    assert.equal(configured.timeoutMs, 12_000);
+    assert.equal(configured.firstResponseTimeoutMs, 14_000);
+    assert.equal(configured.streamIdleTimeoutMs, 16_000);
+  });
+
   it("switchLlmModel routes a Claude 中转站 through Chat Completions", () => {
     const claude = resolveModel("anthropic/claude-sonnet-4-6");
     const current = makeLlmConfig({
@@ -469,6 +502,30 @@ describe("completeChat errors", () => {
           assert(error instanceof Error);
           assert.match(error.message, /LLM HTTP 429/);
           assert.doesNotMatch(error.message, /llm-test-key/);
+          return true;
+        },
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("reports model-not-found errors with the requested model and no retry hint", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => jsonResponse({
+      error: {
+        code: "model_not_found",
+        message: "No available channel for model deepseek-v4.1-flash-1214",
+      },
+    }, 503)) as typeof fetch;
+    try {
+      await assert.rejects(
+        () => completeChat({ ...llm, model: "deepseek-v4.1-flash-1214" }, [{ role: "user", content: "hello" }]),
+        (error: unknown) => {
+          assert(error instanceof Error);
+          assert.equal(error.name, "LlmModelNotFoundError");
+          assert.match(error.message, /deepseek-v4\.1-flash-1214/);
+          assert.match(error.message, /check the gateway's \/models list/i);
           return true;
         },
       );

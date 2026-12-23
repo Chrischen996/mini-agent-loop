@@ -6,9 +6,12 @@ import {
   type ModelRef,
 } from "../models.ts";
 import type { ModelSwitchOverrides } from "../llm/index.ts";
+import type { AcMode } from "./input-utils.ts";
+import { ADD_CUSTOM_MODEL_ROW, isAddCustomModelRow, type ModelPickerSection } from "./model-picker.ts";
 
 function parseGatewayProtocol(value: string | undefined): LlmGatewayProtocol | undefined {
   if (value === "openai-compatible" || value === "openai" || value === "chat") return "openai-compatible";
+  if (value === "openai-responses" || value === "responses") return "openai-responses";
   if (value === "anthropic-messages" || value === "anthropic" || value === "messages") return "anthropic-messages";
   return undefined;
 }
@@ -30,7 +33,7 @@ export function looksLikeUrl(token: string): boolean {
  * - `/model xai/grok-3 https://gateway.example/v1 sk-...`
  * - `/model xai/grok-3 --base-url URL --api-key KEY`
  * - `/model xai/grok-3 --api-key-env ENV`
- * - `/model anthropic/claude-sonnet-4-6 https://gw.example/v1 sk --protocol openai|anthropic`
+ * - `/model anthropic/claude-sonnet-4-6 https://gw.example/v1 sk --protocol openai|responses|anthropic`
  *
  * Positional URL / key tokens are stripped from the model reference so they
  * never participate in picker filtering.
@@ -119,6 +122,27 @@ export function modelCommandFromPickerInput(rawInput: string): string {
   return /^\/model(?:\s|$)/i.test(value) ? value : `/model ${value}`;
 }
 
+/**
+ * Decide whether a submitted `/model ref` must force the credential form.
+ *
+ * Any `/model ref` that reaches the submit handler is treated as a catalog-side
+ * selection and forces re-entering the API key, EXCEPT when it was explicitly
+ * submitted while the model picker was showing the configured side. The
+ * configured side normally short-circuits before submission (its Enter path
+ * activates a saved profile directly), but a catalog Tab-completion clears the
+ * picker before Enter, so the submit handler can no longer tell
+ * "Tab-completed from the catalog" apart from "typed at the idle prompt" - both
+ * re-enter the key. Only a live configured-section picker submission keeps
+ * saved-profile reuse.
+ *
+ * @param acMode        Live autocomplete mode at submit time (null after Tab).
+ * @param pickerSection Current picker section ("configured" | "catalog").
+ */
+export function modelSubmitNeedsSetup(acMode: AcMode, pickerSection: ModelPickerSection): boolean {
+  const fromConfigured = acMode === "model-picker" && pickerSection === "configured";
+  return !fromConfigured;
+}
+
 /** Search model-picker candidates using the shared catalog search semantics. */
 export function filterModelsByQuery(query: string, models: ModelRef[]): ModelRef[] {
   return searchModels(query, models);
@@ -129,10 +153,13 @@ export function modelChoices(query = "", models = getAllModels()): {
   contextWindows: Record<string, number>;
 } {
   const filtered = filterModelsByQuery(query, models);
-  return {
-    references: filtered.map((model) => `${model.provider}/${model.id}`),
-    contextWindows: Object.fromEntries(
-      filtered.map((model) => [`${model.provider}/${model.id}`, model.contextWindow]),
-    ),
-  };
+  const references = filtered.map((model) => `${model.provider}/${model.id}`);
+  const contextWindows = Object.fromEntries(
+    filtered.map((model) => [`${model.provider}/${model.id}`, model.contextWindow]),
+  );
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery || isAddCustomModelRow(normalizedQuery) || ADD_CUSTOM_MODEL_ROW.includes(normalizedQuery)) {
+    references.unshift(ADD_CUSTOM_MODEL_ROW);
+  }
+  return { references, contextWindows };
 }

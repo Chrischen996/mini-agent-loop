@@ -36,7 +36,36 @@ export function loadSkillNamesFromEnv(env: NodeJS.ProcessEnv = process.env): str
   return uniqueSkillNames((env.MINI_AGENT_SKILLS ?? "").split(","));
 }
 
+const workspaceRegistries = new Map<string, InMemorySkillRegistry>();
+
+/** Return a stable skill registry scoped to one workspace and user skill home. */
+export function getWorkspaceSkillRegistry(cwd: string, home = homedir()): InMemorySkillRegistry {
+  const key = `${path.resolve(cwd)}\0${path.resolve(home)}`;
+  let registry = workspaceRegistries.get(key);
+  if (!registry) {
+    registry = new InMemorySkillRegistry();
+    workspaceRegistries.set(key, registry);
+  }
+  return registry;
+}
+
 function parseSkillDocument(text: string, directoryName: string, extras: Partial<Skill> = {}): Skill {
+  const parseScalar = (value: string): string => {
+    const scalar = value.trim();
+    if (scalar.startsWith('"') && scalar.endsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(scalar);
+        if (typeof parsed === "string") return parsed;
+      } catch {
+        return scalar.slice(1, -1);
+      }
+    }
+    if (scalar.startsWith("'") && scalar.endsWith("'")) {
+      return scalar.slice(1, -1).replace(/''/g, "'");
+    }
+    return scalar;
+  };
+
   let body = text.trim();
   let name = directoryName;
   let description = `Skill loaded from ${directoryName}/SKILL.md`;
@@ -47,8 +76,8 @@ function parseSkillDocument(text: string, directoryName: string, extras: Partial
       for (const line of frontmatter) {
         const match = /^(name|description):\s*(.+?)\s*$/.exec(line);
         if (!match) continue;
-        if (match[1] === "name") name = match[2]!;
-        else description = match[2]!;
+        if (match[1] === "name") name = parseScalar(match[2]!);
+        else description = parseScalar(match[2]!);
       }
       body = body.slice(end + 4).trim();
     }
@@ -117,33 +146,64 @@ export async function discoverGrokSkills(cwd: string, registry: SkillRegistry = 
 export type DiscoveredWorkspaceSkills = {
   skills: Skill[];
   directories: string[];
+  registry: SkillRegistry;
+  errors: Array<{ directory: string; message: string }>;
 };
 
 export async function discoverWorkspaceSkills(
   cwd: string,
-  registry: SkillRegistry = defaultSkillRegistry,
+  registry?: SkillRegistry,
   home = homedir(),
 ): Promise<DiscoveredWorkspaceSkills> {
+  const targetRegistry = registry ?? getWorkspaceSkillRegistry(cwd, home);
   const directories: string[] = [];
   const skills: Skill[] = [];
+  const errors: DiscoveredWorkspaceSkills["errors"] = [];
+  const successfullyScanned: string[] = [];
   const searchDirs = [
     ...WORKSPACE_SKILL_DIRECTORIES.map((relative) => path.join(cwd, relative)),
     ...userSkillDirectories(home),
   ];
   for (const directory of searchDirs) {
-    const loaded = await registerSkillsFromDirectory(directory, registry);
-    if (loaded.length > 0) {
-      directories.push(directory);
-      skills.push(...loaded);
+    try {
+      const loaded = await loadSkillsFromDirectory(directory);
+      successfullyScanned.push(path.resolve(directory));
+      if (loaded.length > 0) {
+        directories.push(directory);
+        skills.push(...loaded);
+      }
+    } catch (error) {
+      errors.push({
+        directory,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
-  return { skills, directories };
+
+  const isInsideScannedDirectory = (sourceDir: string, root: string): boolean => {
+    const relative = path.relative(root, path.resolve(sourceDir));
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  };
+  for (const existing of targetRegistry.list()) {
+    if (existing.sourceDir && successfullyScanned.some((root) => isInsideScannedDirectory(existing.sourceDir!, root))) {
+      targetRegistry.unregister(existing.name);
+    }
+  }
+  for (const skill of skills) targetRegistry.register(skill);
+
+  return { skills, directories, registry: targetRegistry, errors };
 }
 
 export function formatSkillCatalog(skills: Iterable<Skill>): string {
   const items = [...skills];
   if (items.length === 0) return "";
-  const lines = items.map((skill) => `- ${skill.name}: ${skill.description}`);
+  const lines = items.map((skill) => {
+    const description = skill.description.replace(/\s+/g, " ").trim();
+    const compact = description.length > 160
+      ? `${description.slice(0, 157).trimEnd()}...`
+      : description;
+    return `- ${skill.name}: ${compact}`;
+  });
   return [
     "# Available Skills",
     "Discovered skills are listed below. Activate one with MINI_AGENT_SKILLS, /skill, or the session skills API before following its full instructions.",

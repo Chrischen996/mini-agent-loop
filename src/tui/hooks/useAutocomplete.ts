@@ -1,4 +1,5 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { ADD_CUSTOM_MODEL_ROW } from "../model-picker.ts";
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import { type CommandDef } from "../components/FileAutocomplete.tsx";
 import { ARGUMENT_COMMANDS, PATH_COMMANDS } from "../slash-commands.ts";
 import { listCandidates } from "../file-completion.ts";
@@ -7,8 +8,14 @@ import { type AcMode, type FileAcTrigger } from "../input-utils.ts";
 import type { ModelRef } from "../../models.ts";
 import type { PersistedSessionMeta } from "../../session-store.ts";
 import type { ResumeMessageCandidate } from "../session-serialization.ts";
-import type { ModelSetupState, PendingProfileSetup, ProfileListState } from "../types.ts";
+import type { ModelSetupState, PendingProfileSetup, ProfileListState, ProfileSummary } from "../types.ts";
 import {
+  filterConfiguredModelProfiles,
+  loadConfiguredModelProfiles,
+  type ModelPickerSection,
+} from "../model-picker.ts";
+import {
+  autocompleteTriggerKey,
   currentAutocompleteNavIndex,
   isOverlayAcMode,
   resolveAutocompleteInput,
@@ -17,26 +24,51 @@ import {
   type AutocompleteNavKey,
 } from "../autocomplete.ts";
 
+/** Module-level no-op subscriber so a missing store never re-subscribes. */
+const STABLE_NO_SUBSCRIBE: (listener: () => void) => () => void = () => () => {};
+
 export type UseAutocompleteOptions = {
-  input: string;
+  /**
+   * External prompt-input store. When provided, the hook subscribes to a
+   * stable trigger snapshot (see `autocompleteTriggerKey`) instead of the raw
+   * input string, so a plain keystroke that does not change an active
+   * autocomplete trigger does not re-render the owning component. When
+   * omitted (tests / headless), the `input` prop below is used directly.
+   */
+  inputStore?: { subscribe(listener: () => void): () => void; get(): string };
+  /** Raw input text; used when `inputStore` is not supplied. */
+  input?: string;
   cwd: string;
   setInput: (value: string) => void;
   resetInputCursorToEnd: () => void;
   listSessions?: () => Promise<PersistedSessionMeta[]>;
+  onResumeSession?: (sessionId: string) => void;
+  /**
+   * Delete a saved profile from the model picker's Configured models section
+   * (Ctrl+D on a highlighted row). Returns `true` so the picker refreshes the
+   * list in place, or `false` when deletion failed (the picker stays open so
+   * the user sees the list unchanged).
+   */
+  onModelPickerDeleteConfigured?: (name: string) => Promise<boolean>;
 };
 
 export function useAutocomplete({
+  inputStore,
   input,
   cwd,
   setInput,
   resetInputCursorToEnd,
   listSessions,
+  onResumeSession,
+  onModelPickerDeleteConfigured,
 }: UseAutocompleteOptions) {
   const [acMode, setAcMode] = useState<AcMode>(null);
   const [acIndex, setAcIndex] = useState(0);
   const [cmdCandidates, setCmdCandidates] = useState<CommandDef[]>([]);
   const [fileCandidates, setFileCandidates] = useState<string[]>([]);
   const [modelCandidates, setModelCandidates] = useState<string[]>([]);
+  const [configuredModelCandidates, setConfiguredModelCandidates] = useState<ProfileSummary[]>([]);
+  const [modelPickerSection, setModelPickerSection] = useState<ModelPickerSection>("catalog");
   const [sessionCandidates, setSessionCandidates] = useState<PersistedSessionMeta[]>([]);
   const [sessionCommand, setSessionCommand] = useState<"resume" | "sessions" | undefined>();
   const [sessionLoading, setSessionLoading] = useState(false);
@@ -51,6 +83,41 @@ export function useAutocomplete({
   const acDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const acRequestRef = useRef(0);
   const sessionListRequestRef = useRef<"resume" | "sessions" | null>(null);
+  const configuredModelsRef = useRef<ProfileSummary[]>([]);
+  const modelPickerLoadRef = useRef(0);
+  const modelQueryRef = useRef("");
+  const modelPickerSectionPinnedRef = useRef(false);
+  const explicitModelPickerOpenRef = useRef(false);
+  const dismissedInputRef = useRef<string | null>(null);
+  const dismissedTriggerRef = useRef<string | null>(null);
+
+  // ── stable trigger snapshot (decouples the hook from per-keystroke re-render) ──
+  // When `inputStore` is supplied, the owning (1900-line) session view renders
+  // once and this hook re-runs ONLY when the autocomplete trigger key changes:
+  // plain-text typing keeps the key constant, so a keystroke no longer re-renders
+  // the parent. The key is recomputed when the store text OR `acMode` changes
+  // (a programmatic picker open/close must re-run resolution even when the raw
+  // input was untouched). `useSyncExternalStore` is safe here because the
+  // snapshot is a primitive string (value-equal), never a fresh object. Without
+  // a store (tests / headless) the raw `input` prop is used, preserving the
+  // legacy per-keystroke behavior.
+  const subscribeInput = useCallback((listener: () => void) => {
+    if (!inputStore) return STABLE_NO_SUBSCRIBE(listener);
+    return inputStore.subscribe(() => {
+      const current = inputStore.get();
+      if (dismissedInputRef.current !== null && current !== dismissedInputRef.current) {
+        dismissedInputRef.current = null;
+        dismissedTriggerRef.current = null;
+      }
+      listener();
+    });
+  }, [inputStore]);
+
+  const effectiveInput = useSyncExternalStore(
+    subscribeInput,
+    () => (inputStore ? autocompleteTriggerKey(inputStore.get(), acMode) : (input ?? "")),
+    () => (input ?? ""),
+  );
 
   const clearAc = useCallback(() => {
     acRequestRef.current += 1;
@@ -58,12 +125,19 @@ export function useAutocomplete({
     setCmdCandidates([]);
     setFileCandidates([]);
     setModelCandidates([]);
+    setConfiguredModelCandidates([]);
+    setModelPickerSection("catalog");
     setSessionCandidates([]);
     setSessionCommand(undefined);
     setSessionLoading(false);
     setResumeMessageCandidates([]);
     setModelContextWindows({});
     setModelQuery("");
+    modelQueryRef.current = "";
+    modelPickerLoadRef.current += 1;
+    configuredModelsRef.current = [];
+    modelPickerSectionPinnedRef.current = false;
+    explicitModelPickerOpenRef.current = false;
     setModelSetup(undefined);
     setFileFragment("");
     fileTriggerRef.current = null;
@@ -75,7 +149,14 @@ export function useAutocomplete({
 
   useEffect(() => {
     if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
-    const requestedSessionCommand = sessionListCommand(input);
+    const trigger = inputStore ? inputStore.get() : (input ?? "");
+    if (dismissedInputRef.current !== null && dismissedInputRef.current !== trigger) {
+      dismissedInputRef.current = null;
+      dismissedTriggerRef.current = null;
+    }
+    if (dismissedInputRef.current === trigger && dismissedTriggerRef.current === effectiveInput && acMode === null) return;
+
+    const requestedSessionCommand = sessionListCommand(effectiveInput);
     if (requestedSessionCommand && listSessions) {
       // Changing acMode to session-list causes this effect to run again. The
       // input has not changed, so reuse the in-flight request instead of
@@ -123,14 +204,29 @@ export function useAutocomplete({
     const requestId = ++acRequestRef.current;
     sessionListRequestRef.current = null;
 
-    const resolution = resolveAutocompleteInput(input, acMode);
+    const resolution = resolveAutocompleteInput(effectiveInput, acMode);
 
     if (resolution.kind === "model-picker") {
+      explicitModelPickerOpenRef.current = false;
       const choices = modelChoices(resolution.query);
+      const configuredModels = filterConfiguredModelProfiles(configuredModelsRef.current, resolution.query);
       setModelQuery(resolution.query);
+      modelQueryRef.current = resolution.query;
       setModelCandidates(choices.references);
+      setConfiguredModelCandidates(configuredModels);
       setModelContextWindows(choices.contextWindows);
-      setAcIndex((index) => Math.min(index, Math.max(0, choices.references.length - 1)));
+      // Default to the catalog ("All models") section so Enter on a fresh
+      // picker always re-enters the credential form. Saved profiles are only
+      // activated after explicitly switching to the configured section
+      // (left arrow), keeping reuse an intentional action.
+      const nextSection = modelPickerSectionPinnedRef.current
+        ? modelPickerSection
+        : "catalog";
+      setModelPickerSection(nextSection);
+      const activeCandidateCount = nextSection === "configured"
+        ? configuredModels.length
+        : choices.references.length;
+      setAcIndex((index) => Math.min(index, Math.max(0, activeCandidateCount - 1)));
       return;
     }
 
@@ -141,7 +237,7 @@ export function useAutocomplete({
     // while the input is empty (the "choose history point" rows are driven by
     // arrow keys, not typing).
     if (acMode === "resume-messages") {
-      if (input.trim()) clearAc();
+      if (effectiveInput.trim()) clearAc();
       return;
     }
 
@@ -200,13 +296,17 @@ export function useAutocomplete({
       };
     }
 
+    // An external input-store update can commit a render with the previous
+    // autocomplete mode before the mode update from openModelPicker lands.
+    // Do not let that stale `none` effect clear the picker being opened.
+    if (explicitModelPickerOpenRef.current) return;
     clearAc();
 
     return () => {
       acRequestRef.current += 1;
       if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
     };
-  }, [input, cwd, clearAc, acMode, listSessions]);
+  }, [effectiveInput, cwd, clearAc, acMode, listSessions, modelPickerSection]);
 
   const acceptCommand = useCallback(
     (idx: number) => {
@@ -240,14 +340,17 @@ export function useAutocomplete({
 
   const acceptModel = useCallback(
     (idx: number) => {
+      if (acMode === "model-picker" && modelPickerSection === "configured") {
+        return false;
+      }
       const chosen = modelCandidates[idx];
-      if (!chosen) return false;
+      if (!chosen || chosen === ADD_CUSTOM_MODEL_ROW) return false;
       setInput(`/model ${chosen}`);
       resetInputCursorToEnd();
       clearAc();
       return true;
     },
-    [modelCandidates, clearAc, resetInputCursorToEnd, setInput],
+    [acMode, modelPickerSection, modelCandidates, clearAc, resetInputCursorToEnd, setInput],
   );
 
   const handleTabAt = useCallback(
@@ -277,17 +380,65 @@ export function useAutocomplete({
   }, [setInput]);
 
   const openModelPicker = useCallback(
-    (query = "", models?: ModelRef[]) => {
+    (query = "", models?: ModelRef[], section?: ModelPickerSection) => {
       const choices = modelChoices(query, models);
       setModelQuery(query);
+      modelQueryRef.current = query;
       setModelCandidates(choices.references);
       setModelContextWindows(choices.contextWindows);
+      setConfiguredModelCandidates([]);
+      // An explicit section (e.g. reopening right after the add-custom-model
+      // save path persists a new profile) pins the picker there; a bare open
+      // keeps the catalog default.
+      modelPickerSectionPinnedRef.current = section !== undefined;
+      explicitModelPickerOpenRef.current = true;
+      setModelPickerSection(section ?? "catalog");
       setAcIndex(0);
-      setInput(query);
       setAcMode("model-picker");
+      // The prompt lives in an external store. Switch the owning mode before
+      // changing its value so its synchronous subscription cannot render an
+      // empty input with the old `null` mode and clear the picker we are opening.
+      setInput(query);
+      const requestId = ++modelPickerLoadRef.current;
+      void loadConfiguredModelProfiles().then((profiles) => {
+        if (requestId !== modelPickerLoadRef.current) return;
+        configuredModelsRef.current = profiles;
+        const filtered = filterConfiguredModelProfiles(profiles, modelQueryRef.current);
+        setConfiguredModelCandidates(filtered);
+        // Keep the requested section (matching the sync branch above): a bare
+        // open must land on the catalog so Enter re-enters the credential
+        // form; saved profiles activate only after an explicit left-arrow
+        // switch, unless an explicit section was requested (pinned above).
+        if (!modelPickerSectionPinnedRef.current) setModelPickerSection("catalog");
+        setAcIndex(0);
+      });
     },
     [setInput],
   );
+
+  /**
+   * Reload the Configured models list in place (same picker section, same
+   * index clamped to the new size) after a profile mutation (delete or the
+   * add-custom-model save path). Exposed so callers such as the onSaved
+   * refresh chain can update the visible list without a full reopen.
+   */
+  const refreshConfiguredModels = useCallback(async (): Promise<void> => {
+    const requestId = ++modelPickerLoadRef.current;
+    const profiles = await loadConfiguredModelProfiles();
+    if (requestId !== modelPickerLoadRef.current) return;
+    configuredModelsRef.current = profiles;
+    const filtered = filterConfiguredModelProfiles(profiles, modelQueryRef.current);
+    setConfiguredModelCandidates(filtered);
+    setAcIndex((index) => Math.min(index, Math.max(0, filtered.length - 1)));
+  }, []);
+
+  /** Delete the highlighted configured profile (Ctrl+D) and refresh in place. */
+  const deleteConfiguredModel = useCallback(async (): Promise<void> => {
+    const profile = configuredModelCandidates[acIndex];
+    if (!profile || !onModelPickerDeleteConfigured) return;
+    const succeeded = await onModelPickerDeleteConfigured(profile.name);
+    if (succeeded) await refreshConfiguredModels();
+  }, [configuredModelCandidates, acIndex, onModelPickerDeleteConfigured, refreshConfiguredModels]);
 
   const handleAutocompleteKey = useCallback(
     (key: AutocompleteNavKey): boolean => {
@@ -299,7 +450,11 @@ export function useAutocomplete({
       const action = resolveAutocompleteNav(acMode, key, navIndex, {
         commands: cmdCandidates.length,
         files: fileCandidates.length,
-        models: modelCandidates.length,
+        models: acMode === "model-picker" && modelPickerSection === "configured"
+          ? configuredModelCandidates.length
+          : modelCandidates.length,
+        configuredModels: configuredModelsRef.current.length,
+        modelPickerSection,
         profiles: profileListState?.profiles.length ?? 0,
         sessions: acMode === "resume-messages" ? resumeMessageCandidates.length : sessionCandidates.length,
       });
@@ -327,24 +482,44 @@ export function useAutocomplete({
         case "accept-model":
           acceptModel(acIndex);
           return true;
+        case "toggle-model-section":
+          modelPickerSectionPinnedRef.current = true;
+          setModelPickerSection(action.section);
+          setAcIndex(0);
+          return true;
         case "accept-session": {
           const selected = sessionCandidates[acIndex];
-          if (selected) setInput(`/resume ${selected.id}`);
+          if (selected) {
+            if (onResumeSession) onResumeSession(selected.id);
+            else setInput(`/resume ${selected.id}`);
+          }
           clearAc();
           return true;
         }
         case "cancel":
           if (action.clearInput) setInput("");
+          else {
+            dismissedInputRef.current = inputStore ? inputStore.get() : (input ?? "");
+            dismissedTriggerRef.current = effectiveInput;
+          }
           clearAc();
+          return true;
+        case "delete-configured-model":
+          void deleteConfiguredModel();
           return true;
       }
     },
     [
       acMode,
+      effectiveInput,
+      input,
+      inputStore,
       acIndex,
       cmdCandidates.length,
       fileCandidates.length,
       modelCandidates.length,
+      configuredModelCandidates.length,
+      modelPickerSection,
       sessionCandidates,
       resumeMessageCandidates,
       profileListState,
@@ -353,6 +528,8 @@ export function useAutocomplete({
       acceptModel,
       clearAc,
       setInput,
+      onResumeSession,
+      deleteConfiguredModel,
     ],
   );
 
@@ -364,6 +541,8 @@ export function useAutocomplete({
     cmdCandidates,
     fileCandidates,
     modelCandidates,
+    configuredModelCandidates,
+    modelPickerSection,
     sessionCandidates,
     resumeMessageCandidates,
     sessionCommand,
@@ -385,5 +564,6 @@ export function useAutocomplete({
     handleAutocompleteKey,
     openResumeMessages,
     openModelPicker,
+    refreshConfiguredModels,
   };
 }

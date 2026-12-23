@@ -25,7 +25,7 @@ user prompt -> LLM -> tool_calls -> 逐个校验/执行 -> 回填 tool 结果 ->
 | 模型接入 | `src/llm/*`, `src/pi-ai/*`, `src/models.ts` | 流式、重试、恢复、超时、视觉；`pi-ai` 内含 OpenAI/Anthropic/Bedrock/Codex-Responses 等 API 适配与巨量模型目录 |
 | 工具 | `src/tools/*` | bash、read、write、edit、grep/find/ls、patch/move/copy/delete、git_*、validate_workspace、TodoWrite、document_edit |
 | 扩展能力 | `src/skills`, `src/mcp`, `src/subagent`, `src/codebase`, `src/web-access`, `src/sandbox`, `src/memory` | 技能渐进加载、MCP 客户端与审批、子代理与成本核算、DeepWiki 代码库检索、Docker/Node 沙箱、自动记忆 |
-| 会话与编排 | `src/session-*`, `src/orchestration/*`, `src/plan-act/*` | 会话持久化/fork/rewind/树、任务 Job 队列与暂停门、计划状态机 |
+| 会话与编排 | `src/session-*`, `src/orchestration/*`, `src/plan/*` | 会话持久化/fork/rewind/树、任务 Job 队列与暂停门、计划状态机 |
 | 运行时约束 | `src/runtime/*`, `src/permissions.ts` | 工具执行 broker、限额、策略类型、权限请求 |
 
 ## 3. 亮点
@@ -45,7 +45,7 @@ user prompt -> LLM -> tool_calls -> 逐个校验/执行 -> 回填 tool 结果 ->
 
 | # | 问题 | 状态 | 处理方式 |
 |---|---|---|---|
-| 1 | 巨型文件（server.ts 2862 行等） | ✅ 部分完成 | `server.ts` 拆到 2091 行，11 个路由域移入 `src/server/routes/*`，每个模块只接收窄化的 context。剩余 `loop.ts` / `App.tsx` / `subagent/tool.ts` 未拆 |
+| 1 | 巨型文件（server.ts 2862 行等） | ✅ 部分完成 | `server.ts` 拆到 2091 行，11 个路由域移入 `src/server/routes/*`，每个模块只接收窄化的 context。`src/tui/App.tsx` 已从 3402 行拆到 197 行（会话视图 → `AgentSessionApp.tsx`；命令分发 → `session/command-cascade.ts`；回合执行 → `session/turn-execution.ts`；流式输出 → `hooks/useStreamBursts.ts`；布局预算 → `hooks/useSessionLayout.ts`）。剩余 `loop.ts` / `subagent/tool.ts` 未拆 |
 | 2 | 模型目录硬编码上万行 | ✅ 完成 | 1080 个模型抽成 `src/pi-ai/providers/data/*.json`；补上了文件头一直声称却不存在的 `scripts/generate-models.ts`；`npm run generate-models[:check]` |
 | 3 | `src/pi-ai` 与 npm 依赖边界不清 | ✅ 完成 | 查明 `pi-agent-core` / `pi-ai` / `pi-coding-agent` **从未被 import**，已从 dependencies 移除（TUI 使用 Ink；`pi-web-access` 可能间接安装 `pi-tui`）；新增 `src/pi-ai/README.md` 说明这是完整 vendor fork |
 | 4 | README 30KB 混杂、Layout 严重过期 | ✅ 完成 | 新增 `docs/architecture.md`（真实目录图 + 路由模块表），README Layout 替换为摘要 + 链接 |
