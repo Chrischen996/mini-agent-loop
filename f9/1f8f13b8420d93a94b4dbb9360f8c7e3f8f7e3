@@ -1,0 +1,14 @@
+test/tui-stream-commit.test.ts
+  h_e564a87d1b86b0 330,346-347
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "f91f8f13b8420d93a94b4dbb9360f8c7e3f8f7e3",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
