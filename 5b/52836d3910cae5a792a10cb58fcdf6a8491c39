@@ -1,0 +1,20 @@
+.github/workflows/publish.yml
+  h_e564a87d1b86b0 54-58
+src/bg-tasks/manager.ts
+  h_e564a87d1b86b0 906
+test/read-spill-retention.test.ts
+  h_e564a87d1b86b0 22-33,38
+test/tui-ink-app.test.ts
+  h_e564a87d1b86b0 1798-1807,1809-1810,1813
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "5b52836d3910cae5a792a10cb58fcdf6a8491c39",
+  "prompts": {},
+  "humans": {
+    "h_e564a87d1b86b0": {
+      "author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  }
+}
