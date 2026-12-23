@@ -1795,16 +1795,22 @@ describe("the single Ink terminal", () => {
   });
 
   it("opens a changed-file picker and shows the selected Git diff", async () => {
-    execFileSync("git", ["init", "-q"], { cwd });
-    execFileSync("git", ["config", "user.name", "TUI test"], { cwd });
-    execFileSync("git", ["config", "user.email", "tui-test@example.invalid"], { cwd });
-    const trackedFile = path.join(cwd, "tracked.txt");
+    // Keep the scratch git repo in a subdir, like the dashboard test below:
+    // AGENT_DATA_DIR stays at the outer tmpdir, so agent data (goal-store
+    // .lock files, session records) can never surface as untracked candidates
+    // that steal the picker's first row.
+    const project = path.join(cwd, "diff-project");
+    mkdirSync(project);
+    execFileSync("git", ["init", "-q"], { cwd: project });
+    execFileSync("git", ["config", "user.name", "TUI test"], { cwd: project });
+    execFileSync("git", ["config", "user.email", "tui-test@example.invalid"], { cwd: project });
+    const trackedFile = path.join(project, "tracked.txt");
     writeFileSync(trackedFile, "before\n");
-    execFileSync("git", ["add", "tracked.txt"], { cwd });
-    execFileSync("git", ["commit", "-qm", "initial"], { cwd });
+    execFileSync("git", ["add", "tracked.txt"], { cwd: project });
+    execFileSync("git", ["commit", "-qm", "initial"], { cwd: project });
     writeFileSync(trackedFile, "before\nafter\n");
 
-    const view = open();
+    const view = open({}, undefined, { cwd: project });
     try {
       await submit(view, "/diff");
       // The git status subprocess resolves asynchronously; wait for the picker.

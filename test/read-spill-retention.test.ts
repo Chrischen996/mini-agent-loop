@@ -19,13 +19,23 @@ async function withDataDir<T>(fn: (env: NodeJS.ProcessEnv, spillsDir: string) =>
 describe("read_spill retention", () => {
   it("removes only spill files older than the retention window", async () => {
     await withDataDir(async (env, spillsDir) => {
-      const oldId = await writeSpill("old content", env);
-      const freshId = await writeSpill("fresh content", env);
+      // writeSpill piggybacks a throttled fire-and-forget prune on every
+      // write. Under a stalled event loop (loaded CI) that prune's readdir
+      // can run AFTER the utimes below and steal the removal this test
+      // asserts on, so shield the writes with a retention window the
+      // opportunistic prune can never breach; the explicit pruneSpills call
+      // below passes its own retentionMs and is unaffected.
+      const shieldEnv: NodeJS.ProcessEnv = {
+        ...env,
+        MINI_AGENT_SPILL_RETENTION_MS: String(365 * 24 * 60 * 60 * 1000),
+      };
+      const oldId = await writeSpill("old content", shieldEnv);
+      const freshId = await writeSpill("fresh content", shieldEnv);
       const now = Date.now();
       const longAgo = new Date(now - 10 * 24 * 60 * 60 * 1000);
       await utimes(path.join(spillsDir, `${oldId}.txt`), longAgo, longAgo);
 
-      const removed = await pruneSpills({ now, retentionMs: 7 * 24 * 60 * 60 * 1000 }, env);
+      const removed = await pruneSpills({ now, retentionMs: 7 * 24 * 60 * 60 * 1000 }, shieldEnv);
 
       assert.equal(removed, 1);
       const remaining = await readdir(spillsDir);

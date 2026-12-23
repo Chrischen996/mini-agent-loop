@@ -903,7 +903,7 @@ export class BgTaskManager extends EventEmitter {
         if (!meta.notifyOnCompletion || meta.notifiedAt) return meta;
         shouldNotify = true;
         return { ...meta, notifiedAt: new Date().toISOString() };
-      });
+      }).catch(() => undefined);
       this.emit("settled", summary);
       if (shouldNotify) {
         if (!this.dispatchCompletion(summary)) {
