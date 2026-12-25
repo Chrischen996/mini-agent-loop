@@ -16,7 +16,7 @@ export type SubagentRenderOptions = {
 };
 
 const DEFAULT_MAX_PROGRESS = 3;
-const SUBAGENT_TOOL_NAMES = new Set(["subagent", "subagent_batch"]);
+const SUBAGENT_TOOL_NAMES = new Set(["spawn_agent", "subagent", "subagent_batch"]);
 
 export function isSubagentToolName(name: string): boolean {
   const normalized = name.trim().toLowerCase();
@@ -24,7 +24,7 @@ export function isSubagentToolName(name: string): boolean {
   // Providers may namespace tools as `functions.subagent` or
   // `mcp.subagent_batch`. Keep those protocol rows hidden as well; the
   // lifecycle event below is the user-facing representation.
-  return /(?:^|[.:/])subagent(?:_batch)?$/.test(normalized);
+  return /(?:^|[.:/])(?:spawn_agent|subagent(?:_batch)?)$/.test(normalized);
 }
 
 /**
@@ -37,7 +37,7 @@ export function isSubagentProtocolText(text: string): boolean {
   // Keep provider namespaces (`functions.subagent`, `mcp.subagent_batch`)
   // out of the transcript too. The strict call-shaped prefix prevents normal
   // prose such as "Please explain subagent(...)" from being hidden.
-  return /^(?:(?:[a-z0-9_-]+[.:/])*)(?:subagent|subagent_batch)\s*\(/i.test(value)
+  return /^(?:(?:[a-z0-9_-]+[.:/])*)(?:spawn_agent|subagent(?:_batch)?)\s*\(/i.test(value)
     && /\b(?:task|task_name|message)\s*[:=]/i.test(value);
 }
 

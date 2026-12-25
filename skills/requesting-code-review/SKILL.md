@@ -31,7 +31,7 @@ HEAD_SHA=$(git rev-parse HEAD)
 
 **2. Dispatch code reviewer subagent:**
 
-Call mini-agent-loop's `subagent` tool with `fork_turns: "none"`, `runInBackground: false`, read-only `tools`, and a dynamic `task_name` (e.g. `code_reviewer`), filling `message` from the template at [code-reviewer.md](code-reviewer.md) (or pass `../subagent-driven-development/scripts/review-package` output path). Never use fixed agent profiles — there are none.
+Call mini-agent-loop's `spawn_agent` tool with `fork_turns: "none"`, `runInBackground: false`, read-only `tools`, and a dynamic `task_name` (e.g. `code_reviewer`), filling `message` from the template at [code-reviewer.md](code-reviewer.md) (or pass `../subagent-driven-development/scripts/review-package` output path). Never use fixed agent profiles — there are none.
 
 **Placeholders:**
 - `{DESCRIPTION}` - Brief summary of what you built

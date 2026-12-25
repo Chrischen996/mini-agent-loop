@@ -50,6 +50,7 @@ import {
   DEFAULT_MAX_DIRECT_EXPLORATION,
   type AutoSubagentOptions,
 } from "./subagent/auto.ts";
+import { findSpawnAgentTool } from "./subagent/tool-helpers.ts";
 import { CoordinatorController } from "./loop/coordinator.ts";
 import { resolveToolProvider, type Tool, type ToolProvider, type ToolResult } from "./tools/types.ts";
 import type { TodoItem } from "./todo.ts";
@@ -1278,7 +1279,7 @@ async function runAgentTurnInternal(
     if (turn === 1 && !autoSubagentAttempted) {
       autoSubagentAttempted = true;
       const autoPolicy = options.autoSubagent;
-      const subagentTool = turnTools.find((tool) => tool.name === "subagent");
+      const subagentTool = findSpawnAgentTool(turnTools);
       if (autoPolicy?.enabled) {
         const decision = decideAutoSubagent(effectiveUserText, autoPolicy);
         const canExecute = Boolean(subagentTool) && decision.shouldDelegate && !activeSignal?.aborted;
@@ -1311,7 +1312,7 @@ async function runAgentTurnInternal(
           );
           const call: ToolCall = {
             id: `auto_subagent_${randomUUID()}`,
-            name: "subagent",
+            name: subagentTool.name,
             arguments: {
               // Use a focused preflight task, not the raw user prompt blob.
               ...(supportsTaskName ? { task_name: decision.taskName } : {}),

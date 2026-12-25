@@ -1,7 +1,7 @@
 /**
  * Subagent tool — allows the parent agent to spawn a nested agent loop.
  *
- * The tool is registered as `subagent` in the parent's tool set.  When
+ * The tool is registered as `spawn_agent` in the parent's tool set.  When
  * the LLM calls it, a fresh agent loop runs with the specified task,
  * system prompt, and tool subset.  The final assistant text is returned
  * to the parent as the tool result.
@@ -48,6 +48,7 @@ import type { AgentMessage, AssistantMessage, ToolResultMessage } from "../types
 import {
   DEFAULT_MAX_DEPTH,
   DEFAULT_SUBAGENT_SYSTEM_PROMPT,
+  SPAWN_AGENT_TOOL_NAME,
   SUBAGENT_TOOL_NAME,
   buildChildTools,
   buildRuntimeInfo,
@@ -68,7 +69,7 @@ import {
 // ─── Main factory ────────────────────────────────────────────────────────────
 
 /**
- * Create the `subagent` {@link Tool} that spawns nested agent loops.
+ * Create the `spawn_agent` {@link Tool} that spawns nested agent loops.
  *
  * The returned tool can be added to any agent's tool set.  It handles
  * dynamic task-name validation, tool filtering, depth limiting, event
@@ -115,7 +116,8 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
     options.parentRuntime?.globalBudgetState ?? configuredGlobalBudgetState;
 
   return {
-    name: SUBAGENT_TOOL_NAME,
+    name: SPAWN_AGENT_TOOL_NAME,
+    aliases: [SUBAGENT_TOOL_NAME],
     displayName: "Spawn Agent",
     description: [
       "Spawn a child agent dynamically with a model-chosen task_name and message.",

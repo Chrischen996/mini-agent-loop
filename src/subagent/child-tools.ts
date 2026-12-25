@@ -3,6 +3,7 @@ import { createSubagentBatchToolImpl } from "./batch-tool.ts";
 import { createSubagentTaskTools } from "./task-tools.ts";
 import type { SubagentTaskRegistry } from "./task-registry.ts";
 import type { SubagentArgs, SubagentToolOptions } from "./types.ts";
+import { SPAWN_AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from "./tool-helpers.ts";
 
 type SubagentToolFactory = (options: SubagentToolOptions) => Tool<SubagentArgs>;
 
@@ -77,10 +78,15 @@ function isToolPermitted(toolName: string, allowedTools: string[] | undefined): 
   return allowedTools === undefined || allowedTools.includes(toolName);
 }
 
+function isSpawnAgentPermitted(allowedTools: string[] | undefined): boolean {
+  return isToolPermitted(SPAWN_AGENT_TOOL_NAME, allowedTools)
+    || isToolPermitted(SUBAGENT_TOOL_NAME, allowedTools);
+}
+
 /**
  * Build the delegation tools available inside one sub-agent.
  *
- * - Nested `subagent` and `subagent_batch` are both exposed when depth permits
+ * - Nested `spawn_agent` and `subagent_batch` are both exposed when depth permits
  *   and the explicit `tools` allowlist (if any) permits them.
  * - Task management tools are restricted to the child's own descendant
  *   subtree, respect the `tools` allowlist, and never include `subagent_merge`
@@ -115,7 +121,7 @@ export function buildChildDelegationTools(input: {
     }
   };
 
-  if (isToolPermitted("subagent", allowedTools)) {
+  if (isSpawnAgentPermitted(allowedTools)) {
     addTool(createSubagentTool(nestedOptions) as Tool);
   }
   if (isToolPermitted("subagent_batch", allowedTools)) {

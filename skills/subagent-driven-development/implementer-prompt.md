@@ -1,6 +1,6 @@
 # Implementer Subagent Prompt Template
 
-Use this template when dispatching an implementer subagent. Fill placeholders, then call `subagent` with these arguments:
+Use this template when dispatching an implementer subagent. Fill placeholders, then call `spawn_agent` with these arguments:
 
 ```yaml
 task_name: "implementer_t[N]"

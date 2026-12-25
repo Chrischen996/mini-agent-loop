@@ -1,4 +1,5 @@
 import type { Tool } from "../tools/types.ts";
+import { findSpawnAgentTool } from "../subagent/tool-helpers.ts";
 
 /**
  * Start a read-only research sub-agent for `/bg <task>` and return its task id.
@@ -6,7 +7,7 @@ import type { Tool } from "../tools/types.ts";
  * Extracted from `AgentSessionApp` so the component only wires dependencies and
  * reports the outcome. The component is over the repo's file-size budget, and
  * this block has no React state of its own: it is a pure call into the
- * `subagent` tool plus result shaping.
+ * `spawn_agent` tool plus result shaping.
  *
  * The TUI's subagent tool has a task registry but no detached-worker fork, so
  * `runInBackground` runs the loop in this process (no worktree, no bypass). The
@@ -45,7 +46,7 @@ export async function launchBackgroundResearchTask(
   deps: LaunchBackgroundTaskDeps,
 ): Promise<LaunchBackgroundTaskResult> {
   try {
-    const subagentTool = deps.getTools().find((tool) => tool.name === "subagent");
+    const subagentTool = findSpawnAgentTool(deps.getTools());
     if (!subagentTool) {
       return { error: "The subagent tool is not available in this session." };
     }

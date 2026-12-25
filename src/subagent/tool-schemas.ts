@@ -47,7 +47,7 @@ export function buildSubagentParameters(): JsonSchema {
         type: "array",
         items: { type: "string" },
         description:
-          "List of tool names the sub-agent may use. Omit to inherit parent workspace tools plus nested delegation tools (subagent, subagent_batch, scoped task tools). An explicit list also governs delegation tools (include subagent/subagent_batch to allow nesting).",
+          "List of tool names the sub-agent may use. Omit to inherit parent workspace tools plus nested delegation tools (spawn_agent, subagent_batch, scoped task tools). An explicit list also governs delegation tools (include spawn_agent/subagent_batch to allow nesting; legacy subagent is accepted).",
       },
       model: {
         type: "string",

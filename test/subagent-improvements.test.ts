@@ -67,6 +67,7 @@ describe("subagent delegation improvements", () => {
     it("mentions orchestrator preference and subagent tools", () => {
       const prompt = buildSystemPrompt("bypass");
       assert.match(prompt, /orchestrator/i);
+      assert.match(prompt, /spawn_agent/);
       assert.match(prompt, /subagent_batch/);
       assert.match(prompt, /Delegate when/i);
       assert.match(prompt, /Handle directly only/i);
@@ -80,6 +81,7 @@ describe("subagent delegation improvements", () => {
       assert.match(fragment, /Coordinator Mode/);
       assert.match(fragment, /preflight child agent already ran/i);
       assert.match(fragment, /At most 2 direct exploration/);
+      assert.match(fragment, /spawn_agent/);
       assert.match(fragment, /subagent_batch/);
       assert.doesNotMatch(fragment, /coder|researcher|reviewer/i);
     });

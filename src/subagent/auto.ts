@@ -1,3 +1,5 @@
+import { SPAWN_AGENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from "./tool-helpers.ts";
+
 /** Configuration for the explicit opt-in legacy code-level subagent preflight. */
 export type AutoSubagentOptions = {
   /** Enable the preflight. Undefined/false keeps the model-driven delegation flow. */
@@ -55,7 +57,8 @@ export const EXPLORATION_TOOL_NAMES = new Set([
 
 /** Tools that count as proper delegation. */
 export const DELEGATION_TOOL_NAMES = new Set([
-  "subagent",
+  SPAWN_AGENT_TOOL_NAME,
+  SUBAGENT_TOOL_NAME,
   "subagent_batch",
 ]);
 
@@ -66,7 +69,7 @@ const CODE_PATTERN =
 const INVESTIGATION_PATTERN =
   /(?:分析|调查|排查|梳理|总结|审查|检查|解释|研究|analy[sz]e|investigate|review|inspect|explain|research|trace|summarize|overview)/i;
 const EXPLICIT_DELEGATION_PATTERN =
-  /(?:子\s*agent|子代理|sub[- ]?agent|delegate|委托|delegat(?:e|ion))/i;
+  /(?:子\s*agent|子代理|spawn[_ -]?agent|sub[- ]?agent|delegate|委托|delegat(?:e|ion))/i;
 // Strong signals: tasks that clearly benefit from parallel or specialized delegation
 const COMPLEX_TASK_PATTERN =
   /(?:多个|多种|一批|several|multiple files|multiple tests|batch|parallel|concurrent)/i;
@@ -249,7 +252,7 @@ export function buildCoordinatorPromptFragment(input: {
 
   return [
     "### Coordinator Mode",
-    "You are the orchestrator. Delegate multi-file work to subagent/subagent_batch.",
+    "You are the orchestrator. Delegate multi-file work to spawn_agent/subagent_batch.",
     preflightLine,
     budget,
     "Use subagent_batch for independent parallel work.",

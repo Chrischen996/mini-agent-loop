@@ -393,9 +393,10 @@ checkpoint fields and request examples.
 
 ### Legacy automatic subagent preflight (opt-in)
 
-Subagent delegation is model-driven by default: the parent calls `subagent` or
-`subagent_batch` itself with a model-chosen `task_name` and `message`. No
-host-side preflight runs when `MINI_AGENT_AUTO_SUBAGENT` is unset.
+Subagent delegation is model-driven by default: the parent calls `spawn_agent`
+or `subagent_batch` itself with a model-chosen `task_name` and `message`. The
+legacy `subagent` name remains accepted as an alias. No host-side preflight runs
+when `MINI_AGENT_AUTO_SUBAGENT` is unset.
 
 Set `MINI_AGENT_AUTO_SUBAGENT=1` (`true`, `yes`, or `on`) to opt into the legacy
 deterministic code-level preflight. In that mode, the loop scores the first
@@ -411,7 +412,7 @@ Simple single-step prompts (for example “读一下 package.json”) are intent
 not delegated. When a request is delegated, the parent also enters **coordinator
 mode**: it gets a stronger orchestrator prompt and may only make a small number
 of direct exploration tool calls (`read`/`grep`/`find`/`ls`/`codebase_*`) before
-further deep work must go through `subagent` / `subagent_batch`. The preflight
+further deep work must go through `spawn_agent` / `subagent_batch`. The preflight
 uses a focused child task (not the raw user prompt blob) and returns recoverable
 partial progress when a budget/policy stop is hit or no clean final summary is produced,
 instead of hard-failing the whole delegation. The preflight option is not
@@ -1417,7 +1418,7 @@ text after `/specdev` is treated as the requirement. The old `/spec`,
    for the Base URL, API key and thinking level, binds the result to the `coder`
    role without switching the planning model, and resumes the same run. Direct
    mode uses the current session model for the coder phase and a read-only direct
-   reviewer phase without calling `subagent`. Subagent mode refuses to
+   reviewer phase without calling `spawn_agent`. Subagent mode refuses to
    execute without a coder model and never falls back to the planning model. The
    previous permission mode is restored in a `finally`, on success, failure and
    cancellation alike. With default `maxRounds = 2`, a failing round retries with

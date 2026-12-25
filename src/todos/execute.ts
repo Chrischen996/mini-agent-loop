@@ -153,7 +153,7 @@ export function parseSubagentReceipt(content: string): TaskExecution {
 
 /**
  * Runs one subagent-plan task and reports the outcome. The TUI wires this to
- * the `subagent` tool; tests inject a mock.
+ * the `spawn_agent` tool; tests inject a mock.
  */
 export type SubagentExecutor = (plan: SubagentTaskCommand, signal?: AbortSignal) => Promise<TaskExecution>;
 

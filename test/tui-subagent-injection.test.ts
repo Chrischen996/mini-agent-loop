@@ -70,7 +70,7 @@ describe("SpecDev subagent injection (P0-1)", () => {
     await execute();
     // canSpawnChildren = depth(1) < maxDepth(1) is false, so nested
     // subagent tools are never added.
-    assert.ok(!names.includes("subagent"), `SpecDev child must not get a nested subagent, got [${names}]`);
+    assert.ok(!names.includes("spawn_agent"), `SpecDev child must not get a nested spawn_agent, got [${names}]`);
     assert.ok(!names.includes("subagent_batch"), `SpecDev child must not get batch, got [${names}]`);
   });
 
@@ -80,7 +80,7 @@ describe("SpecDev subagent injection (P0-1)", () => {
     // Default maxDepth is 3, so depth 1 < 3 → the nested subagent tool is
     // appended. This is the ordinary agent loop's recursion behaviour that
     // the SpecDev cap must NOT touch.
-    assert.ok(names.includes("subagent"), `ordinary loop child must keep nested subagent, got [${names}]`);
+    assert.ok(names.includes("spawn_agent"), `ordinary loop child must keep nested spawn_agent, got [${names}]`);
   });
 
   it("two factory instances never cross-contaminate cached tool sets", () => {
@@ -137,6 +137,24 @@ describe("SpecDev subagent injection (P0-1)", () => {
       dispatch: () => undefined,
     });
     assert.match(String(unknown.result.content), /Unknown tool: no_such_tool/);
+  });
+
+  it("direct tool resolution accepts the canonical spawn_agent name", async () => {
+    const specdevTools = new SubagentToolsFactory().getTools(buildSpecdevSubagentToolsDeps(baseInput()));
+    const manager = new PermissionManager("plan");
+    const { result } = await runDirectTool("spawn_agent", {
+      task_name: "worker",
+      message: "t",
+      runInBackground: false,
+    }, {
+      allTools: [echoTool()],
+      extraTools: specdevTools,
+      permissionSessionId: "s",
+      getPermissionManager: () => manager,
+      abortSignal: new AbortController().signal,
+      dispatch: () => undefined,
+    });
+    assert.ok(!/Unknown tool: spawn_agent/.test(String(result.content)), `spawn_agent must resolve through extraTools: ${String(result.content)}`);
   });
 
   it("a direct-command-launched subagent receives a host-consistent permission turn", async () => {

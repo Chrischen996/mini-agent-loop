@@ -3,7 +3,7 @@
 
 **Purpose:** Review completed work against requirements and code quality standards before it cascades into more work.
 
-Use this template when dispatching a code reviewer subagent. Fill placeholders, then call `subagent` with these arguments (filter `tools` to read-only tools present in your parent toolset):
+Use this template when dispatching a code reviewer subagent. Fill placeholders, then call `spawn_agent` with these arguments (filter `tools` to read-only tools present in your parent toolset):
 
 ````markdown
 task_name: "code_reviewer"

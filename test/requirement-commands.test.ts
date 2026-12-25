@@ -376,12 +376,12 @@ describe("runSpecCommand", () => {
         },
       }));
 
-      // Both roles ran through the direct subagent tool, in the foreground.
+      // Both roles ran through the canonical spawn_agent tool, in the foreground.
       const coderCall = calls.find((call) => call.agentType === "coder");
       const reviewerCall = calls.find((call) => call.agentType === "reviewer");
       assert.ok(coderCall, "coder sub-agent was called");
       assert.ok(reviewerCall, "reviewer sub-agent was called");
-      assert.equal(coderCall!.toolName, "subagent");
+      assert.equal(coderCall!.toolName, "spawn_agent");
       assert.equal(coderCall!.runInBackground, false);
       assert.equal(reviewerCall!.runInBackground, false);
       assert.equal(coderCall!.taskName, "specdev_coder");

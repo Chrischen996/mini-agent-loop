@@ -259,11 +259,11 @@ Continue 按钮会从保存的检查点分配新的默认预算。`POST /api/ses
 
 ### 旧的自动子代理预检（显式 opt-in）
 
-子代理委派默认由模型驱动：父模型自行使用模型选择的 `task_name` 和 `message` 调用 `subagent` 或 `subagent_batch`。未设置 `MINI_AGENT_AUTO_SUBAGENT` 时，宿主不会运行预检。
+子代理委派默认由模型驱动：父模型自行使用模型选择的 `task_name` 和 `message` 调用 `spawn_agent` 或 `subagent_batch`；旧名称 `subagent` 仍作为兼容别名接受。未设置 `MINI_AGENT_AUTO_SUBAGENT` 时，宿主不会运行预检。
 
 设置 `MINI_AGENT_AUTO_SUBAGENT=1`（`true`、`yes` 或 `on`）可显式启用旧的确定性代码级预检。启用后，循环会用可解释的信号对第一条用户请求评分（多步骤语言、代码/工作区上下文、写入/审查意图、深范围、网络研究，以及显式的「delegate/subagent」措辞）。当评分达到 `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE`（默认 `2`）时，它会在父模型调用之前运行**一个**子代理，并把结果注入父代理上下文。该旧预检使用通用的 `preflight` 子代理身份，而不是选择预先定义的专业角色。
 
-简单的单步骤提示（例如「读一下 package.json」）有意不做委派。当请求被委派时，父代理还会进入**协调器模式（coordinator mode）**：它会获得更强的编排提示词，并且只允许少量直接探索工具调用（`read`/`grep`/`find`/`ls`/`codebase_*`），更深入的工作必须通过 `subagent` / `subagent_batch` 进行。预检使用聚焦的子任务（而不是原始用户提示词的大段文本），当命中预算/策略停止而没有生成干净的最终总结时，返回可恢复的部分进展，而不是让整个委派硬失败。预检选项不会传播到嵌套子代理，因此不会递归。
+简单的单步骤提示（例如「读一下 package.json」）有意不做委派。当请求被委派时，父代理还会进入**协调器模式（coordinator mode）**：它会获得更强的编排提示词，并且只允许少量直接探索工具调用（`read`/`grep`/`find`/`ls`/`codebase_*`），更深入的工作必须通过 `spawn_agent` / `subagent_batch` 进行。预检使用聚焦的子任务（而不是原始用户提示词的大段文本），当命中预算/策略停止而没有生成干净的最终总结时，返回可恢复的部分进展，而不是让整个委派硬失败。预检选项不会传播到嵌套子代理，因此不会递归。
 
 对于明确复杂的工作，`subagent_batch` 接受 `growth` 请求，在启动任何子代理前先编译一个有界的父级规划 DAG（`1 → N → N² …`）。每个子代理都会收到父级结果，波次串行执行，并由 `maxTotalChildren` 截断 DAG。`growthFactor` 限制为 2–10，`maxWaves` 限制为 1–5，`maxTotalChildren` 限制为 1–10；无效请求会在不启动子代理的情况下被拒绝。这是显式 opt-in 能力，与旧的 opt-in 预检完全分开。对可写 growth 工作应启用 token/call/concurrency 预算，并配置 `isolation: "worktree"`。
 

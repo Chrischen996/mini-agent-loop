@@ -9,14 +9,14 @@ Execute plan by dispatching a fresh implementer subagent per task, a task review
 
 ## mini-agent-loop Dispatch Contract
 
-This skill runs on `mini-agent-loop`'s native `subagent` tool. Use these exact parameters — do not use Claude Code `Agent`/`Task` or Codex `spawn_agent` syntax:
+This skill runs on `mini-agent-loop`'s native `spawn_agent` tool. Use these parameters; the legacy `subagent` name is accepted as an alias:
 
-- **Dispatch one blocking child:** call `subagent` with `task_name` (unique per role/round, e.g. `implementer_t1`, `reviewer_t1_r1`, matching `/^[a-z0-9_]+$/`, never `root`), `message` (the filled prompt template), `fork_turns: "none"` (REQUIRED: mini-agent-loop defaults `fork_turns` to `"all"`, which leaks controller history into isolated implementers/reviewers), `runInBackground: false`, and `model` (model reference per Model Selection; omit to inherit session model, or pass `agent_type` such as `"coder"`/`"reviewer"` only when a session role model is configured).
-- **Tools allowlist:** omit `tools` for implementers (inherits workspace tools). For reviewers pass `tools` with only read/inspection tools that exist in your current toolset (e.g. `["read", "grep", "find", "ls", "batch_search", "git_status", "git_diff"]` filtered to the ones you actually have). Never grant `subagent`, `subagent_batch`, or write tools to reviewers.
+- **Dispatch one blocking child:** call `spawn_agent` with `task_name` (unique per role/round, e.g. `implementer_t1`, `reviewer_t1_r1`, matching `/^[a-z0-9_]+$/`, never `root`), `message` (the filled prompt template), `fork_turns: "none"` (REQUIRED: mini-agent-loop defaults `fork_turns` to `"all"`, which leaks controller history into isolated implementers/reviewers), `runInBackground: false`, and `model` (model reference per Model Selection; omit to inherit session model, or pass `agent_type` such as `"coder"`/`"reviewer"` only when a session role model is configured).
+- **Tools allowlist:** omit `tools` for implementers (inherits workspace tools). For reviewers pass `tools` with only read/inspection tools that exist in your current toolset (e.g. `["read", "grep", "find", "ls", "batch_search", "git_status", "git_diff"]` filtered to the ones you actually have). Never grant `spawn_agent`, `subagent_batch`, or write tools to reviewers.
 - **Parallel read-only reviewers (optional):** independent reviews MAY use `subagent_batch` with `mode: "sync"` and `tasks: [{ label, task_name, task, fork_turns: "none", tools, model }]`. Never run implementers in parallel.
-- **Resume a completed implementer (fix rounds 1–3):** call `subagent` with `resumeFrom: "<taskId>"`, `message` (the open findings + report-file path), `fork_turns: "none"`, and `runInBackground: false` (omit `task_name` — the original task identity is retained).
+- **Resume a completed implementer (fix rounds 1–3):** call `spawn_agent` with `resumeFrom: "<taskId>"`, `message` (the open findings + report-file path), `fork_turns: "none"`, and `runInBackground: false` (omit `task_name` — the original task identity is retained).
   - Obtain `<taskId>` from `subagent_tasks` (match by `taskName` or `task` text; call `subagent_tasks` right after a blocking dispatch to record the mapping in your ledger). The blocking text result itself does not include the task ID.
-- **Background dispatch (only when you have local work to do meanwhile):** call `subagent` with `runInBackground: true` — it returns `Started sub-agent task <taskId>...`. Do NOT poll in a tight loop; do other coordination work, then call `subagent_wait` with `{ taskIds: ["<taskId>"], timeoutMs: 600000 }`, and read details with `subagent_output` if needed.
+- **Background dispatch (only when you have local work to do meanwhile):** call `spawn_agent` with `runInBackground: true` — it returns `Started sub-agent task <taskId>...`. Do NOT poll in a tight loop; do other coordination work, then call `subagent_wait` with `{ taskIds: ["<taskId>"], timeoutMs: 600000 }`, and read details with `subagent_output` if needed.
 - **Send follow-up to a still-running child:** call `subagent_send` with `{ taskId, message }` only while its status is `running`. Prefer `resumeFrom` for completed tasks so you get the answer synchronously.
 - **Scripts and templates:** run bash scripts via the `bash` tool using the directory that contains this `SKILL.md` (e.g. `bash "<skill-dir>/scripts/sdd-workspace" PLAN_FILE`). Template links (`./implementer-prompt.md`, `./task-reviewer-prompt.md`, `./re-review-prompt.md`, `../requesting-code-review/code-reviewer.md`) are relative to this file.
 
@@ -292,7 +292,7 @@ and fix-round diffs need it.
 - If an earlier task parked a finding in the area this task touches, carry
   a pointer to that ledger entry in the dispatch.
 - Record the implementer's `taskId` (via `subagent_tasks` right after the
-  blocking dispatch) in your ledger — fix-loop rounds 1-3 call `subagent`
+  blocking dispatch) in your ledger — fix-loop rounds 1-3 call `spawn_agent`
   with `resumeFrom: "<taskId>"`.
 - Never dispatch multiple implementation subagents in parallel (conflicts).
 

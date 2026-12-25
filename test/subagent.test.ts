@@ -105,7 +105,8 @@ describe("createSubagentTool", () => {
       });
 
       const params = tool.parameters as Record<string, any>;
-      assert.equal(tool.name, "subagent");
+      assert.equal(tool.name, "spawn_agent");
+      assert.deepEqual(tool.aliases, ["subagent"]);
       assert.equal(tool.displayName, "Spawn Agent");
       assert.ok(tool.description.includes("task_name"));
       assert.ok(tool.description.includes("no pre-defined specialist profiles"));
@@ -337,7 +338,7 @@ describe("createSubagentTool", () => {
       });
 
       await tool.execute({ task_name: "leaf_task", message: "check tools" });
-      assert.ok(!toolNames.includes("subagent"), `Expected no subagent tool, got: [${toolNames}]`);
+      assert.ok(!toolNames.includes("spawn_agent"), `Expected no spawn_agent tool, got: [${toolNames}]`);
       assert.ok(toolNames.includes("echo"));
     });
 
@@ -357,7 +358,7 @@ describe("createSubagentTool", () => {
       });
 
       await tool.execute({ task_name: "mid_task", message: "check nested" });
-      assert.ok(toolNames.includes("subagent"), `Expected subagent tool, got: [${toolNames}]`);
+      assert.ok(toolNames.includes("spawn_agent"), `Expected spawn_agent tool, got: [${toolNames}]`);
       assert.ok(toolNames.includes("echo"));
     });
   });
@@ -688,6 +689,33 @@ describe("createSubagentTool", () => {
       assert.ok(toolNames.includes("tracker"), `Should include tracker, got: [${toolNames}]`);
       assert.ok(!toolNames.includes("echo"), `Should NOT include echo, got: [${toolNames}]`);
       assert.ok(!toolNames.includes("missing_tool"), "unknown allowlist entries must not create tools");
+    });
+
+    it("allows nested spawning with either the canonical or legacy allowlist name", async () => {
+      for (const delegationName of ["spawn_agent", "subagent"]) {
+        const toolNames: string[] = [];
+        const chatSpy: ChatFn = async (_config, _messages, tools) => {
+          if (tools) toolNames.push(...tools.map((t: Tool) => t.name));
+          return { role: "assistant", content: "nested allowed" };
+        };
+        const tool = createSubagentTool({
+          parentLlm: dummyLlm,
+          parentTools: [],
+          maxDepth: 3,
+          currentDepth: 0,
+          chat: chatSpy,
+        });
+
+        await tool.execute({
+          task_name: "nested_allowlist_task",
+          message: "check nested allowlist",
+          tools: [delegationName],
+        });
+        assert.ok(
+          toolNames.includes("spawn_agent"),
+          `${delegationName} allowlist must expose canonical spawn_agent, got: [${toolNames}]`,
+        );
+      }
     });
 
     it("inherits all parent tools (minus subagent) when no whitelist given", async () => {
@@ -1515,7 +1543,7 @@ describe("createSubagentTool", () => {
   // ── Integration with parent loop ───────────────────────────────────────────
 
   describe("integration with parent loop", () => {
-    it("parent loop can call subagent and get result as tool output", async () => {
+    it("parent loop can call the legacy subagent alias and get tool output", async () => {
       const { runAgentLoop } = await import("../src/loop.ts");
 
       const subagentTool = createSubagentTool({

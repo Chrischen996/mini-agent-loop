@@ -710,6 +710,8 @@ describe("standalone terminal render model", () => {
     assert.equal(displaySubagentTask("You are the researcher subagent.\\nUser request:\\nInspect the terminal layout"), "Inspect the terminal layout");
     assert.equal(displaySubagentTask("You are a researcher subagent\nGather only the key facts\nInspect the terminal layout"), "Inspect the terminal layout");
     assert.equal(displaySubagentTask("task=Inspect the terminal layout"), "Inspect the terminal layout");
+    assert.equal(isSubagentToolName("spawn_agent"), true);
+    assert.equal(isSubagentToolName("functions.spawn_agent"), true);
     assert.equal(isSubagentToolName("functions.subagent"), true);
     assert.equal(isSubagentToolName("mcp.subagent_batch"), true);
     assert.equal(isSubagentToolName("assistant"), false);
@@ -721,6 +723,7 @@ describe("standalone terminal render model", () => {
 
   it("recognizes only serialized subagent calls as assistant protocol noise", () => {
     assert.equal(isSubagentProtocolText("subagent(task_name=researcher, message=Inspect files)"), true);
+    assert.equal(isSubagentProtocolText("spawn_agent(task_name=researcher, message=Inspect files)"), true);
     assert.equal(isSubagentProtocolText("functions.subagent(task_name=researcher, message=Inspect files)"), true);
     assert.equal(isSubagentProtocolText("Please explain subagent(task=Inspect files)"), false);
     assert.equal(isSubagentProtocolText("The task is complete."), false);

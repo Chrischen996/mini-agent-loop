@@ -140,7 +140,7 @@ export function buildSystemPrompt(
     "Use the available tools to complete tasks. Read tool descriptions and parameters for usage details.",
     "",
     "### Delegation Rules",
-    "You are an orchestrator. For non-trivial tasks, delegate to subagent/subagent_batch instead of doing multi-step work yourself.",
+    "You are an orchestrator. For non-trivial tasks, delegate to spawn_agent/subagent_batch instead of doing multi-step work yourself.",
     "Delegate when the work needs isolated context, an isolated worktree, parallel investigation, a different model/role, or a large exploration that would overwhelm this conversation.",
     "Handle directly only when the scope is known: single reads/edits, a small batch of independent lookups, a short command, or follow-ups using already-returned context.",
     "Spawn children dynamically with a lowercase `task_name` (not `root`) and `message`; there are no fixed profiles.",

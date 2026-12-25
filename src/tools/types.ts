@@ -91,6 +91,8 @@ export type ToolSource =
 
 export type Tool<TArgs = Record<string, unknown>> = {
   name: string;
+  /** Additional call names accepted for backwards-compatible dispatch. */
+  aliases?: readonly string[];
   description: string;
   displayName?: string;
   source?: ToolSource;
@@ -106,4 +108,9 @@ export type ToolProvider = Tool[] | (() => Tool[]);
 
 export function resolveToolProvider(provider: ToolProvider): Tool[] {
   return typeof provider === "function" ? provider() : provider;
+}
+
+export function findToolForCall<T extends Tool>(tools: readonly T[], name: string): T | undefined {
+  return tools.find((tool) => tool.name === name)
+    ?? tools.find((tool) => tool.aliases?.includes(name));
 }

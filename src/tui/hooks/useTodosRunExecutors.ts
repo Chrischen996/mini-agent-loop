@@ -17,7 +17,7 @@ export type UseTodosRunExecutorsOptions = {
   getBgManager: () => BgTaskManager | null;
   getSessionId: () => string;
   subagentFactory: SubagentToolsFactory;
-  /** Resolve the live model's tools; the `subagent` tool is picked from these. */
+  /** Resolve the live model's tools; the `spawn_agent` tool is picked from these. */
   getTools: () => Tool[];
 };
 

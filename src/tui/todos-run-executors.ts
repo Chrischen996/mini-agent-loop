@@ -2,6 +2,7 @@ import type { BgTaskManager } from "../bg-tasks/manager.js";
 import type { Tool } from "../tools/types.ts";
 import type { SubagentToolsFactory, SubagentToolsFactoryDeps } from "./subagent-tools-factory.ts";
 import type { TodosRunExecutors } from "./tui-core/command-runners.ts";
+import { findSpawnAgentTool } from "../subagent/tool-helpers.ts";
 
 /**
  * Build the `/tasks run --parallel` executor set.
@@ -16,7 +17,7 @@ export type TodosRunExecutorsInput = {
   getBgManager: () => BgTaskManager | null;
   getSessionId: () => string;
   subagentFactory: SubagentToolsFactory;
-  /** Resolve the live model's tools; the `subagent` tool is picked from these. */
+  /** Resolve the live model's tools; the `spawn_agent` tool is picked from these. */
   getTools: () => Tool[];
 };
 
@@ -37,6 +38,9 @@ export function buildTodosRunExecutors(
     subagentFactory: input.subagentFactory as unknown as SubagentToolsFactoryDeps & {
       getTools: (deps: SubagentToolsFactoryDeps) => Tool[];
     },
-    getSubagentTools: () => input.getTools().filter((tool) => tool.name === "subagent"),
+    getSubagentTools: () => {
+      const tool = findSpawnAgentTool(input.getTools());
+      return tool ? [tool] : [];
+    },
   });
 }

@@ -48,7 +48,9 @@ function remoteTools(specs: LoopWorkerToolSpec[], runtimeRef: AgentRuntimeRef): 
     ...spec,
     execute: async (args: Record<string, unknown>): Promise<ToolResult> => {
       const id = `tool-${++nextRequestId}`;
-      const includeSnapshot = spec.name === "subagent" || spec.name === "subagent_batch";
+      const includeSnapshot = spec.name === "spawn_agent"
+        || spec.name === "subagent"
+        || spec.name === "subagent_batch";
       const runtimeSnapshot = includeSnapshot
         ? {
             ...(runtimeRef.agentPath ? { agentPath: runtimeRef.agentPath } : {}),

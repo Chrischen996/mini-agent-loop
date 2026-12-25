@@ -63,6 +63,7 @@ import type { ThinkingMode } from "../../thinking-policy.ts";
 export const SEND_NOW_WAIT_TOOLS = new Set([
   "bg_wait",
   "subagent_wait",
+  "spawn_agent",
   "subagent",
   "subagent_batch",
   "search_orchestrate",

@@ -3,7 +3,7 @@ import { validateToolArgs } from "../validate.ts";
 import { nextTodoRevision } from "../todo.ts";
 import { MODE_REQUEST_TOOL_NAME } from "../tools/mode-request.ts";
 import { readAskUserRequest } from "../communication/ask-user.ts";
-import type { Tool, ToolResult } from "../tools/types.ts";
+import { findToolForCall, type Tool, type ToolResult } from "../tools/types.ts";
 import type { AgentMessage, ToolCall, ToolResultMessage } from "../types.ts";
 import type { LoopEvent } from "../loop.ts";
 import type { PermissionTurnContext } from "../permissions.ts";
@@ -243,7 +243,7 @@ export async function executeTurnTools(
             },
           };
         }
-        const tool = turnTools.find((t) => t.name === call.name);
+        const tool = findToolForCall(turnTools, call.name);
         if (!tool) {
           return {
             call,
@@ -322,7 +322,7 @@ export async function executeTurnTools(
           isError: true,
         };
       } else {
-        const tool = turnTools.find((t) => t.name === call.name);
+        const tool = findToolForCall(turnTools, call.name);
         if (!tool) {
           result = {
             content: `Unknown tool: ${call.name}`,

@@ -30,10 +30,6 @@
       "lines": 1214
     },
     {
-      "path": "src/subagent/tool.ts",
-      "lines": 1203
-    },
-    {
       "path": "src/tui/AgentSessionApp.tsx",
       "lines": 1169,
       "note": "Session composition root; command, view, input, persistence, and agent-execution behavior are delegated to focused hooks and session modules. Keep this file limited to wiring and state ownership."

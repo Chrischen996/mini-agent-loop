@@ -68,6 +68,11 @@ describe("parseCliArgs", () => {
     assert.deepEqual(result.tools, ["bg_start", "bg_wait"]);
   });
 
+  it("accepts canonical and legacy subagent tool names", () => {
+    const result = parseCliArgs(["--tools", "spawn_agent,subagent", "run it"]);
+    assert.deepEqual(result.tools, ["spawn_agent", "subagent"]);
+  });
+
   it("parses --exclude-tools flag", () => {
     const result = parseCliArgs(["--exclude-tools", "bash", "go"]);
     assert.deepEqual(result.excludeTools, ["bash"]);

@@ -88,7 +88,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     "bg_snapshot", "bg_replay", "bg_search_logs", "bg_kill_by_tag", "bg_status_by_tag",
     "codebase_open", "codebase_search", "codebase_read", "codebase_explain",
     "web_search", "fetch_content", "get_search_content", "source_check",
-    "subagent", "git_status", "git_diff", "git_checkpoint", "git_undo", "git_branch_isolate",
+    "spawn_agent", "subagent", "git_status", "git_diff", "git_checkpoint", "git_undo", "git_branch_isolate",
     "validate_workspace",
     "batch_search", "apply_edits", "read_spill", "quick_outline", "workspace_snapshot",
   ]);

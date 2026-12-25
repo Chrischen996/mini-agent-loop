@@ -58,6 +58,7 @@ describe("automatic subagent preflight", () => {
     assert.ok(decision.reasons.includes("code/workspace context"));
     assert.equal(decideAutoSubagent("hello", { minScore: 3 }).shouldDelegate, false);
     assert.equal(decideAutoSubagent("请委托给 subagent", { minScore: 3 }).shouldDelegate, true);
+    assert.equal(decideAutoSubagent("Please use spawn_agent for this work", { minScore: 3 }).shouldDelegate, true);
   });
 
   it("uses one generic preflight task_name regardless of task wording", () => {

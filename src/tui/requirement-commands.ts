@@ -36,6 +36,7 @@ import { DEFAULT_MAX_ROUNDS, type CriterionJudgement } from "../requirement/loop
 import { runRequirementLoop, type LoopResult } from "../requirement/session.ts";
 import { runHostVerification, type VerificationReport } from "../requirement/verification.ts";
 import { loadProfileStore, resolveProfileStorePath } from "../profile-store.ts";
+import { SPAWN_AGENT_TOOL_NAME } from "../subagent/tool-helpers.ts";
 import type { TuiAction } from "./state.ts";
 
 /**
@@ -236,7 +237,7 @@ export type SpecRunDeps = {
   abortSignal?: AbortSignal;
 };
 
-/** Extract the text (and error flag) of a direct `subagent` tool call. */
+/** Extract the text (and error flag) of a direct `spawn_agent` tool call. */
 export function readSubagentResult(value: unknown): { text: string; isError: boolean } {
   if (!value || typeof value !== "object") return { text: "", isError: true };
   const result = (value as { result?: unknown }).result;
@@ -614,7 +615,7 @@ export async function runSpecExecution(
   };
 
   const callSubagent = async (request: SpecAgentSubagentRequest): Promise<string> => {
-    const raw = await deps.runDirectToolRef("subagent", {
+    const raw = await deps.runDirectToolRef(SPAWN_AGENT_TOOL_NAME, {
       task_name: request.taskName,
       message: request.message,
       fork_turns: "none",

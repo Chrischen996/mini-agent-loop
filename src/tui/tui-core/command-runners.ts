@@ -8,6 +8,7 @@
 import type { SlashCommand } from "../slash-commands.ts";
 import type { CommandContext, ParsedCommandArgs } from "./commands.ts";
 import { runDirectTool } from "../direct-tool-runner.ts";
+import { findSpawnAgentTool } from "../../subagent/tool-helpers.ts";
 import { applyTodoCommand, type LegacyTodoCommand } from "../todo-commands.ts";
 import { parseResumeCommand } from "../session-serialization.ts";
 import { formatAmbiguousSessionNotice, resolveSessionByPrefix } from "../session-serialization.ts";
@@ -249,7 +250,7 @@ export function todosRunExecutors(options: {
   };
   const subagent = async (plan: SubagentTaskCommand, signal?: AbortSignal) => {
     const tools = options.getSubagentTools?.() ?? [];
-    const subagentTool = tools.find((t) => t.name === "subagent");
+    const subagentTool = findSpawnAgentTool(tools);
     if (!subagentTool) throw new Error("subagent tool is not available");
     const result = await subagentTool.execute({
       runInBackground: false,

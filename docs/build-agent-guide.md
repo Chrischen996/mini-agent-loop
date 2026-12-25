@@ -110,6 +110,11 @@ A model-facing spawn call looks like:
 }
 ```
 
+`createSubagentTool` registers the canonical `spawn_agent` tool name. The
+legacy `subagent` name is accepted as a dispatch alias, so existing persisted
+transcripts and host integrations keep working without exposing two tools to
+the model.
+
 `task_name` is required and must match `^[a-z0-9_]+$`; `root`, `.`, and `..`
 are reserved. The canonical `agentPath` is derived from the parent path, for
 example `/root/trace_auth`. `message` is required for model calls (`task`

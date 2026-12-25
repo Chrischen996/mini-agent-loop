@@ -3,7 +3,7 @@ import type { LlmConfig } from "../llm/index.ts";
 import { resolveToolCapabilities } from "../runtime/tool-types.ts";
 import type { ThinkingMode } from "../thinking-policy.ts";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "../types.ts";
-import { resolveToolProvider, type Tool, type ToolProvider } from "../tools/types.ts";
+import { findToolForCall, resolveToolProvider, type Tool, type ToolProvider } from "../tools/types.ts";
 import type { StopReason } from "../loop/stall-policy.ts";
 import type {
   SubagentBatchTask,
@@ -12,9 +12,12 @@ import type {
 } from "./types.ts";
 
 export const DEFAULT_MAX_DEPTH = 3;
+export const SPAWN_AGENT_TOOL_NAME = "spawn_agent";
+/** Legacy model-facing name retained as an alias for existing callers. */
 export const SUBAGENT_TOOL_NAME = "subagent";
 export const SUBAGENT_TOOL_NAMES = new Set([
-  "subagent",
+  SPAWN_AGENT_TOOL_NAME,
+  SUBAGENT_TOOL_NAME,
   "subagent_batch",
   "subagent_tasks",
   "subagent_output",
@@ -22,6 +25,12 @@ export const SUBAGENT_TOOL_NAMES = new Set([
   "subagent_kill",
   "subagent_merge",
 ]);
+
+export function findSpawnAgentTool(tools: readonly Tool[]): Tool | undefined {
+  return findToolForCall(tools, SPAWN_AGENT_TOOL_NAME)
+    ?? findToolForCall(tools, SUBAGENT_TOOL_NAME);
+}
+
 export const REVIEW_SUBAGENT_TOOLS = [
   "read",
   "grep",
@@ -224,11 +233,13 @@ export function buildChildTools(
   // means "inherit the parent tool set".
   if (allowedNames !== undefined) {
     const nameSet = new Set(allowedNames);
-    filtered = all.filter((t) => nameSet.has(t.name));
+    filtered = all.filter((t) => nameSet.has(t.name) || t.aliases?.some((alias) => nameSet.has(alias)));
   }
 
   if (!allowRecursion) {
-    filtered = filtered.filter((t) => !SUBAGENT_TOOL_NAMES.has(t.name));
+    filtered = filtered.filter((tool) =>
+      !SUBAGENT_TOOL_NAMES.has(tool.name)
+      && !tool.aliases?.some((alias) => SUBAGENT_TOOL_NAMES.has(alias)));
   }
 
   filtered = filtered.filter((t) => !SESSION_ONLY_TOOL_NAMES.has(t.name));

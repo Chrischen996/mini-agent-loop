@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { TuiAction } from "./state.ts";
 import type { PermissionManager } from "../permissions.ts";
 import type { ToolCall } from "../types.ts";
-import type { ToolProvider, ToolResult } from "../tools/types.ts";
-import { resolveToolProvider } from "../tools/types.ts";
+import type { Tool, ToolProvider, ToolResult } from "../tools/types.ts";
+import { findToolForCall, resolveToolProvider } from "../tools/types.ts";
+import { SPAWN_AGENT_TOOL_NAME, findSpawnAgentTool } from "../subagent/tool-helpers.ts";
 import { ToolExecutionBroker } from "../runtime/tool-execution-broker.ts";
 import { nextTodoRevision } from "../todo.ts";
 import type { RuntimeExecutionContext } from "../runtime/policy-types.ts";
@@ -18,8 +19,9 @@ export type DirectToolRunnerDeps = {
   runtimeContext?: RuntimeExecutionContext;
   /**
    * Extra tool set consulted when `allTools` has no tool of the requested
-   * name. The SpecDev path uses this to resolve `subagent` against the
-   * depth-capped factory tool set that the ordinary agent loop never sees.
+   * name. The SpecDev path uses this to resolve `spawn_agent` (or its legacy
+   * `subagent` alias) against the depth-capped factory tool set that the
+   * ordinary agent loop never sees.
    * Resolution order is strict: `allTools` first, then this set. When the
    * name is in neither, the explicit `Unknown tool` result is returned —
    * never a silent fallback.
@@ -42,8 +44,11 @@ export async function runDirectTool(
 ): Promise<DirectToolRunResult> {
   const { allTools, permissionSessionId, getPermissionManager, abortSignal, dispatch } = deps;
 
-  const tool = resolveToolProvider(allTools).find((t) => t.name === toolName)
-    ?? (deps.extraTools ? resolveToolProvider(deps.extraTools).find((t) => t.name === toolName) : undefined);
+  const findTool = (tools: Tool[]): Tool | undefined =>
+    findToolForCall(tools, toolName)
+    ?? (toolName === SPAWN_AGENT_TOOL_NAME ? findSpawnAgentTool(tools) : undefined);
+  const tool = findTool(resolveToolProvider(allTools))
+    ?? (deps.extraTools ? findTool(resolveToolProvider(deps.extraTools)) : undefined);
   const fakeCall: ToolCall = { id: `direct-${randomUUID()}`, name: toolName, arguments: args };
 
   if (!tool) {

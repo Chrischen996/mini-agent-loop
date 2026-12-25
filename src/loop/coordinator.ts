@@ -108,7 +108,7 @@ export class CoordinatorController {
             content: [
               `Coordinator mode blocked direct exploration tool \`${tool.name}\`.`,
               `Budget exhausted (${this.directExplorationUsed}/${this.maxDirectExploration}).`,
-              "Use `subagent` or `subagent_batch` for deeper exploration/implementation, then synthesize the results.",
+              "Use `spawn_agent` or `subagent_batch` for deeper exploration/implementation, then synthesize the results.",
               `Suggested task_name: ${this.coordinatorTaskName}.`,
             ].join(" "),
             isError: true,

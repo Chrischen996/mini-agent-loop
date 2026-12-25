@@ -379,7 +379,7 @@ describe("subagent integration wiring", () => {
 
       assert.notEqual(result.isError, true, textOf(result));
       const childTools = leadToolsSnapshot;
-      assert.ok(childTools.includes("subagent"), `child missing subagent: ${childTools}`);
+      assert.ok(childTools.includes("spawn_agent"), `child missing spawn_agent: ${childTools}`);
       assert.ok(childTools.includes("subagent_batch"), `child missing subagent_batch: ${childTools}`);
       assert.ok(childTools.includes("subagent_wait"));
       assert.ok(!childTools.includes("subagent_merge"), "child must not get subagent_merge");
@@ -471,7 +471,7 @@ describe("subagent integration wiring", () => {
           },
           subagentEnabled: true,
         });
-        const sub = Array.from(typeof webSet.tools === "function" ? webSet.tools() : webSet.tools).find((t) => t.name === "subagent")!;
+        const sub = Array.from(typeof webSet.tools === "function" ? webSet.tools() : webSet.tools).find((t) => t.name === "spawn_agent")!;
         await sub.execute({ task_name: "res", message: "find", agent_type: "researcher", fork_turns: "none", runInBackground: false }, undefined, { sessionId: "web-s1" });
         assert.deepEqual(seenModels, ["custom/fast-model"]);
       } finally {
