@@ -1,0 +1,244 @@
+test/llm.test.ts
+  s_95d9ab2e014a10::t_da982d97c80ef5 489-490
+  s_95d9ab2e014a10::t_5f90aca997a896 530-555
+src/server/routes/model-providers.ts
+  s_95d9ab2e014a10::t_b1b3585cd4e5f0 7,9,28,40,60-72,79,102-108,113,132-134,137,150
+  s_95d9ab2e014a10::t_a63aa96f02e62e 130-131
+src/tui/hooks/useAutocomplete.ts
+  s_95d9ab2e014a10::t_97abe917ca3332 520-521,523,525-527
+  s_95d9ab2e014a10::t_a1b3cce6bb81d9 508,522,524
+  s_95d9ab2e014a10::t_42a5cc94c335a7 1-7,13,34-39,66-78,90-92,122-153,184,210,287,296,373,448,481,503-507,509-519,528-550,577,596,644
+test/custom-provider-sync.test.ts
+  s_95d9ab2e014a10::t_9f1091e52b25e0 81-85,317-322
+  s_95d9ab2e014a10::t_90338274340eb6 1-42,44-80,86-316,323-362
+  s_95d9ab2e014a10::t_408732030eadad 43
+src/tui/picker-window.ts
+  s_95d9ab2e014a10::t_9c871d2fb145a4 144
+src/tui/hooks/useKeyboardHandler.ts
+  s_95d9ab2e014a10::t_cd88f26b9d24c2 45-48,79-80,95,98-113,396-410
+test/model-providers.test.ts
+  s_95d9ab2e014a10::t_f58590d7f533b9 56
+test/tui-consistency.test.ts
+  s_95d9ab2e014a10::t_171a3aa3d31e1c 371
+src/tui/input-utils.ts
+  s_95d9ab2e014a10::t_f665ec389daaf8 2-3,110
+src/tui/model-picker.ts
+  s_95d9ab2e014a10::t_4891c8a85a88ce 1,7-9,13-71
+  s_95d9ab2e014a10::t_9a4c6f17a12b36 105
+  s_95d9ab2e014a10::t_20857cf16c92f3 72
+src/tui/terminal-overlay-lines.ts
+  s_95d9ab2e014a10::t_eb4f8fecaca2d0 550
+  s_95d9ab2e014a10::t_8918ef141ddf18 41-46,541,544-549,572
+test/models.test.ts
+  s_95d9ab2e014a10::t_4ae90c9b7cb658 547-548
+  s_95d9ab2e014a10::t_8bd3922fd79e94 605-606,614-615
+src/relay.ts
+  s_95d9ab2e014a10::t_da982d97c80ef5 147
+  s_95d9ab2e014a10::t_5ff958ff749227 144,146
+src/tui/features/model-profile/index.ts
+  s_95d9ab2e014a10::t_ecd4299e520d78 6,346-351,353,355-357
+  s_95d9ab2e014a10::t_bc176da75a0023 324
+  s_95d9ab2e014a10::t_08b9bd68f037e4 30,271-275,283,293-297
+  s_95d9ab2e014a10::t_9d698d66fb3ce8 246,305,320,322
+  s_95d9ab2e014a10::t_f5b8e94bb6b5b7 1,32,184-186,194-200,202,209,229,235,242-245,312,335,343-344,354,362-363,369-371,373-374,379,395-397,399-400,402-404
+  s_95d9ab2e014a10::t_4022b359b4627f 183,189-193,203,206,210,214,217-224,227,238-241,247-248,250-270,276-282,284-292,298-304,306-309,313-316,319,332,334,338,345,352,364,368,372,380-394,398,401,411,415,423,427,434,450-503,505-514,524,528,531
+  s_95d9ab2e014a10::t_ec705029d1c76a 18,21,23,26-27,29
+src/tui/AgentSessionApp.tsx
+  s_95d9ab2e014a10::t_6f69751f705df3 686
+  s_95d9ab2e014a10::t_5aa80cdd2b1dc6 92,524,561-562
+  s_95d9ab2e014a10::t_cd88f26b9d24c2 786
+test/add-custom-model.test.ts
+  s_95d9ab2e014a10::t_4a6e4cc9782a18 12,45-49,60-61,140-163,165-183,185-188
+  s_95d9ab2e014a10::t_421d608af867ec 227-288,304,494
+  s_95d9ab2e014a10::t_a430b724a0634f 164,184,189-226,289-303
+  s_95d9ab2e014a10::t_4ae90c9b7cb658 15,425-493
+  s_95d9ab2e014a10::t_3e895b964f26e6 50-59
+  s_95d9ab2e014a10::t_d573e8b704a4e2 95
+  s_95d9ab2e014a10::t_6ef85e5c4a96ec 305
+  s_95d9ab2e014a10::t_1301461cb76989 495
+test/model-switcher.test.ts
+  s_95d9ab2e014a10::t_6d8e3e0716286d 107-139
+src/profile-store.ts
+  s_95d9ab2e014a10::t_9c871d2fb145a4 599,601,608
+  s_95d9ab2e014a10::t_c983056388479e 52-55,82-83,142-147,185-186,298-301,329-330,515-541,603-607,610,641-764
+  s_95d9ab2e014a10::t_7730c67b006fcf 479,487,496
+  s_95d9ab2e014a10::t_8520a875b48bdf 600,602,609
+  s_95d9ab2e014a10::t_a765e443150504 765,827-854,888
+  s_95d9ab2e014a10::t_934ac21afbef1d 766
+test/tui-provider-delete.test.ts
+  s_95d9ab2e014a10::t_7c125862e1eb41 346-348
+  s_95d9ab2e014a10::t_7a1e3ab44f0291 49,54,56
+  s_95d9ab2e014a10::t_94ffc582d7f46e 6,329-331,349-364
+  s_95d9ab2e014a10::t_a133ef7125f701 1-5,7-48,50-53,55,57-328,332-345
+test/add-custom-model-advanced.test.ts
+  s_95d9ab2e014a10::t_6314554a170e9e 1-69,71-266,268-432,434-584,586-615
+  s_95d9ab2e014a10::t_587fda8c47dc8c 70
+  s_95d9ab2e014a10::t_e8055e527cb6e3 267,433,585
+src/llm/http-error.ts
+  s_95d9ab2e014a10::t_5f90aca997a896 26,31-32,39-50,83
+README.md
+  s_95d9ab2e014a10::t_c6f4901d952b51 684-689,693-695,699-711,715-718,727-737
+  s_95d9ab2e014a10::t_ff2814f3941cba 692,712-714,725-726
+src/llm/config.ts
+  s_95d9ab2e014a10::t_8bd3922fd79e94 340
+  s_95d9ab2e014a10::t_365d359aba8aff 606-610,612-614
+  s_95d9ab2e014a10::t_8520a875b48bdf 399
+  s_95d9ab2e014a10::t_da982d97c80ef5 475,567
+  s_95d9ab2e014a10::t_58ac63012c3e3c 522-524
+  s_95d9ab2e014a10::t_eabae574483db4 463,467,469-470
+  s_95d9ab2e014a10::t_95a03cb8125ff6 548,553,558-560,605
+  s_95d9ab2e014a10::t_924d03cf00b740 44-45,109-110,334,336-337
+test/custom-provider-discovery.test.ts
+  s_95d9ab2e014a10::t_e0837c24beb153 82-98,119
+  s_95d9ab2e014a10::t_a430b724a0634f 19-23,35,99-118
+  s_95d9ab2e014a10::t_54b9cf45e4193a 54-75
+src/tui/session/plan-model-commands.ts
+  s_95d9ab2e014a10::t_8520a875b48bdf 11,41
+test/profile-store.test.ts
+  s_95d9ab2e014a10::t_8bd3922fd79e94 506-530
+src/tui/model-switcher.ts
+  s_95d9ab2e014a10::t_d9d3a4df3e90c1 2,6,12,30-31,34-36,73-75,77-80,82-84,86
+  s_95d9ab2e014a10::t_8520a875b48bdf 76,81
+  s_95d9ab2e014a10::t_7730c67b006fcf 22-23
+  s_95d9ab2e014a10::t_90e7c1cc681403 85
+  s_95d9ab2e014a10::t_3e895b964f26e6 32-33
+  s_95d9ab2e014a10::t_ecee6e319214fc 87-88
+test/tui-ink-app.test.ts
+  s_95d9ab2e014a10::t_1b44c328f6b47e 188-204,207-209,2053-2060,2062,2100-2185
+  s_95d9ab2e014a10::t_664f206e0036db 205-206,2217-2218
+  s_95d9ab2e014a10::t_55debdf96b862c 2282-2283
+  s_95d9ab2e014a10::t_ecd4299e520d78 2082-2099,2186-2188
+  s_95d9ab2e014a10::t_7a2488314cdf80 2400
+  s_95d9ab2e014a10::t_7775f23d3e72b8 2061,2063-2064,2305-2399,2401-2436,2440-2441,2443-2447,2449,2451-2459
+  s_95d9ab2e014a10::t_c556c97b40a35b 2437-2439,2442,2448,2450
+  s_95d9ab2e014a10::t_0304d05ac4755c 2065
+src/tui/features/model-profile/delete-custom-provider.ts
+  s_95d9ab2e014a10::t_9c871d2fb145a4 1-125
+test/custom-provider-store-sync.test.ts
+  s_95d9ab2e014a10::t_5b72bd4d2979bf 1-186
+src/tui/types.ts
+  s_95d9ab2e014a10::t_c04d62f48d5058 74-75
+  s_95d9ab2e014a10::t_709abd235ecdb6 1,78,80-82
+  s_95d9ab2e014a10::t_8c7b8c24932192 88-89
+  s_95d9ab2e014a10::t_655bd96c3b1bee 39-52,55,59-60,68-73,76-77,79,83
+src/tui/components/Overlays.tsx
+  s_95d9ab2e014a10::t_8918ef141ddf18 25-30,285,294-296,326
+  s_95d9ab2e014a10::t_52ea8a56287f0c 297-301,325,327
+src/tui/profile-manager.ts
+  s_95d9ab2e014a10::t_426c0f57fd644c 161-162,176-177,179,212-215,220-221
+  s_95d9ab2e014a10::t_7da2521cd2f2cd 7
+  s_95d9ab2e014a10::t_f1b2f9b2d16c5c 269
+test/custom-provider-keyless-runtime.test.ts
+  s_95d9ab2e014a10::t_90e7c1cc681403 156,159,187-188,191,214
+  s_95d9ab2e014a10::t_c8c5b0d93fe563 50,52-57,194
+  s_95d9ab2e014a10::t_559ff1e251666e 165
+  s_95d9ab2e014a10::t_5b72bd4d2979bf 1-49,51,58-155,157-158,160-164,166-186,189-190,192-193,195-213,215-269
+src/tui/session/prompt-submit.ts
+  s_95d9ab2e014a10::t_a3b19f0e9c09c2 68-71
+src/llm/chat.ts
+  s_95d9ab2e014a10::t_8520a875b48bdf 13,116-118,120-125,141,167,310,462
+  s_95d9ab2e014a10::t_878297d936fda4 111-115,119
+src/tui/hooks/useSessionLayout.ts
+  s_95d9ab2e014a10::t_52ea8a56287f0c 90-93
+  s_95d9ab2e014a10::t_8a251dd994fcda 20,95,115,117,206
+src/custom-provider-discovery.ts
+  s_95d9ab2e014a10::t_a765e443150504 179,182,187
+  s_95d9ab2e014a10::t_fc5871218f43e0 6-8,37,44-48,50-131,167-175
+  s_95d9ab2e014a10::t_7730c67b006fcf 144-163
+  s_95d9ab2e014a10::t_8c7b8c24932192 14,25,27-33,134-137,140
+  s_95d9ab2e014a10::t_9bc758c608e5d5 165-166
+test/relay.test.ts
+  s_95d9ab2e014a10::t_da982d97c80ef5 194-195
+src/models.ts
+  s_95d9ab2e014a10::t_8bd3922fd79e94 81-84,114,313,316,322,641,743
+  s_95d9ab2e014a10::t_924d03cf00b740 68-69,143,586
+src/tui/features/model-profile/add-custom-model.ts
+  s_95d9ab2e014a10::t_587fda8c47dc8c 322,324-332
+  s_95d9ab2e014a10::t_bc176da75a0023 421-422,742-745,775
+  s_95d9ab2e014a10::t_e2dc4d924a7b5c 132
+  s_95d9ab2e014a10::t_709abd235ecdb6 188,357,554-555
+  s_95d9ab2e014a10::t_957a11729f9c4e 2-12,15,72-131,133-134,138-156,174-187,189-197,211-212,220-224,238,240-244,428-431,444-510,512-513,518-521,527-551,557,559-566,568-570,574-619,621,625-629,633-685,709-741,746-750,755-774,776-813
+  s_95d9ab2e014a10::t_e8055e527cb6e3 239,345,348,571-573
+  s_95d9ab2e014a10::t_d573e8b704a4e2 135,137
+  s_95d9ab2e014a10::t_c5a49aeea54450 552,556,751-754
+  s_95d9ab2e014a10::t_08b9bd68f037e4 686-704,707-708
+  s_95d9ab2e014a10::t_8e5f64afba9925 249-321,323,333-344,346-347,349-356,358-406
+  s_95d9ab2e014a10::t_c04d62f48d5058 136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "82e56efc2213d9cf318c67caba98c653134bbbf8",
+  "prompts": {},
+  "sessions": {
+    "s_95d9ab2e014a10": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abc7-015b-7913-a61f-e44d1e39f7cf",
+        "model": "workbuddy-ai/kimi-k3.2-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_171a3aa3d31e1c": 2,
+    "t_1b44c328f6b47e": 2,
+    "t_26e0c30ecf82e6": 2,
+    "t_2a6a051436a508": 3,
+    "t_365d359aba8aff": 6,
+    "t_3e895b964f26e6": 2,
+    "t_421d608af867ec": 2,
+    "t_426c0f57fd644c": 6,
+    "t_4a6e4cc9782a18": 2,
+    "t_4ae90c9b7cb658": 3,
+    "t_52ea8a56287f0c": 2,
+    "t_54b9cf45e4193a": 2,
+    "t_559ff1e251666e": 6,
+    "t_55debdf96b862c": 6,
+    "t_58ac63012c3e3c": 6,
+    "t_5aa80cdd2b1dc6": 6,
+    "t_5b72bd4d2979bf": 6,
+    "t_5f90aca997a896": 7,
+    "t_5ff958ff749227": 6,
+    "t_664f206e0036db": 6,
+    "t_6d8e3e0716286d": 2,
+    "t_6f69751f705df3": 2,
+    "t_7730c67b006fcf": 2,
+    "t_7775f23d3e72b8": 6,
+    "t_7a2488314cdf80": 6,
+    "t_7da2521cd2f2cd": 6,
+    "t_8520a875b48bdf": 6,
+    "t_878297d936fda4": 6,
+    "t_8bd3922fd79e94": 2,
+    "t_8c7b8c24932192": 2,
+    "t_90e7c1cc681403": 6,
+    "t_924d03cf00b740": 6,
+    "t_95a03cb8125ff6": 6,
+    "t_99a73a013df14e": 8,
+    "t_9a4c6f17a12b36": 6,
+    "t_9aab0f6b4c5e56": 2,
+    "t_9c871d2fb145a4": 6,
+    "t_9d698d66fb3ce8": 2,
+    "t_a430b724a0634f": 2,
+    "t_a765e443150504": 6,
+    "t_c4a1ae94d20c6f": 2,
+    "t_c556c97b40a35b": 6,
+    "t_c6f4901d952b51": 6,
+    "t_c8c5b0d93fe563": 6,
+    "t_c983056388479e": 6,
+    "t_cd88f26b9d24c2": 2,
+    "t_ceb1497b300b17": 6,
+    "t_d9d3a4df3e90c1": 2,
+    "t_da982d97c80ef5": 3,
+    "t_e0837c24beb153": 2,
+    "t_e4746bc5be9537": 2,
+    "t_eabae574483db4": 6,
+    "t_eb4f8fecaca2d0": 2,
+    "t_ecd4299e520d78": 1,
+    "t_f1b2f9b2d16c5c": 6,
+    "t_f5b8e94bb6b5b7": 2,
+    "t_fc5871218f43e0": 2,
+    "t_fd20687412db43": 6,
+    "t_ff2814f3941cba": 2
+  }
+}
