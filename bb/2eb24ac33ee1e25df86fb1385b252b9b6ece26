@@ -1,0 +1,114 @@
+src/cli/parse-args.ts
+  s_d64aa859dd6638::t_83f7628de88a81 91
+test/subagent-auto.test.ts
+  s_d64aa859dd6638::t_e4f8ec9f1aef64 61
+test/subagent.test.ts
+  s_d64aa859dd6638::t_ce649d71234192 694-720
+  s_d64aa859dd6638::t_0e9af2e9c881d1 108-109,341,361,1546
+docs/build-agent-guide.md
+  s_d64aa859dd6638::t_77f7da356bd8fc 113-117
+src/loop/coordinator.ts
+  s_d64aa859dd6638::t_83f7628de88a81 111
+README.md
+  s_d64aa859dd6638::t_e4f8ec9f1aef64 415
+  s_d64aa859dd6638::t_77f7da356bd8fc 396-399,1421
+src/tui/tui-core/command-runners.ts
+  s_d64aa859dd6638::t_83f7628de88a81 11,253
+skills/requesting-code-review/code-reviewer.md
+  s_d64aa859dd6638::t_77f7da356bd8fc 6
+src/tui/todos-run-executors.ts
+  s_d64aa859dd6638::t_83f7628de88a81 5,41-44
+  s_d64aa859dd6638::t_318df5a6256b1f 20
+src/todos/execute.ts
+  s_d64aa859dd6638::t_318df5a6256b1f 156
+src/tui/requirement-commands.ts
+  s_d64aa859dd6638::t_318df5a6256b1f 240
+  s_d64aa859dd6638::t_83f7628de88a81 39,618
+skills/subagent-driven-development/implementer-prompt.md
+  s_d64aa859dd6638::t_77f7da356bd8fc 3
+src/subagent/auto.ts
+  s_d64aa859dd6638::t_83f7628de88a81 1-2,60-61,72
+  s_d64aa859dd6638::t_77f7da356bd8fc 255
+src/subagent/tool-schemas.ts
+  s_d64aa859dd6638::t_83f7628de88a81 50
+src/cli/subagent-worker.ts
+  s_d64aa859dd6638::t_83f7628de88a81 36
+README.zh-CN.md
+  s_d64aa859dd6638::t_5e798da53a85f8 262,266
+src/subagent/tool.ts
+  s_d64aa859dd6638::t_faa35bad05ac82 4,51,72,119-120
+skills/subagent-driven-development/SKILL.md
+  s_d64aa859dd6638::t_77f7da356bd8fc 12,14-15,17,19,295
+src/subagent/child-tools.ts
+  s_d64aa859dd6638::t_83f7628de88a81 6,81-85,89,124
+src/tui/subagent-lines.ts
+  s_d64aa859dd6638::t_83f7628de88a81 19,27,40
+src/loop.ts
+  s_d64aa859dd6638::t_83f7628de88a81 53,1282,1315
+test/subagent-integration-wiring.test.ts
+  s_d64aa859dd6638::t_0e9af2e9c881d1 382,474
+src/tui/background-task-launch.ts
+  s_d64aa859dd6638::t_83f7628de88a81 2,49
+  s_d64aa859dd6638::t_318df5a6256b1f 10
+test/tui-terminal-render-model.test.ts
+  s_d64aa859dd6638::t_0e9af2e9c881d1 713-714,726
+test/cli.test.ts
+  s_d64aa859dd6638::t_ce649d71234192 71-75
+src/loop/prompt.ts
+  s_d64aa859dd6638::t_83f7628de88a81 143
+skills/requesting-code-review/SKILL.md
+  s_d64aa859dd6638::t_77f7da356bd8fc 34
+src/tui/hooks/useTodosRunExecutors.ts
+  s_d64aa859dd6638::t_318df5a6256b1f 20
+src/loop/tool-execution.ts
+  s_d64aa859dd6638::t_faa35bad05ac82 6,246,325
+test/subagent-improvements.test.ts
+  s_d64aa859dd6638::t_0e9af2e9c881d1 70,84
+src/tui/session/turn-execution.ts
+  s_d64aa859dd6638::t_83f7628de88a81 66
+src/tui/direct-tool-runner.ts
+  s_d64aa859dd6638::t_318df5a6256b1f 22-24
+  s_d64aa859dd6638::t_faa35bad05ac82 5-7,47-51
+src/tools/index.ts
+  s_d64aa859dd6638::t_83f7628de88a81 67
+test/requirement-commands.test.ts
+  s_d64aa859dd6638::t_0e9af2e9c881d1 379,384
+test/tui-subagent-injection.test.ts
+  s_d64aa859dd6638::t_c23567052fc29e 142-159
+  s_d64aa859dd6638::t_0e9af2e9c881d1 73,83
+src/tui/session/loop-worker.ts
+  s_d64aa859dd6638::t_83f7628de88a81 51-53
+src/tools/types.ts
+  s_d64aa859dd6638::t_faa35bad05ac82 94-95,112-115
+  s_d64aa859dd6638::t_68762f7039c36d 116
+src/subagent/tool-helpers.ts
+  s_d64aa859dd6638::t_318df5a6256b1f 20,33
+  s_d64aa859dd6638::t_faa35bad05ac82 6,15-16,19,28-32,236,240-242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "bb2eb24ac33ee1e25df86fb1385b252b9b6ece26",
+  "prompts": {},
+  "sessions": {
+    "s_d64aa859dd6638": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5ea-0698-7ec0-8ff2-e3305fc546eb",
+        "model": "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0e9af2e9c881d1": 24,
+    "t_318df5a6256b1f": 24,
+    "t_5e798da53a85f8": 24,
+    "t_77f7da356bd8fc": 24,
+    "t_83f7628de88a81": 24,
+    "t_c23567052fc29e": 24,
+    "t_ce649d71234192": 24,
+    "t_e4f8ec9f1aef64": 24,
+    "t_faa35bad05ac82": 24
+  }
+}
