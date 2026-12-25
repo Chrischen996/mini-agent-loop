@@ -1,0 +1,27 @@
+docs/large-file-analysis-2026-11.md
+  s_d64aa859dd6638::t_d93cc34474079b 6
+docs/tui-app-refactor-2026-11.md
+  s_d64aa859dd6638::t_d93cc34474079b 6
+docs/todo-parallel-runner-plan.md
+  s_d64aa859dd6638::t_d93cc34474079b 5-7,43-44,273-274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "bee34dff4df7de30e0465140e82afa9f22893f19",
+  "prompts": {},
+  "sessions": {
+    "s_d64aa859dd6638": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5ea-0698-7ec0-8ff2-e3305fc546eb",
+        "model": "workbuddy-ai/kimi-k3.2-flash"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c7bb6c67e5f710": 14,
+    "t_d93cc34474079b": 14
+  }
+}
