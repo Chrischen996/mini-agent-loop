@@ -33,6 +33,7 @@ export type LoopWorkerRuntimeOptions = {
   workspaceSnapshot?: { generatedAt: number; content: string };
   agentsMd?: string;
   memorySection?: string;
+  agentPath?: string;
 };
 
 export type LoopWorkerRunRequest = {
@@ -52,7 +53,13 @@ export type LoopWorkerRequest =
   | { type: "abort" };
 
 export type LoopWorkerResponse =
-  | { type: "tool_execute"; id: string; name: string; args: Record<string, unknown> }
+  | {
+      type: "tool_execute";
+      id: string;
+      name: string;
+      args: Record<string, unknown>;
+      runtimeSnapshot?: { agentPath?: string; history?: AgentMessage[] };
+    }
   | { type: "pending_messages_request"; id: string }
   | { type: "checkpoint"; id: string; checkpoint: CheckpointContext }
   | { type: "event"; event: LoopEvent }

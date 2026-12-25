@@ -25,6 +25,7 @@ import {
   createSubagentTool,
   createSubagentBatchTool,
   createSubagentTaskTools,
+  buildRoleLlmConfigs,
   SubagentTaskRegistry,
   type SubagentEvent,
   type SubagentToolOptions,
@@ -179,6 +180,7 @@ export function createWebSubagentToolSet(input: WebSubagentConfig): {
   const createOptions = (parentTools: ToolProvider): SubagentToolOptions => ({
     parentLlm: input.parentLlm,
     parentTools,
+    roleLlmConfigs: buildRoleLlmConfigs(input.parentLlm),
     preprocessors: input.preprocessors ?? [],
     signal: input.signal,
     chat: input.chat,

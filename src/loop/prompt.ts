@@ -1,4 +1,3 @@
-import { contentAsString } from "../content.ts";
 import type { PermissionMode } from "../permissions.ts";
 import type { SessionPhase } from "../plan/types.ts";
 import type { AgentMessage } from "../types.ts";
@@ -236,17 +235,8 @@ export function getDefaultSystemPrompt(
 }
 
 export function inheritHistoryWithPrompt(history: AgentMessage[], childPrompt: string): AgentMessage[] {
-  const inherited = history.map((message) => ({ ...message }));
-  const system = inherited[0];
-  if (system?.role === "system") {
-    const parentPrompt = contentAsString(system.content);
-    if (parentPrompt && parentPrompt !== childPrompt) {
-      system.content = `${childPrompt}\n\n[Inherited parent system context]\n${parentPrompt}`;
-    } else {
-      system.content = childPrompt;
-    }
-    return inherited;
-  }
+  const start = history[0]?.role === "system" ? 1 : 0;
+  const inherited = history.slice(start).map((message) => ({ ...message }));
   return [{ role: "system", content: childPrompt }, ...inherited];
 }
 

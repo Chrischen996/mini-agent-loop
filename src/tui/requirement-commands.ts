@@ -617,6 +617,7 @@ export async function runSpecExecution(
     const raw = await deps.runDirectToolRef("subagent", {
       task_name: request.taskName,
       message: request.message,
+      fork_turns: "none",
       ...(request.agentType ? { agent_type: request.agentType } : {}),
       ...(request.tools ? { tools: [...request.tools] } : {}),
       runInBackground: false,

@@ -437,7 +437,8 @@ export async function runSearchOrchestration(
     const text = await invoke({
       task_name: sanitizeTaskName(`planner_${round}`, "planner"),
       message: buildSearchPlanPrompt(options.query, maxTasks, feedback),
-      agent_type: "researcher",
+      fork_turns: "none",
+      agent_type: "planner",
       tools: SEARCH_ORCHESTRATION_TOOLS,
       sharedContext: JSON.stringify({ query: options.query }),
     });
@@ -484,6 +485,7 @@ export async function runSearchOrchestration(
         task_name: task.taskName,
         message: task.instruction,
         agent_type: "researcher",
+        fork_turns: "none",
         tools: SEARCH_ORCHESTRATION_TOOLS,
         sharedContext: JSON.stringify({
           query: options.query,
@@ -569,7 +571,8 @@ export async function runSearchOrchestration(
       "",
       `Question: ${options.query}`,
     ].join("\n"),
-    agent_type: "researcher",
+    fork_turns: "none",
+    agent_type: "synthesizer",
     tools: SEARCH_ORCHESTRATION_TOOLS,
     sharedContext: JSON.stringify({
       query: options.query,

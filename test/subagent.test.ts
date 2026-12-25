@@ -117,17 +117,19 @@ describe("createSubagentTool", () => {
       assert.equal(params.properties.fork_turns.default, undefined);
       assert.ok(params.properties.systemPrompt);
       assert.ok(params.properties.tools);
-      assert.ok(params.properties.inheritContextHistory);
-      assert.match(params.properties.inheritContextHistory.description, /compatib/i);
-      assert.match(params.properties.inheritContextHistory.description, /fork_turns/);
+      assert.equal(params.properties.inheritContextHistory, undefined);
       assert.equal(params.properties.profile, undefined);
       assert.equal(params.properties.maxTurns, undefined);
       assert.equal(params.properties.task_name.pattern, "^[a-z0-9_]+$");
       assert.doesNotThrow(() => validateToolArgs(tool as Tool, {
         task_name: "child_task",
         message: "child",
-        inheritContextHistory: true,
       }));
+      assert.throws(() => validateToolArgs(tool as Tool, {
+        task_name: "child_task",
+        message: "child",
+        inheritContextHistory: true,
+      }), /Unexpected argument: inheritContextHistory/);
     });
 
     it("rejects missing required fields and removed legacy fields at the schema boundary", () => {
@@ -166,7 +168,9 @@ describe("createSubagentTool", () => {
       assert.equal(taskParams.task_name.pattern, "^[a-z0-9_]+$");
       assert.ok(taskParams.agent_type);
       assert.deepEqual(taskParams.fork_turns.enum, ["all", "none"]);
-      assert.match(taskParams.inheritContextHistory.description, /compatib/i);
+      assert.equal(taskParams.inheritContextHistory, undefined);
+      assert.ok(taskParams.tools);
+      assert.ok(taskParams.systemPrompt);
       assert.equal(taskParams.profile, undefined);
       assert.equal(taskParams.maxTurns, undefined);
     });
@@ -1309,7 +1313,7 @@ describe("createSubagentTool", () => {
       assert.ok(capturedMessages);
       assert.equal(capturedMessages?.[0]?.role, "system");
       assert.ok(contentAsString(capturedMessages?.[0]?.content ?? "").includes("focused sub-agent"));
-      assert.ok(contentAsString(capturedMessages?.[0]?.content ?? "").includes("parent system"));
+      assert.ok(!contentAsString(capturedMessages?.[0]?.content ?? "").includes("parent system"));
       assert.deepEqual(capturedMessages?.slice(1, 3).map((message) => contentAsString(message.content)), [
         "parent question",
         "child task",

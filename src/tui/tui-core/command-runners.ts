@@ -253,6 +253,7 @@ export function todosRunExecutors(options: {
     if (!subagentTool) throw new Error("subagent tool is not available");
     const result = await subagentTool.execute({
       runInBackground: false,
+      fork_turns: "none",
       task_name: plan.taskName ?? sanitizeTaskName(plan.label, "todo_task"),
       message: plan.task,
       ...(plan.agentType ? { agent_type: plan.agentType } : {}),

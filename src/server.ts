@@ -60,6 +60,7 @@ import {
   createSubagentTool,
   createSubagentBatchTool,
   createSubagentTaskTools,
+  buildRoleLlmConfigs,
   SubagentTaskRegistry,
   loadAutoSubagentOptionsFromEnv,
   type AutoSubagentOptions,
@@ -463,6 +464,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
       parentLlm: input.parentLlm,
       parentTools,
       taskRegistry,
+      roleLlmConfigs: buildRoleLlmConfigs(input.parentLlm),
       preprocessors: options.preprocessors ?? [],
       signal: input.signal,
       chat: options.chat,
@@ -956,6 +958,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
               await context.pauseGate.wait(context.signal);
               const result = await subagentTool.execute({
                 task_name: taskName,
+                fork_turns: "none",
                 ...(agentType ? { agent_type: agentType } : {}),
                 message,
                 sharedContext,

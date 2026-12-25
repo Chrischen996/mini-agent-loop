@@ -30,18 +30,17 @@ import type { Tool, ToolExecutionOptions } from "../tools/types.ts";
 import type {
   SubagentArgs,
   SubagentBatchArgs,
-  SubagentCost,
   SubagentErrorKind,
   SubagentRuntimeInfo,
-  SubagentTokenBreakdown,
   SubagentToolOptions,
 } from "./types.ts";
-import { calculateSubagentCost } from "./cost.ts";
+import { createSubagentTokenTracker } from "./cost.ts";
 import { createSubagentTaskId, type SubagentTaskRecord } from "./task-registry.ts";
 import { checkLaunchBudgets } from "./tool-launch.ts";
 import { buildSubagentParameters } from "./tool-schemas.ts";
-import { createSubagentTaskTools } from "./task-tools.ts";
 import { createSubagentBatchToolImpl } from "./batch-tool.ts";
+import { buildChildDelegationTools, isDescendantAgentPath } from "./child-tools.ts";
+import { loadAgentsMd } from "../agents-md.ts";
 import { resolveSharedGlobalBudgetState } from "./tool-runtime.ts";
 import { resolveSubagentWorktree, subagentWorktreeHint } from "./worktree.ts";
 import type { ThinkingMode } from "../thinking-policy.ts";
@@ -163,6 +162,9 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
         if (!resumeRecord || !(resumeRecord.status === "completed" || resumeRecord.status === "interrupted")) {
           return { content: "resumeFrom must reference a completed or interrupted sub-agent task from this session.", isError: true };
         }
+        if (parentRuntime?.agentPath && !isDescendantAgentPath(resumeRecord.agentPath, parentRuntime.agentPath)) {
+          return { content: `Task ${args.resumeFrom} is outside this sub-agent's subtree and cannot be resumed.`, isError: true };
+        }
         if (resumeRecord.status === "completed" && !resumeRecord.messages?.length) {
           return { content: "This completed sub-agent task has no saved transcript to resume.", isError: true };
         }
@@ -220,15 +222,7 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
       const depth = currentDepth + 1;
 
       // ── Resolve configuration ───────────────────────────────────
-      const baseSystemPrompt = args.systemPrompt ?? DEFAULT_SUBAGENT_SYSTEM_PROMPT;
-      // Keep static system prompt prefix first for prompt cache matching
-      const systemPrompt = args.sharedContext
-        ? `${baseSystemPrompt}
-
-[Shared context from parent agent]
-${args.sharedContext}
-[End shared context]`
-        : baseSystemPrompt;
+      const basePrompt = args.systemPrompt ?? DEFAULT_SUBAGENT_SYSTEM_PROMPT;
       const allowedTools = args.tools;
       const timeout = constructorTimeout;
 
@@ -271,6 +265,16 @@ ${args.sharedContext}
       const childRuntimeContext = isolatedWorktree
         ? { ...effectiveRuntimeContext, cwd: isolatedWorktree.worktreePath }
         : effectiveRuntimeContext;
+      const repoInstructions = await loadAgentsMd(
+        isolatedWorktree?.worktreePath ?? effectiveRuntimeContext?.cwd ?? process.cwd(),
+      ).catch(() => undefined);
+      const baseSystemPrompt = repoInstructions
+        ? `${basePrompt}\n\n# Repository Agent Instructions (from AGENT.MD)\n${repoInstructions}`
+        : basePrompt;
+      // Keep static system prompt prefix first for prompt cache matching
+      const systemPrompt = args.sharedContext
+        ? `${baseSystemPrompt}\n\n[Shared context from parent agent]\n${args.sharedContext}\n[End shared context]`
+        : baseSystemPrompt;
       const effectiveToolExecutionBroker = parentRuntime?.toolExecutionBroker ?? toolExecutionBroker;
       const effectiveAudit = parentRuntime?.onToolExecutionAudit ?? onToolExecutionAudit;
       const forkTurns = args.fork_turns ?? (args.inheritContextHistory === false ? "none" : "all");
@@ -361,11 +365,6 @@ ${args.sharedContext}
       // ── Build child tool set ────────────────────────────────────
       const childTools = buildChildTools(parentTools, allowedTools, false);
       const canSpawnChildren = depth < maxDepth;
-      if (taskRegistry && canSpawnChildren) {
-        for (const tool of createSubagentTaskTools(taskRegistry)) {
-          if (!childTools.some((existing) => existing.name === tool.name)) childTools.push(tool);
-        }
-      }
       const childRuntimeRef: AgentRuntimeRef = {
         agentPath,
         ...(globalBudgetState ? { globalBudgetState } : {}),
@@ -378,7 +377,7 @@ ${args.sharedContext}
         // (Grok Build-style reparenting), not from an intermediate worktree.
         const nestedWorktreeSourceCwd =
           worktreeSourceCwd ?? (isolatedWorktree ? effectiveRuntimeContext?.cwd : undefined);
-        const nestedSubagentTool = createSubagentTool({
+        const nestedOptions: SubagentToolOptions = {
           parentLlm: llm,
           parentTools: childTools,
           taskRegistry,
@@ -410,8 +409,16 @@ ${args.sharedContext}
           checkGlobalBudget: options.checkGlobalBudget,
           ...(worktreeBaseDir ? { worktreeBaseDir } : {}),
           ...(nestedWorktreeSourceCwd ? { worktreeSourceCwd: nestedWorktreeSourceCwd } : {}),
-        });
-        childTools.push(nestedSubagentTool as Tool);
+        };
+        childTools.push(...buildChildDelegationTools({
+          nestedOptions,
+          childTools,
+          taskRegistry,
+          childAgentPath: agentPath,
+          canSpawnChildren,
+          allowedTools,
+          createSubagentTool,
+        }));
       }
 
       if (taskRegistry) {
@@ -596,33 +603,16 @@ ${args.sharedContext}
       }
 
       // ── Token & cost tracking ────────────────────────────────────
-      let accumulatedTokens = 0;
-      let accumulatedPromptTokens = 0;
-      let accumulatedInputTokens = 0;
-      let accumulatedCompletionTokens = 0;
-      let accumulatedCacheReadTokens = 0;
-      let accumulatedCacheWriteTokens = 0;
-
-      const getBreakdownAndCost = (): {
-        tokenBreakdown?: SubagentTokenBreakdown;
-        estimatedCost?: SubagentCost;
-      } => {
-        if (accumulatedTokens <= 0) return {};
-        const tokenBreakdown: SubagentTokenBreakdown = {
-          promptTokens: accumulatedPromptTokens,
-          inputTokens: accumulatedInputTokens,
-          completionTokens: accumulatedCompletionTokens,
-          totalTokens: accumulatedTokens,
-          ...(accumulatedCacheReadTokens > 0 ? { cacheReadTokens: accumulatedCacheReadTokens } : {}),
-          ...(accumulatedCacheWriteTokens > 0 ? { cacheWriteTokens: accumulatedCacheWriteTokens } : {}),
-        };
-        const estimatedCost = calculateSubagentCost(llm, tokenBreakdown);
-        return { tokenBreakdown, estimatedCost };
-      };
+      const tokenTracker = createSubagentTokenTracker({
+        llm,
+        budgetLimit: effectiveTokenBudget ?? globalBudgetState?.limit,
+        onWarning: (percentage, used, limit) => {
+          onSubagentEvent?.({ type: "budget_warning", id: invocationId, used, limit, percentage, depth });
+        },
+      });
 
       type ErrorKind = SubagentErrorKind;
       const errors: Array<{ message: string; kind: ErrorKind }> = [];
-      const emittedWarnings = new Set<80 | 90 | 100>();
 
       // ── Run the nested loop ─────────────────────────────────────
       const runPromise = (async (): Promise<import("../tools/types.ts").ToolResult> => {
@@ -678,35 +668,9 @@ ${args.sharedContext}
             if (event.type === "aborted") abortedBySignal = true;
             // Accumulate token usage from assistant events
             if (event.type === "assistant" && event.usage) {
-              const delta = event.usage.totalTokens;
-              accumulatedTokens += delta;
-              accumulatedPromptTokens += event.usage.promptTokens ?? 0;
-              accumulatedInputTokens += event.usage.inputTokens ?? 0;
-              accumulatedCompletionTokens += event.usage.completionTokens ?? 0;
-              accumulatedCacheReadTokens += event.usage.cacheReadTokens ?? 0;
-              accumulatedCacheWriteTokens += event.usage.cacheWriteTokens ?? 0;
+              tokenTracker.record(event.usage);
 
-              // Budget warning thresholds (emit once per threshold)
-              const budgetLimit = effectiveTokenBudget ?? globalBudgetState?.limit;
-              if (budgetLimit && budgetLimit > 0) {
-                const pct = Math.floor((accumulatedTokens / budgetLimit) * 100);
-                const thresholds: Array<80 | 90 | 100> = [80, 90, 100];
-                for (const t of thresholds) {
-                  if (pct >= t && !emittedWarnings.has(t)) {
-                    emittedWarnings.add(t);
-                    onSubagentEvent?.({
-                      type: "budget_warning",
-                      id: invocationId,
-                      used: accumulatedTokens,
-                      limit: budgetLimit,
-                      percentage: t,
-                      depth,
-                    });
-                  }
-                }
-              }
-
-              if (effectiveTokenBudget !== undefined && accumulatedTokens > effectiveTokenBudget) {
+              if (effectiveTokenBudget !== undefined && tokenTracker.totalTokens > effectiveTokenBudget) {
                 throw new RunStoppedError(
                   [...(childRuntimeRef.history ?? [])],
                   "budget_exhausted",
@@ -714,7 +678,7 @@ ${args.sharedContext}
                 );
               }
 
-              options.checkGlobalBudget?.(globalBudgetState?.used ?? accumulatedTokens);
+              options.checkGlobalBudget?.(globalBudgetState?.used ?? tokenTracker.totalTokens);
             }
 
             // Capture notable errors for subagent_end reporting
@@ -770,7 +734,7 @@ ${args.sharedContext}
           const partialContent = extracted.text || partialTextFromError(err);
           const partialResult = isTimeout && partialContent ? `[Partial] ${partialContent}` : partialContent;
 
-          const { tokenBreakdown, estimatedCost } = getBreakdownAndCost();
+          const { tokenBreakdown, estimatedCost } = tokenTracker.summary();
           if (isBackgrounded) await taskRegistry?.markBackground(invocationId);
           await taskRegistry?.finish(invocationId, {
             status: childController.signal.aborted ? "cancelled" : "failed",
@@ -787,7 +751,7 @@ ${args.sharedContext}
             success: false,
             depth,
             turns: countTurns(finalMessages),
-            totalTokens: accumulatedTokens,
+            totalTokens: tokenTracker.totalTokens,
             tokenBreakdown,
             estimatedCost,
             runtime: runtimeInfo,
@@ -821,7 +785,7 @@ ${args.sharedContext}
         const recovered = extractBestAnswer(finalMessages ?? []).text.trim();
         const partialResult = recovered ? `[Partial] ${recovered}` : "";
         const timeoutMessage = `Sub-agent timed out after ${timeout}ms. Consider increasing the timeout or simplifying the task.`;
-        const { tokenBreakdown, estimatedCost } = getBreakdownAndCost();
+        const { tokenBreakdown, estimatedCost } = tokenTracker.summary();
         if (isBackgrounded) await taskRegistry?.markBackground(invocationId);
         await taskRegistry?.finish(invocationId, {
           status: "failed",
@@ -839,7 +803,7 @@ ${args.sharedContext}
           success: false,
           depth,
           turns: countTurns(finalMessages ?? []),
-          totalTokens: accumulatedTokens,
+          totalTokens: tokenTracker.totalTokens,
           tokenBreakdown,
           estimatedCost,
           runtime: runtimeInfo,
@@ -888,7 +852,7 @@ ${args.sharedContext}
           ? undefined
           : "Sub-agent completed without a recoverable final answer.";
 
-      const { tokenBreakdown, estimatedCost } = getBreakdownAndCost();
+      const { tokenBreakdown, estimatedCost } = tokenTracker.summary();
       await taskRegistry?.finish(invocationId, {
         status: terminalStatus,
         result: extracted.text,
@@ -906,7 +870,7 @@ ${args.sharedContext}
         partial: partial || undefined,
         depth,
         turns,
-        totalTokens: accumulatedTokens,
+        totalTokens: tokenTracker.totalTokens,
         tokenBreakdown,
         estimatedCost,
         runtime: runtimeInfo,
@@ -968,7 +932,7 @@ ${args.sharedContext}
           success: false,
           depth,
           turns: 0,
-          totalTokens: accumulatedTokens,
+          totalTokens: tokenTracker.totalTokens,
           runtime: runtimeInfo,
           errors: [{ message, kind: "api" }],
           autoDelegationInherited: false,

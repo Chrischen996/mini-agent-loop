@@ -896,7 +896,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
       permissionSessionId,
       dispatch,
       getTools: () => agentToolsRef.current,
-      getLlm: () => ({ ...llmRef.current, sessionId: conversationIdRef.current }),
+      getLlm: () => ({ ...llmRef.current, sessionId: conversationIdRef.current }), getRoleLlm: (role) => localRoleLlmConfigsRef.current[role],
       getSystemPromptContext: () => systemPromptContext,
       getRuntimeContext: () => ({ sessionId: conversationIdRef.current, workspaceId: projectCwd, cwd }),
     }),

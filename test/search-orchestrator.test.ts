@@ -436,11 +436,12 @@ describe("runSearchOrchestration", () => {
     );
     for (const call of calls) {
       assert.equal(typeof call.message, "string");
-      assert.equal(call.agent_type, "researcher");
+      assert.equal(call.fork_turns, "none");
       assert.ok(call.tools?.includes("web_search"));
       assert.equal("profile" in call, false);
       assert.equal("maxTurns" in call, false);
     }
+    assert.deepEqual(calls.map((call) => call.agent_type), ["planner", "researcher", "researcher", "synthesizer"]);
   });
 
   it("runs tasks in dependency order", async () => {

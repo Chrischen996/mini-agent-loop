@@ -5,7 +5,7 @@
 // existing permission turn remains authoritative.
 
 import { parentPort } from "node:worker_threads";
-import { runAgentTurn, type CheckpointContext, type LoopEvent } from "../../loop.ts";
+import { runAgentTurn, type AgentRuntimeRef, type CheckpointContext, type LoopEvent } from "../../loop.ts";
 import { discoverWorkspaceSkills, getWorkspaceSkillRegistry } from "../../skills/index.ts";
 import type { Tool, ToolResult } from "../../tools/types.ts";
 import type {
@@ -43,14 +43,27 @@ function rejectPending(error: Error): void {
   pendingCheckpoints.clear();
 }
 
-function remoteTools(specs: LoopWorkerToolSpec[]): Tool[] {
+function remoteTools(specs: LoopWorkerToolSpec[], runtimeRef: AgentRuntimeRef): Tool[] {
   return specs.map((spec) => ({
     ...spec,
     execute: async (args: Record<string, unknown>): Promise<ToolResult> => {
       const id = `tool-${++nextRequestId}`;
+      const includeSnapshot = spec.name === "subagent" || spec.name === "subagent_batch";
+      const runtimeSnapshot = includeSnapshot
+        ? {
+            ...(runtimeRef.agentPath ? { agentPath: runtimeRef.agentPath } : {}),
+            ...(runtimeRef.history ? { history: runtimeRef.history } : {}),
+          }
+        : undefined;
       return new Promise<ToolResult>((resolve, reject) => {
         pendingTools.set(id, { resolve, reject });
-        post({ type: "tool_execute", id, name: spec.name, args });
+        post({
+          type: "tool_execute",
+          id,
+          name: spec.name,
+          args,
+          ...(runtimeSnapshot ? { runtimeSnapshot } : {}),
+        });
       });
     },
   }));
@@ -58,6 +71,9 @@ function remoteTools(specs: LoopWorkerToolSpec[]): Tool[] {
 
 async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promise<void> {
   abortController = new AbortController();
+  const runtimeRef: AgentRuntimeRef = {
+    ...(request.options.agentPath ? { agentPath: request.options.agentPath } : {}),
+  };
   try {
     const skillWorkspace = request.options.validationWorkspace ?? request.options.runtimeContext?.cwd ?? process.cwd();
     const skillRegistry = getWorkspaceSkillRegistry(skillWorkspace);
@@ -67,7 +83,8 @@ async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promis
     }
     const messages = await runAgentTurn(request.history, request.userText, {
       llm: request.llm,
-      tools: remoteTools(request.tools),
+      tools: remoteTools(request.tools, runtimeRef),
+      runtimeRef,
       signal: abortController.signal,
       // Tool execution is delegated to the parent thread's PermissionTurnContext.
       // This callback makes that host-owned boundary explicit to the loop;

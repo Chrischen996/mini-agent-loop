@@ -4,11 +4,8 @@
 // The shipped Ink TUI and this module both depend on the shared Agent Core.
 
 import type { LlmConfig } from "../../llm/index.ts";
-import { buildLlmConfigFromProfile } from "../../llm/index.ts";
-import {
-  loadProfileStoreSync,
-  resolveSubagentRoleLlmConfigs,
-} from "../../profile-store.ts";
+import { buildRoleLlmConfigs } from "../../subagent/role-configs.ts";
+export { buildRoleLlmConfigs } from "../../subagent/role-configs.ts";
 import {
   loadGlobalConcurrencyLimitFromEnv,
   loadGlobalTokenBudgetFromEnv,
@@ -261,23 +258,4 @@ export async function bootstrapTui(options: TuiBootstrapOptions = {}): Promise<T
       ]);
     },
   };
-}
-
-/**
- * Resolve per-role LLM configs from the profile store. Invalid profiles are
- * skipped silently: the subagent falls back to the parent model.
- */
-export function buildRoleLlmConfigs(parentLlm: LlmConfig): Record<string, LlmConfig> {
-  const store = loadProfileStoreSync();
-  if (!store) return {};
-  const roleProfiles = resolveSubagentRoleLlmConfigs(store);
-  const result: Record<string, LlmConfig> = {};
-  for (const [role, profile] of Object.entries(roleProfiles)) {
-    try {
-      result[role] = buildLlmConfigFromProfile(parentLlm, profile);
-    } catch {
-      // profile invalid → skip, subagent falls back to parent model
-    }
-  }
-  return result;
 }

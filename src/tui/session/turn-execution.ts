@@ -492,7 +492,9 @@ export async function runSessionTurn(
             llm: { ...turnLlm, sessionId: conversationId },
             tools: turnTools(),
             permissionTurn,
+            runtimeRef,
             runtime: {
+              ...(runtimeRef.agentPath ? { agentPath: runtimeRef.agentPath } : {}),
               userContent: currentUserContent,
               permissionMode: permissionTurn.mode,
               sessionPhase: stateRef.current.currentPlan ? stateRef.current.phase : undefined,

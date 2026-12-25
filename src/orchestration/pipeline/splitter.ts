@@ -260,6 +260,7 @@ export async function analyzeRequirement(
         {
           task_name: "requirement_analyzer",
           message: prompt,
+          fork_turns: "none",
           agent_type: "researcher",
           tools: [
             "read",

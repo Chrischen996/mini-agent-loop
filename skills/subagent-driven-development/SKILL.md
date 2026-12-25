@@ -7,6 +7,19 @@ description: Use when executing implementation plans with independent tasks in t
 
 Execute plan by dispatching a fresh implementer subagent per task, a task review (spec compliance + code quality) after each, and a broad whole-branch review at the end.
 
+## mini-agent-loop Dispatch Contract
+
+This skill runs on `mini-agent-loop`'s native `subagent` tool. Use these exact parameters — do not use Claude Code `Agent`/`Task` or Codex `spawn_agent` syntax:
+
+- **Dispatch one blocking child:** call `subagent` with `task_name` (unique per role/round, e.g. `implementer_t1`, `reviewer_t1_r1`, matching `/^[a-z0-9_]+$/`, never `root`), `message` (the filled prompt template), `fork_turns: "none"` (REQUIRED: mini-agent-loop defaults `fork_turns` to `"all"`, which leaks controller history into isolated implementers/reviewers), `runInBackground: false`, and `model` (model reference per Model Selection; omit to inherit session model, or pass `agent_type` such as `"coder"`/`"reviewer"` only when a session role model is configured).
+- **Tools allowlist:** omit `tools` for implementers (inherits workspace tools). For reviewers pass `tools` with only read/inspection tools that exist in your current toolset (e.g. `["read", "grep", "find", "ls", "batch_search", "git_status", "git_diff"]` filtered to the ones you actually have). Never grant `subagent`, `subagent_batch`, or write tools to reviewers.
+- **Parallel read-only reviewers (optional):** independent reviews MAY use `subagent_batch` with `mode: "sync"` and `tasks: [{ label, task_name, task, fork_turns: "none", tools, model }]`. Never run implementers in parallel.
+- **Resume a completed implementer (fix rounds 1–3):** call `subagent` with `resumeFrom: "<taskId>"`, `message` (the open findings + report-file path), `fork_turns: "none"`, and `runInBackground: false` (omit `task_name` — the original task identity is retained).
+  - Obtain `<taskId>` from `subagent_tasks` (match by `taskName` or `task` text; call `subagent_tasks` right after a blocking dispatch to record the mapping in your ledger). The blocking text result itself does not include the task ID.
+- **Background dispatch (only when you have local work to do meanwhile):** call `subagent` with `runInBackground: true` — it returns `Started sub-agent task <taskId>...`. Do NOT poll in a tight loop; do other coordination work, then call `subagent_wait` with `{ taskIds: ["<taskId>"], timeoutMs: 600000 }`, and read details with `subagent_output` if needed.
+- **Send follow-up to a still-running child:** call `subagent_send` with `{ taskId, message }` only while its status is `running`. Prefer `resumeFrom` for completed tasks so you get the answer synchronously.
+- **Scripts and templates:** run bash scripts via the `bash` tool using the directory that contains this `SKILL.md` (e.g. `bash "<skill-dir>/scripts/sdd-workspace" PLAN_FILE`). Template links (`./implementer-prompt.md`, `./task-reviewer-prompt.md`, `./re-review-prompt.md`, `../requesting-code-review/code-reviewer.md`) are relative to this file.
+
 **Why subagents:** You delegate tasks to specialized agents with isolated context. By precisely crafting their instructions and context, you ensure they stay focused and succeed at their task. They should never inherit your session's context or history — you construct exactly what they need. This also preserves your own context for coordination work.
 
 **Core principle:** Fresh subagent per task + task review (spec + quality) + broad final review = high quality, fast iteration
@@ -38,7 +51,7 @@ digraph when_to_use {
     "Tasks mostly independent?" [shape=diamond];
     "Stay in this session?" [shape=diamond];
     "subagent-driven-development" [shape=box];
-    "executing-plans" [shape=box];
+    "executing inline (sequential session)" [shape=box];
     "Manual execution or brainstorm first" [shape=box];
 
     "Have implementation plan?" -> "Tasks mostly independent?" [label="yes"];
@@ -46,13 +59,13 @@ digraph when_to_use {
     "Tasks mostly independent?" -> "Stay in this session?" [label="yes"];
     "Tasks mostly independent?" -> "Manual execution or brainstorm first" [label="no - tightly coupled"];
     "Stay in this session?" -> "subagent-driven-development" [label="yes"];
-    "Stay in this session?" -> "executing-plans" [label="no - parallel session"];
+    "Stay in this session?" -> "executing inline (sequential session)" [label="no - parallel session"];
 }
 ```
 
 **vs. Executing Plans (parallel session):**
 - Same session (no context switch)
-- Fresh subagent per task (no context pollution)
+- Fresh subagent per task (`fork_turns: "none"` — no context pollution)
 - Review after each task (spec compliance + code quality), broad review at the end
 - Faster iteration (no human-in-loop between tasks)
 
@@ -88,7 +101,7 @@ digraph process {
     "Dispatch final code reviewer (../requesting-code-review/code-reviewer.md)" [shape=box];
     "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals" [shape=box];
     "Final review clean: delete this plan's workspace" [shape=box];
-    "Use superpowers:finishing-a-development-branch" [shape=box style=filled fillcolor=lightgreen];
+    "Report completion + commit SHAs to the user" [shape=box style=filled fillcolor=lightgreen];
 
     "Setup: worktree, ledger check, read plan, pre-flight review" -> "Dispatch implementer subagent (./implementer-prompt.md)";
     "Dispatch implementer subagent (./implementer-prompt.md)" -> "Implementer asks questions?";
@@ -117,16 +130,17 @@ digraph process {
     "More tasks remain?" -> "Dispatch final code reviewer (../requesting-code-review/code-reviewer.md)" [label="no"];
     "Dispatch final code reviewer (../requesting-code-review/code-reviewer.md)" -> "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals";
     "Final findings? ONE fix dispatch, one scoped re-review, adjudicate residuals" -> "Final review clean: delete this plan's workspace";
-    "Final review clean: delete this plan's workspace" -> "Use superpowers:finishing-a-development-branch";
+    "Final review clean: delete this plan's workspace" -> "Report completion + commit SHAs to the user";
 }
 ```
 
 ## Setup
 
 Ensure the work happens in an isolated workspace: use
-superpowers:using-git-worktrees to create one or verify the existing one.
-Never start implementation on a main/master branch without your human
-partner's explicit consent.
+git worktree (`git worktree add ...`) to create one or verify the existing one (only with the user's consent on this repo).
+Never start implementation on a main/master branch or commit to it without
+your human partner's explicit consent (implementer commits happen in the
+worktree / feature branch only when the user authorized commits).
 
 Conversation memory does not survive compaction. In real sessions,
 controllers that lost their place have re-dispatched entire completed task
@@ -277,8 +291,9 @@ and fix-round diffs need it.
   review seat per task.
 - If an earlier task parked a finding in the area this task touches, carry
   a pointer to that ledger entry in the dispatch.
-- Record the implementer's agent identity from the dispatch result —
-  fix-loop rounds 1-3 resume this agent.
+- Record the implementer's `taskId` (via `subagent_tasks` right after the
+  blocking dispatch) in your ledger — fix-loop rounds 1-3 call `subagent`
+  with `resumeFrom: "<taskId>"`.
 - Never dispatch multiple implementation subagents in parallel (conflicts).
 
 Template: [implementer-prompt.md](implementer-prompt.md)
@@ -450,7 +465,7 @@ branch started from, e.g. `git merge-base main HEAD`) and include the
 printed path in the final review dispatch, so the final reviewer reads
 one file instead of re-deriving the branch diff with git commands. Dispatch
 on the most capable available model (see Model Selection), using
-superpowers:requesting-code-review's
+`requesting-code-review` skill's
 [code-reviewer.md](../requesting-code-review/code-reviewer.md). Point it at
 the ledger's deferred-minor and parked lines so it can triage which must be
 fixed before merge.
@@ -484,7 +499,7 @@ delete this plan's workspace (`rm -rf <workspace>`) — the git history is
 the record now. Sibling directories belong to other plans; leave them
 alone.
 
-Use superpowers:finishing-a-development-branch.
+Report completion, test evidence, and commit SHAs to your human partner (do not push or merge to a shared branch without explicit consent).
 
 ## Common Rationalizations
 
@@ -564,5 +579,5 @@ Final reviewer: All requirements met. Deferred minors triaged: none block merge.
 
 [Delete this plan's workspace — the record now lives in git]
 
-Done! Using superpowers:finishing-a-development-branch.
+Done! Reporting completion and commit SHAs to you (no push without consent).
 ```

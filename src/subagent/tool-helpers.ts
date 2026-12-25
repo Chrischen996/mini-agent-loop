@@ -20,6 +20,7 @@ export const SUBAGENT_TOOL_NAMES = new Set([
   "subagent_output",
   "subagent_wait",
   "subagent_kill",
+  "subagent_merge",
 ]);
 export const REVIEW_SUBAGENT_TOOLS = [
   "read",

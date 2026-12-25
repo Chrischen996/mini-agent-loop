@@ -17,6 +17,7 @@
  */
 
 export { createSubagentTool, createSubagentBatchTool, allocateBatchTokenBudgets } from "./tool.ts";
+export { buildRoleLlmConfigs } from "./role-configs.ts";
 export { planGrowthWaves, validateGrowthRequest, MAX_GROWTH_WAVES, MAX_GROWTH_TOTAL_CHILDREN } from "./growth.ts";
 export type { GrowthPlan, GrowthPlanOptions } from "./growth.ts";
 export { claimAsyncBatchWorker, failAsyncBatchWorker, getAsyncBatchWorkerOptions, pendingAsyncBatchJobs, readAsyncBatch, resumeAsyncBatches, setAsyncBatchWorkerPid, submitAsyncBatch, validateAsyncDag, waitAsyncBatch } from "./async-batch.ts";

@@ -264,6 +264,10 @@ export type SubagentBatchTask = {
   fork_turns?: "all" | "none";
   /** Model override for this specific task. */
   model?: string;
+  /** Optional tool whitelist for this specific task. */
+  tools?: string[];
+  /** Optional system prompt override for this specific task. */
+  systemPrompt?: string;
   /** Shared context for this task. */
   sharedContext?: string;
   /** Thinking mode override. */

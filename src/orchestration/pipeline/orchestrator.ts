@@ -661,7 +661,7 @@ export class PipelineOrchestrator {
       const toolResult = await this.subagentTool.execute(
         {
           runInBackground: false,
-          task_name: sanitizeTaskName(spec.id, "worker"),
+          task_name: sanitizeTaskName(spec.id, "worker"), fork_turns: "none",
           message: buildWorkerPrompt(spec),
           sharedContext: spec.context,
           agent_type: "coder",
@@ -1239,7 +1239,7 @@ export class PipelineOrchestrator {
       const toolResult = await this.subagentTool.execute(
         {
           runInBackground: false,
-          task_name: sanitizeTaskName(`review_${spec.id}`, "reviewer"),
+          task_name: sanitizeTaskName(`review_${spec.id}`, "reviewer"), fork_turns: "none",
           message: buildReviewerPrompt(spec, result),
           sharedContext: spec.context,
           agent_type: "reviewer",

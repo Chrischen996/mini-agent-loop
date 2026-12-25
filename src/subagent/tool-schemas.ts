@@ -47,7 +47,7 @@ export function buildSubagentParameters(): JsonSchema {
         type: "array",
         items: { type: "string" },
         description:
-          "List of tool names the sub-agent may use. Omit to inherit all parent tools (except subagent itself).",
+          "List of tool names the sub-agent may use. Omit to inherit parent workspace tools plus nested delegation tools (subagent, subagent_batch, scoped task tools). An explicit list also governs delegation tools (include subagent/subagent_batch to allow nesting).",
       },
       model: {
         type: "string",
@@ -81,10 +81,6 @@ export function buildSubagentParameters(): JsonSchema {
         items: { type: "string" },
         description:
           "Skill names to activate for this sub-agent loop.",
-      },
-      inheritContextHistory: {
-        type: "boolean",
-        description: "Compatibility alias for fork_turns. Parent history is inherited by default (fork_turns defaults to 'all').",
       },
       tokenBudget: {
         type: "integer",
@@ -137,6 +133,8 @@ export function buildSubagentBatchParameters(): JsonSchema {
             dependsOn: { type: "array", items: { type: "string" }, description: "Task labels that must succeed before this task starts." },
             task: { type: "string", description: "Task prompt for the sub-agent." },
             model: { type: "string", description: "Optional model override." },
+            tools: { type: "array", items: { type: "string" }, description: "Tool names this task may use (also governs nested delegation tools)." },
+            systemPrompt: { type: "string", description: "System prompt override for this task." },
             sharedContext: { type: "string", description: "Shared context for this task." },
             thinkingMode: {
               type: "string",
@@ -156,10 +154,6 @@ export function buildSubagentBatchParameters(): JsonSchema {
               type: "array",
               items: { type: "string" },
               description: "Skill names override.",
-            },
-            inheritContextHistory: {
-              type: "boolean",
-              description: "Compatibility alias for fork_turns. Parent history is inherited by default (fork_turns defaults to 'all').",
             },
             isolation: {
               type: "string",

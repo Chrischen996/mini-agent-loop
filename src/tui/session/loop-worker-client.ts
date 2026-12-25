@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 import type { AgentMessage } from "../../types.ts";
 import type { LlmConfig } from "../../llm/index.ts";
-import type { CheckpointContext, LoopEvent } from "../../loop.ts";
+import type { AgentRuntimeRef, CheckpointContext, LoopEvent } from "../../loop.ts";
 import type { PermissionTurnContext } from "../../permissions.ts";
 import type { Tool, ToolResult } from "../../tools/types.ts";
 import type {
@@ -17,6 +17,7 @@ export type RunTurnInWorkerInput = {
   tools: Tool[];
   permissionTurn: PermissionTurnContext;
   runtime: LoopWorkerRuntimeOptions;
+  runtimeRef?: AgentRuntimeRef;
   signal?: AbortSignal;
   cwd?: string;
   sessionId?: string;
@@ -82,6 +83,10 @@ export async function runAgentTurnInWorker(input: RunTurnInWorkerInput): Promise
           input.onEvent(message.event);
           return;
         case "tool_execute": {
+          if (input.runtimeRef && message.runtimeSnapshot) {
+            if (message.runtimeSnapshot.history) input.runtimeRef.history = message.runtimeSnapshot.history;
+            if (message.runtimeSnapshot.agentPath) input.runtimeRef.agentPath = message.runtimeSnapshot.agentPath;
+          }
           const tool = toolByName.get(message.name);
           if (!tool) {
             worker.postMessage({

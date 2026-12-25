@@ -1301,6 +1301,9 @@ async function runAgentTurnInternal(
 
         if (canExecute && subagentTool) {
           const properties = subagentTool.parameters.properties;
+          const supportsForkTurns = Boolean(
+            properties && typeof properties === "object" && Object.prototype.hasOwnProperty.call(properties, "fork_turns"),
+          );
           const supportsTaskName = Boolean(
             properties &&
             typeof properties === "object" &&
@@ -1314,6 +1317,7 @@ async function runAgentTurnInternal(
               ...(supportsTaskName ? { task_name: decision.taskName } : {}),
               message: decision.task,
               ...(autoPolicy.model ? { model: autoPolicy.model } : {}),
+              ...(supportsForkTurns ? { fork_turns: "none" as const } : {}),
               runInBackground: false,
             },
           };

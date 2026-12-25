@@ -53,6 +53,7 @@ export async function launchBackgroundResearchTask(
       {
         task_name: "background_research",
         message: task,
+        fork_turns: "none",
         agent_type: "researcher",
         tools: BACKGROUND_RESEARCH_TOOLS,
         runInBackground: true,

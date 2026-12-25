@@ -54,6 +54,7 @@ import { createCodebaseRuntimeFromEnv } from "./codebase/runtime.ts";
 import {
   createSubagentTool,
   createSubagentBatchTool,
+  buildRoleLlmConfigs,
   loadAutoSubagentOptionsFromEnv,
   createSubagentTaskTools,
   SubagentTaskRegistry,
@@ -890,6 +891,7 @@ async function main(): Promise<void> {
       parentLlm: requestLlm,
       parentTools: baseTools,
       taskRegistry,
+      roleLlmConfigs: buildRoleLlmConfigs(requestLlm),
       launchBackgroundTask,
       ...(workerRecord ? { workerTaskId: workerRecord.taskId, subagentAwaitBudgetMs: 0 } : {}),
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
@@ -905,6 +907,7 @@ async function main(): Promise<void> {
       parentLlm: requestLlm,
       parentTools: baseTools,
       taskRegistry,
+      roleLlmConfigs: buildRoleLlmConfigs(requestLlm),
       launchBackgroundTask,
       launchAsyncBatch,
       ...(batchWorkerJobId ? { batchWorkerJobId } : {}),

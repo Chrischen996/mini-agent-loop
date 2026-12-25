@@ -58,6 +58,7 @@ export type SpecAgentTaskDeps = {
   dispatch: (action: TuiAction) => void;
   getTools: () => ToolProvider;
   getLlm: () => LlmConfig;
+  getRoleLlm?: (agentType: string) => LlmConfig | undefined;
   getSystemPromptContext: () => TuiSystemPromptContext;
   getRuntimeContext: () => RuntimeExecutionContext;
 };
@@ -114,7 +115,7 @@ export function createSpecAgentTaskRunner(
         return true;
       });
       const messages = await runAgentLoop(request.message, {
-        llm: deps.getLlm(),
+        llm: deps.getRoleLlm?.(agentType) ?? deps.getLlm(),
         tools,
         systemPrompt: buildTuiSystemPrompt(requestedMode, deps.getSystemPromptContext()),
         permissionMode: requestedMode,
