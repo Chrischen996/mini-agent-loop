@@ -4,9 +4,8 @@ import type { AgentMessage, ToolCall, ToolResultMessage } from "../types.ts";
 export type StopReason =
   | "completed"
   | "cancelled"
+  | "hook_stopped"
   | "budget_exhausted"
-  | "iteration_limit_reached"
-  | "safety_cap_reached"
   | "context_exhausted"
   | "stalled"
   | "waiting_user"
@@ -29,7 +28,6 @@ export type AgentRunPolicy = {
     sameActionLimit?: number;
     noProgressLimit?: number;
   };
-  emergencyIterationCap?: number;
 };
 
 export const WRITE_TOOL_NAMES = new Set([
@@ -95,10 +93,8 @@ export class BudgetTracker {
   }
 
   checkBudgets(
-    turnNumber: number,
     runPolicy?: AgentRunPolicy,
     activeSignal?: AbortSignal,
-    maxEmergencyTurns?: number,
   ): StopReason | undefined {
     if (activeSignal?.aborted) return "cancelled";
     if (runPolicy?.deadlineMs && Date.now() - this.startTime >= runPolicy.deadlineMs) {
@@ -112,10 +108,6 @@ export class BudgetTracker {
     }
     if (runPolicy?.writeCallBudget && this.writeCallsUsed >= runPolicy.writeCallBudget) {
       return "budget_exhausted";
-    }
-    // The cap is settled after a completed turn, not before the first model call.
-    if (maxEmergencyTurns !== undefined && turnNumber > maxEmergencyTurns + 1) {
-      return "safety_cap_reached";
     }
     return undefined;
   }

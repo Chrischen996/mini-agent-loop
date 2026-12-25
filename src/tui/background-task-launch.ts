@@ -27,6 +27,18 @@ export type LaunchBackgroundTaskResult = {
 };
 
 const TASK_ID_PATTERN = /(sub_[a-f0-9-]{36})/i;
+const BACKGROUND_RESEARCH_TOOLS = [
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "batch_search",
+  "quick_outline",
+  "codebase_open",
+  "codebase_search",
+  "codebase_read",
+  "codebase_explain",
+];
 
 export async function launchBackgroundResearchTask(
   task: string,
@@ -38,7 +50,13 @@ export async function launchBackgroundResearchTask(
       return { error: "The subagent tool is not available in this session." };
     }
     const result = await subagentTool.execute(
-      { task, profile: "researcher", runInBackground: true } as Record<string, unknown>,
+      {
+        task_name: "background_research",
+        message: task,
+        agent_type: "researcher",
+        tools: BACKGROUND_RESEARCH_TOOLS,
+        runInBackground: true,
+      } as Record<string, unknown>,
       undefined,
       { sessionId: deps.sessionId(), cwd: deps.cwd },
     );

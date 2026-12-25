@@ -83,7 +83,6 @@ export type RuntimeSlice = Pick<
   | "turnStartedAt"
   | "lastStreamAt"
   | "busy"
-  | "autoContinueCount"
   | "modelName"
   | "usedTokens"
   | "contextTokens"
@@ -141,7 +140,7 @@ const SLICE_KEYS: Array<[
   ["runtime", [
     "streamingText", "streamingReasoning", "streamingTextParts",
     "streamingReasoningParts", "turnStartedAt", "lastStreamAt", "busy",
-    "autoContinueCount", "modelName", "usedTokens", "contextTokens",
+    "modelName", "usedTokens", "contextTokens",
     "cacheReadTokens", "spinnerMessage",
     "streamRetryCommittedText", "streamSealPending",
   ]],

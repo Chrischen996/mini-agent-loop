@@ -2,8 +2,9 @@
 
 Web sessions use `AgentRunPolicy` by default. Token usage, elapsed execution
 time, tool calls, write calls, context compactions and stall detection determine
-when a run pauses. `emergencyIterationCap` is the last safety fallback for an
-unexpected loop, rather than the normal task budget.
+when a run pauses. There is no `maxTurns`, iteration emergency cap, or
+per-subagent turn limit; ordinary completion and stop handling follow the core
+loop's final-answer, input/hook, cancellation, error, and budget rules.
 
 ## Configuration
 
@@ -20,7 +21,6 @@ must be positive safe integers. Invalid values fail server initialization.
 | `maxCompactions` | `MINI_AGENT_WEB_MAX_COMPACTIONS` | 8 |
 | `stallPolicy.sameActionLimit` | `MINI_AGENT_WEB_SAME_ACTION_LIMIT` | 3 repetitions after the first occurrence |
 | `stallPolicy.noProgressLimit` | `MINI_AGENT_WEB_NO_PROGRESS_LIMIT` | 6 consecutive turns with only error results |
-| `emergencyIterationCap` | `MINI_AGENT_WEB_EMERGENCY_ITERATION_CAP` | 2000 |
 
 For example:
 
@@ -31,17 +31,17 @@ createAgentServer({
 });
 ```
 
-Limits are checked at model-turn boundaries and after automatic preflight
-delegation. An in-flight model request or tool batch finishes before a budget
-pause, so reported usage can exceed a limit. Provider request timeouts and tool
-timeouts still apply independently. Token usage is the provider-reported
-`totalTokens`; responses without usage cannot contribute to this counter.
-Tool calls count attempts announced by `tool_start`, including automatic
-preflight and validation. Writes count the built-in `write`, `edit`, `delete`,
-`mkdir`, `copy`, `move`, `patch`, and `document_edit` tool names. Calls through
-shell commands, external tools and nested agents are not recursively classified
-as writes. The optional shared parent/subagent `globalTokenBudget` remains a
-separate control.
+Limits are checked at model-turn boundaries and after an opt-in automatic
+preflight delegation. An in-flight model request or tool batch finishes before
+a budget pause, so reported usage can exceed a limit. Provider request timeouts
+and tool timeouts still apply independently. Token usage is the
+provider-reported `totalTokens`; responses without usage cannot contribute to
+this counter. Tool calls count attempts announced by `tool_start`, including
+opt-in automatic preflight and validation. Writes count the built-in `write`,
+`edit`, `delete`, `mkdir`, `copy`, `move`, `patch`, and `document_edit` tool
+names. Calls through shell commands, external tools and nested agents are not
+recursively classified as writes. The optional shared parent/subagent
+`globalTokenBudget` remains a separate control.
 
 ## Continue API
 
@@ -66,15 +66,15 @@ It excludes downtime from `elapsedMs` and immediately pauses if that allocation
 was already exhausted. It requires a saved policy and usage; mixing new limits
 with remaining mode returns HTTP 400. Unknown fields, nonnumeric values,
 fractions, zero and negative limits also return HTTP 400 before execution.
-Stall detection, the compaction allowance and the emergency cap restart for
-each invocation; remaining mode preserves the four consumption budgets.
+Stall detection and the compaction allowance restart for each invocation;
+remaining mode preserves the four consumption budgets.
 
 ## Persisted state
 
 `GET /api/sessions/:id` returns `runState` with:
 
-- `status`, `reason`, `details`, `stepsUsed`, and `maxSteps` (the safety cap in
-  policy mode).
+- `status`, `reason`, `details`, and `stepsUsed` (the observed turn count; new
+  runs do not enforce or persist a turn cap).
 - `budgetPolicy` and `budgetMode` for the selected allocation.
 - `budgetUsage`: `tokensUsed`, `toolCallsUsed`, `writeCallsUsed`, `elapsedMs`
   charged to that allocation.
@@ -106,19 +106,20 @@ event claiming saved progress is emitted.
   "messageCount": 8,
   "budgetUsage": { "tokensUsed": 50000, "toolCallsUsed": 3, "writeCallsUsed": 1, "elapsedMs": 42000 },
   "cumulativeBudgetUsage": { "tokensUsed": 70000, "toolCallsUsed": 8, "writeCallsUsed": 2, "elapsedMs": 90000 },
-  "budgetPolicy": { "tokenBudget": 50000, "emergencyIterationCap": 2000 }
+  "budgetPolicy": { "tokenBudget": 50000 }
 }
 ```
 
-`stopReason` distinguishes `budget_exhausted`, `safety_cap_reached`,
-`context_exhausted`, and `stalled`. Both live and restored Web pauses display
-the reason, allocation consumption and session totals.
+`stopReason` distinguishes `budget_exhausted`, `context_exhausted`, `stalled`,
+and `hook_stopped`. Both live and restored Web pauses display the reason,
+allocation consumption and session totals. Legacy restored sessions may still
+contain older stop reasons or turn-limit fields, but new runs do not set them.
 
 ## Compatibility
 
-Explicit server `maxTurns`, with no `runPolicy`, bounds each block and
-`maxAutoContinues` bounds continuation. The final stop emits `run_stopped` with
-`safety_cap_reached`; ordinary completion and policy stops use the same event
-contract as other entrypoints. Supplying a new budget on Continue opts that
-invocation into policy execution. CLI uses event-based stall detection, while
-TUI and subagent profiles retain their own configured limits.
+There is no legacy server `maxTurns` / `maxAutoContinues` mode and no
+per-subagent turn cap. Completion, cancellation, errors, input/hook stops, and
+policy pauses use the same event contract across CLI, TUI, HTTP, and subagents.
+Supplying a new budget on Continue opts that invocation into policy execution.
+CLI uses event-based stall detection, while TUI policy limits remain
+configurable through `MINI_AGENT_TUI_*`.

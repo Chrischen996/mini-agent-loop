@@ -172,7 +172,12 @@ describe("subagent tool worktree isolation", () => {
         onSubagentEvent: (event) => { events.push(event); },
       });
       const result = await tool.execute(
-        { task: "probe the workspace", isolation: "worktree", runInBackground: false },
+        {
+          task_name: "workspace_probe",
+          message: "probe the workspace",
+          isolation: "worktree",
+          runInBackground: false,
+        },
         undefined,
         { sessionId: "session-wt" },
       );
@@ -182,6 +187,8 @@ describe("subagent tool worktree isolation", () => {
       assert.ok(ended.worktreePath, "end event carries the worktree path");
       assert.match(ended.worktreePath!, new RegExp(baseDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       const record = await registry.get(ended.id, "session-wt");
+      assert.equal(record?.taskName, "workspace_probe");
+      assert.equal(record?.agentPath, "/root/workspace_probe");
       assert.equal(record?.isolation, "worktree");
       assert.equal(record?.worktreePath, ended.worktreePath);
       assert.equal(record?.worktreeBranch, ended.worktreeBranch);

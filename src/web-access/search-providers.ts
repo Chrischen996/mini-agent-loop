@@ -1,14 +1,12 @@
 /**
- * Three-layer search provider registry.
+ * Search provider routing.
  *
- * Layers (in priority order):
- *   1. DuckDuckGo — via public SearXNG instances (no API key)
- *   2. MCP search tools — from connected MCP servers
- *   3. Built-in providers — Exa, Brave, Tavily, etc. (via pi-web-access)
+ * Built-in providers are delegated to pi-web-access. The MCP layer reuses the
+ * owning runtime's tools and authorization gate. The public SearXNG layer is
+ * explicit-only: it is never probed during an automatic search.
  *
- * The `provider` field in `web_search` / `fetch_content` / `source_check`
- * accepts: "duckduckgo", "mcp", "exa", "brave", "tavily", "searxng", etc.
- * When omitted, the search falls through the layers in order.
+ * The `provider` field in `web_search` / `source_check` accepts a single
+ * provider name, an array of built-in provider names, "auto", or "all".
  */
 
 import type { Tool } from "../tools/types.ts";
@@ -39,29 +37,72 @@ export type SearchResponse = {
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type SearchProviderName =
-  | "duckduckgo"
-  | "mcp"
-  | "searxng"
-  | "exa"
-  | "brave"
-  | "tavily"
-  | "serpdive"
-  | "kagi"
-  | "ollama"
-  | "perplexity"
-  | "gemini"
-  | "openai"
-  | "parallel"
-  | "tinyfish"
-  | "search1api"
-  | "searchinfinity"
-  | "querit"
-  | "brightdata"
-  | "serpbase"
-  | "anysearch"
-  | "xai"
-  | "auto";
+export const BUILTIN_SEARCH_PROVIDERS = [
+  "searxng",
+  "exa",
+  "brave",
+  "tavily",
+  "serpdive",
+  "kagi",
+  "ollama",
+  "perplexity",
+  "gemini",
+  "openai",
+  "parallel",
+  "tinyfish",
+  "search1api",
+  "searchinfinity",
+  "querit",
+  "brightdata",
+  "serpbase",
+  "anysearch",
+  "xai",
+] as const;
+
+export type BuiltinSearchProvider = typeof BUILTIN_SEARCH_PROVIDERS[number];
+
+export const SEARCH_PROVIDER_NAMES = [
+  "duckduckgo",
+  "mcp",
+  "auto",
+  "all",
+  ...BUILTIN_SEARCH_PROVIDERS,
+] as const;
+
+export type SearchProviderName = typeof SEARCH_PROVIDER_NAMES[number];
+export type SearchProviderSelection = SearchProviderName | BuiltinSearchProvider[];
+
+const SEARCH_PROVIDER_SET = new Set<string>(SEARCH_PROVIDER_NAMES);
+const BUILTIN_SEARCH_PROVIDER_SET = new Set<string>(BUILTIN_SEARCH_PROVIDERS);
+
+export function normalizeSearchProviderSelection(value: unknown): SearchProviderSelection | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) throw new Error("provider must not be empty");
+    if (!SEARCH_PROVIDER_SET.has(normalized)) {
+      throw new Error(`Unsupported search provider "${value}"`);
+    }
+    return normalized as SearchProviderName;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) throw new Error("provider array must not be empty");
+    if (value.length > 20) throw new Error("provider supports at most 20 entries");
+    const providers: BuiltinSearchProvider[] = [];
+    for (const entry of value) {
+      if (typeof entry !== "string" || !entry.trim()) {
+        throw new Error("provider must contain only non-empty strings");
+      }
+      const normalized = entry.trim().toLowerCase();
+      if (!BUILTIN_SEARCH_PROVIDER_SET.has(normalized)) {
+        throw new Error(`provider arrays only support built-in search providers; "${entry}" is not supported`);
+      }
+      providers.push(normalized as BuiltinSearchProvider);
+    }
+    return [...new Set(providers)];
+  }
+  throw new Error("provider must be a provider name or a non-empty provider array");
+}
 
 export type SearchProviderConfig = {
   /** Layer priority (lower = tried first). */
@@ -79,6 +120,7 @@ export type SearchOptions = {
   recencyFilter?: "day" | "week" | "month" | "year";
   domainFilter?: string[];
   signal?: AbortSignal;
+  provider?: SearchProviderSelection;
 };
 
 // ─── DuckDuckGo via SearXNG ─────────────────────────────────────────────────
@@ -106,13 +148,10 @@ async function getWorkingSearxngInstance(): Promise<string | undefined> {
 
   for (const instance of PUBLIC_SEARXNG_INSTANCES) {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
       const response = await fetch(`${instance}/search?q=test&format=json`, {
-        signal: controller.signal,
+        signal: AbortSignal.timeout(5000),
         headers: { "User-Agent": "mini-agent/1.0" },
       });
-      clearTimeout(timeout);
       if (response.ok) {
         searxngInstance = instance;
         return instance;
@@ -140,8 +179,9 @@ async function searchViaSearxng(
     ...(options.domainFilter?.length ? { site: options.domainFilter.join(",") } : {}),
   });
 
+  const timeout = AbortSignal.timeout(20_000);
   const response = await fetch(`${instance}/search?${params}`, {
-    signal: options.signal,
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     headers: { "User-Agent": "mini-agent/1.0" },
   });
 
@@ -267,7 +307,7 @@ export function createMcpSearchProvider(
 let builtinSearchFn: ((query: string, options: SearchOptions) => Promise<SearchResponse>) | undefined;
 
 export function setBuiltinSearchProvider(
-  fn: (query: string, options: SearchOptions) => Promise<SearchResponse>,
+  fn: ((query: string, options: SearchOptions) => Promise<SearchResponse>) | undefined,
 ): void {
   builtinSearchFn = fn;
 }
@@ -283,37 +323,22 @@ export function createBuiltinProvider(): SearchProviderConfig | undefined {
 
 // ─── Registry ────────────────────────────────────────────────────────────────
 
-let providerCache: SearchProviderConfig[] | undefined;
-
 export async function getSearchProviders(mcp?: {
   tools: Tool[];
   authorize?: McpSearchAuthorization;
   permissionMode?: "plan" | "ask" | "bypass";
 }): Promise<SearchProviderConfig[]> {
-  if (!providerCache) {
-    const providers: SearchProviderConfig[] = [];
-
-    // Layer 1: DuckDuckGo (SearXNG)
-    const ddg = await createDuckDuckGoProvider();
-    if (ddg) providers.push(ddg);
-
-    // Layer 3: Built-in
-    const builtin = createBuiltinProvider();
-    if (builtin) providers.push(builtin);
-
-    providerCache = providers.sort((a, b) => a.priority - b.priority);
-  }
-
-  const result = [...providerCache];
+  const providers: SearchProviderConfig[] = [];
+  const builtin = createBuiltinProvider();
+  if (builtin) providers.push(builtin);
   if (mcp) {
     const mcpProvider = createMcpSearchProvider(mcp.tools, mcp.authorize, mcp.permissionMode);
-    if (mcpProvider) result.push(mcpProvider);
+    if (mcpProvider) providers.push(mcpProvider);
   }
-  return result.sort((a, b) => a.priority - b.priority);
+  return providers.sort((a, b) => a.priority - b.priority);
 }
 
 export function clearSearchProviderCache(): void {
-  providerCache = undefined;
   searxngInstance = undefined;
 }
 
@@ -325,35 +350,45 @@ export function clearSearchProviderCache(): void {
  */
 export async function searchWithFallback(
   query: string,
-  options: SearchOptions & { provider?: SearchProviderName },
+  options: SearchOptions = {},
   mcp?: { tools: Tool[]; authorize?: McpSearchAuthorization; permissionMode?: "plan" | "ask" | "bypass" },
 ): Promise<SearchResponse> {
-  if (options.provider === "mcp") {
+  const selection = normalizeSearchProviderSelection(options.provider);
+  const normalizedOptions: SearchOptions = selection === options.provider
+    ? options
+    : { ...options, provider: selection };
+
+  if (selection === "mcp") {
     const provider = mcp ? createMcpSearchProvider(mcp.tools, mcp.authorize, mcp.permissionMode) : undefined;
     if (!provider) throw new Error('Provider "mcp" not available');
-    return provider.search(query, options);
+    return provider.search(query, normalizedOptions);
+  }
+
+  if (selection === "duckduckgo") {
+    const provider = await createDuckDuckGoProvider();
+    if (!provider) throw new Error('Provider "duckduckgo" not available');
+    return provider.search(query, normalizedOptions);
   }
 
   const providers = await getSearchProviders(mcp);
 
-  // If specific provider requested, use only that one
-  if (options.provider && options.provider !== "auto") {
-    const provider = providers.find((p) => {
-      if (options.provider === "duckduckgo") return p.priority === 10;
-      if (options.provider === "mcp") return p.priority === 20;
-      return p.priority >= 100; // built-in
-    });
-    if (provider) {
-      return provider.search(query, options);
+  // A concrete built-in provider, an array of built-ins, or "all" is delegated
+  // to pi-web-access. Keep the selection in options so it can choose the
+  // requested provider instead of silently falling back to auto.
+  if (selection !== undefined && selection !== "auto") {
+    const builtin = providers.find((provider) => provider.priority >= 100);
+    if (!builtin) {
+      const label = Array.isArray(selection) ? selection.join(",") : selection;
+      throw new Error(`Provider "${label}" not available`);
     }
-    throw new Error(`Provider "${options.provider}" not available`);
+    return builtin.search(query, normalizedOptions);
   }
 
   // Auto: try each layer in order
   let lastError: Error | undefined;
   for (const provider of providers) {
     try {
-      return await provider.search(query, options);
+      return await provider.search(query, normalizedOptions);
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
       // Continue to next layer

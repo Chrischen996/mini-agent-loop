@@ -1,19 +1,17 @@
 // One agent turn for the Ink session view.
 //
 // `handleSubmit` used to inline this whole block: image materialization, the
-// user-message dispatch, the auto-continue loop, abort/timeout handling, and
+// user-message dispatch, clarification retry, abort/timeout handling, and
 // the plan/exec capture finalizers. It now lives here so the component only
 // wires inputs and renders state.
 //
 // Invariants (do not weaken):
-// - every tool call still gets a result (the loop owns that), and `maxTurns`
-//   stays a hard stop enforced by `runAgentTurn`;
+// - every tool call still gets a result (the loop owns that);
 // - `streamBuffer.finish(runId)` runs on every exit path before the next turn;
 // - the permission turn is always closed in `finally`.
 
 import type { Dispatch, MutableRefObject } from "react";
 import {
-  MaxTurnsExceededError,
   runAgentTurn,
   type AgentRuntimeRef,
   type LoopEvent,
@@ -59,12 +57,6 @@ import type { RuntimeExecutionContext } from "../../runtime/policy-types.ts";
 import type { SessionManager } from "../../session-manager.ts";
 import type { SubagentTaskRegistry } from "../../subagent/task-registry.ts";
 import type { ThinkingMode } from "../../thinking-policy.ts";
-
-/** Message used when an auto-continue resumes a truncated turn. */
-const CONTINUATION_PROMPT = "Continue the previous work";
-
-/** Hard cap on automatic maxTurns continuations per submission. */
-const MAX_AUTO_CONTINUES = 5;
 
 /** Tools whose wait can be interrupted by "send now". */
 export const SEND_NOW_WAIT_TOOLS = new Set([
@@ -255,7 +247,6 @@ export async function runSessionTurn(
 
   const streamBuffer = streamBufferRef.current!;
   let runId = streamBuffer.start();
-  let autoContinueCount = 0;
   let specClarificationRetried = false;
   let lastTerminalEvent: LoopEvent["type"] | undefined;
   let currentUserText = planTurnOverride
@@ -275,7 +266,6 @@ export async function runSessionTurn(
       event.type === "done"
       || event.type === "aborted"
       || event.type === "error"
-      || event.type === "max_turns"
       || event.type === "run_stopped"
     ) {
       lastTerminalEvent = event.type;
@@ -295,16 +285,16 @@ export async function runSessionTurn(
       activeTodosRef.current = event.todos;
     } else if (event.type === "auto_subagent") {
       const status = event.executed
-        ? `Auto subagent started (${event.profile}, score=${event.score})`
+        ? `Auto subagent started (${event.taskName}, score=${event.score})`
         : event.shouldDelegate
-          ? `Subagent delegation suggested (${event.profile}, score=${event.score})`
+          ? `Subagent delegation suggested (${event.taskName}, score=${event.score})`
           : `Automatic delegation skipped (score=${event.score})`;
       dispatch({ type: "SET_STATUS", status });
     } else if (event.type === "coordinator_mode") {
       dispatch({
         type: "SET_STATUS",
         status: event.active
-          ? `Orchestration: ${event.profile} (exploration ${event.directExplorationUsed}/${event.maxDirectExploration})`
+          ? `Orchestration: ${event.taskName} (exploration ${event.directExplorationUsed}/${event.maxDirectExploration})`
           : "Orchestration disabled",
       });
     } else if (event.type === "tool_start" && event.call.name.startsWith("bg_")) {
@@ -459,7 +449,8 @@ export async function runSessionTurn(
       runtimeRef,
     });
 
-    // Auto-continue loop: re-invoke runAgentTurn when maxTurns is exceeded.
+    // Spec clarification may be retried once when the model answers in prose
+    // instead of emitting the ask_user card.
     while (true) {
       try {
         lastTerminalEvent = undefined;
@@ -532,7 +523,7 @@ export async function runSessionTurn(
           currentUserText = SPEC_CLARIFICATION_RETRY_PROMPT;
           currentUserContent = currentUserText;
           runId = streamBuffer.start();
-          dispatch({ type: "AUTO_CONTINUE", count: autoContinueCount, max: MAX_AUTO_CONTINUES });
+          dispatch({ type: "CONTINUE_TURN" });
           dispatch({ type: "SET_STATUS", status: "Formatting clarification as a card…" });
           continue;
         }
@@ -540,38 +531,6 @@ export async function runSessionTurn(
         turnSucceeded = true;
         break;
       } catch (err) {
-        if (err instanceof MaxTurnsExceededError) {
-          historyRef.current = err.messages;
-          autoContinueCount++;
-          if (autoContinueCount >= MAX_AUTO_CONTINUES || permissionTurn.signal.aborted) {
-            streamBuffer.finish(runId);
-            turnErrorMessage = permissionTurn.signal.aborted
-              ? "aborted"
-              : `Reached the auto-continue limit (${MAX_AUTO_CONTINUES} runs)`;
-            if (permissionTurn.signal.aborted) {
-              const reason = permissionTurn.signal.reason;
-              dispatch({
-                type: "LOOP_EVENT",
-                event: reason instanceof PermissionModeChangedError
-                  ? {
-                      type: "aborted",
-                      messages: historyRef.current,
-                      reason: "permission_mode_changed",
-                      previousMode: reason.previousMode,
-                      permissionMode: reason.mode,
-                    }
-                  : { type: "aborted", messages: historyRef.current },
-              });
-            } else {
-              dispatch({ type: "LOOP_EVENT", event: { type: "error", message: turnErrorMessage } });
-            }
-            break;
-          }
-          currentUserText = CONTINUATION_PROMPT;
-          currentUserContent = currentUserText;
-          dispatch({ type: "AUTO_CONTINUE", count: autoContinueCount, max: MAX_AUTO_CONTINUES });
-          continue;
-        }
         if (err instanceof LlmTimeoutError && err.messages) {
           // Timeout with partial content: save the partial history so the next
           // turn starts from the known state instead of losing the streamed output.

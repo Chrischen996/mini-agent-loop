@@ -25,7 +25,7 @@ import type { SlashCommand } from "../slash-commands.ts";
 import type { CopyTarget } from "../copy-text.ts";
 import type { ModelSelectOptions } from "../model-switcher.ts";
 import type { PlanOverrideResult } from "../plan-commands.ts";
-import type { PlanCapture } from "../requirement-commands.ts";
+import type { PlanCapture, SpecAgentTaskRequest } from "../requirement-commands.ts";
 import type { VerificationReport } from "../../requirement/verification.ts";
 import type { TuiSystemPromptContext } from "../system-prompt.ts";
 import type { ThinkingMode } from "../../thinking-policy.ts";
@@ -109,7 +109,7 @@ export type CommandCascadeContext = {
   addPendingImageRef: (image: ImageAttachment) => boolean;
   handlePasteImageRef: () => Promise<boolean>;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
-  runSpecAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: PermissionMode) => Promise<string>;
+  runSpecAgentTask?: (request: SpecAgentTaskRequest) => Promise<string>;
   /**
    * P1-4: host-driven verification for /specdev. Runs the whitelisted
    * test/typecheck/build scripts between the spec coder and reviewer and

@@ -6,20 +6,24 @@
  * Schema (version 1):
  * {
  *   "version": 1,
- *   "provider": "tavily" | "brave" | "exa" | "searxng" | "duckduckgo" | "mcp" | "auto",
+ *   "provider": "auto" | "all" | "duckduckgo" | "mcp" | "tavily" | "brave" | "exa" | ...,
  *   "apiKey": "...",
  *   "baseUrl": "...",
  *   "models": ["gemini-3.6-flash"]
  * }
+ *
+ * `apiKey` applies to a single keyed built-in provider. `baseUrl` configures
+ * SearXNG through SEARXNG_BASE_URL. Multi-provider credentials can continue to
+ * live in pi-web-access's ~/.pi/web-search.json or its environment variables.
  */
 
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { SearchProviderName } from "../web-access/search-providers.ts";
 
-export type SearchProviderSelection =
-  | "tavily" | "brave" | "exa" | "searxng" | "duckduckgo" | "mcp" | "auto";
+export type SearchProviderSelection = SearchProviderName;
 
 export type SearchConfigProfile = {
   version: 1;

@@ -35,7 +35,7 @@ user prompt -> LLM -> tool_calls -> 逐个校验/执行 -> 回填 tool 结果 ->
   Plan-Act 两阶段审批、子代理委派、Todo、上下文压缩、断点续跑、Git checkpoint/undo。
 - **工具执行经过 broker**：统一审计事件、参数 schema 校验（`validate.ts`）、AbortSignal 传递，
   各工具都实现了中断检查，这在同类玩具项目里少见。
-- **HTTP API 面很宽**：sessions/plans/permissions/jobs/memory/git/models/subagent-profiles 全套 REST，
+- **HTTP API 面很宽**：sessions/plans/permissions/jobs/memory/git/models 全套 REST，
   可作为 Web IDE 后端。
 - **测试覆盖面广**：约 100 个 `node:test` 测试文件，TUI 渲染模型、流式缓冲、权限、计划、沙箱都有覆盖，
   另配 c8 覆盖率与 `tsc --noEmit` 类型检查。

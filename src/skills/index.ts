@@ -5,7 +5,13 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 export { InMemorySkillRegistry, defaultSkillRegistry } from "./registry.ts";
-export type { Skill, SkillRegistry, SkillHooks, SkillHookContext } from "./types.ts";
+export type {
+  Skill,
+  SkillRegistry,
+  SkillHooks,
+  SkillHookContext,
+  SkillHookStop,
+} from "./types.ts";
 
 export const WORKSPACE_SKILL_DIRECTORIES = [
   "skills",

@@ -1,5 +1,8 @@
 # agy-fast 经验落地详细设计
 
+> **历史设计说明**：本文记录当时的实现基线与约束；其中的 `maxTurns` 硬停止和
+> `src/subagent/profiles.ts` 固定 profile 已被后续动态子代理与预算/策略退出模型替代。
+
 ## 1. 文档目的
 
 本文档定义如何把 agy-fast 的执行效率经验引入 `mini-agent-loop`。目标不是复制 Antigravity 插件，也不是修改模型供应商，而是减少当前 agent 循环中的重复往返、重复上下文、无效重试和部分写入。

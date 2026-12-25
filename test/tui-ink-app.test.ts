@@ -958,7 +958,7 @@ describe("the single Ink terminal", () => {
       }
       if (userContent.some((content) => content.includes("Start a delegated review"))) {
         return new Response([
-          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_subagent", type: "function", function: { name: "subagent", arguments: '{"task":"review the requested change","runInBackground":false}' } }] }, finish_reason: null }] })}`,
+          `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_subagent", type: "function", function: { name: "subagent", arguments: '{"task_name":"reviewer","message":"review the requested change","runInBackground":false}' } }] }, finish_reason: null }] })}`,
           `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
           "data: [DONE]",
           "",

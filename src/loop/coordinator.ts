@@ -18,7 +18,7 @@ import {
 
 export class CoordinatorController {
   private coordinatorActive = false;
-  private coordinatorProfile = "researcher";
+  private coordinatorTaskName = "preflight";
   private coordinatorPreflightExecuted = false;
   private coordinatorReasons: string[] = [];
   private maxDirectExploration = DEFAULT_MAX_DIRECT_EXPLORATION;
@@ -27,8 +27,8 @@ export class CoordinatorController {
   get active(): boolean {
     return this.coordinatorActive;
   }
-  get profile(): string {
-    return this.coordinatorProfile;
+  get taskName(): string {
+    return this.coordinatorTaskName;
   }
   get preflightExecuted(): boolean {
     return this.coordinatorPreflightExecuted;
@@ -45,7 +45,7 @@ export class CoordinatorController {
 
   /**
    * Activate coordinator mode from an auto-subagent decision: append the
-   * guidance fragment to the system prompt and record the decision's profile
+   * guidance fragment to the system prompt and record the decision's task name
    * and reasons. No-op when the decision is not in coordinator mode.
    */
   injectPrompt(
@@ -56,7 +56,6 @@ export class CoordinatorController {
   ): void {
     if (!decision.coordinatorMode) return;
     const fragment = buildCoordinatorPromptFragment({
-      profile: decision.profile,
       preflightExecuted,
       maxDirectExploration: this.maxDirectExploration,
     });
@@ -65,7 +64,7 @@ export class CoordinatorController {
       systemMsg.content = `${systemMsg.content}\n\n${fragment}`;
     }
     this.coordinatorActive = true;
-    this.coordinatorProfile = decision.profile;
+    this.coordinatorTaskName = decision.taskName;
     this.coordinatorPreflightExecuted = preflightExecuted;
     this.coordinatorReasons = decision.reasons;
     this.emit(onEvent, preflightExecuted);
@@ -81,7 +80,6 @@ export class CoordinatorController {
     const systemMsg = messages.find((message) => message.role === "system");
     if (systemMsg && typeof systemMsg.content === "string") {
       const fragment = buildCoordinatorPromptFragment({
-        profile: decision.profile,
         preflightExecuted: true,
         maxDirectExploration: this.maxDirectExploration,
       });
@@ -111,7 +109,7 @@ export class CoordinatorController {
               `Coordinator mode blocked direct exploration tool \`${tool.name}\`.`,
               `Budget exhausted (${this.directExplorationUsed}/${this.maxDirectExploration}).`,
               "Use `subagent` or `subagent_batch` for deeper exploration/implementation, then synthesize the results.",
-              `Suggested profile: ${this.coordinatorProfile}.`,
+              `Suggested task_name: ${this.coordinatorTaskName}.`,
             ].join(" "),
             isError: true,
           },
@@ -137,7 +135,7 @@ export class CoordinatorController {
     onEvent?.({
       type: "coordinator_mode",
       active: true,
-      profile: this.coordinatorProfile,
+      taskName: this.coordinatorTaskName,
       preflightExecuted,
       maxDirectExploration: this.maxDirectExploration,
       directExplorationUsed: this.directExplorationUsed,

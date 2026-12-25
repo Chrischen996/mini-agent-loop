@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createSubagentTool, defaultProfiles } from "../src/subagent/index.ts";
+import { createSubagentTool } from "../src/subagent/index.ts";
 import type { SubagentArgs } from "../src/subagent/types.ts";
 import { makeLlmConfig, type ChatFn } from "../src/llm/index.ts";
 import type { Tool, ToolResult } from "../src/tools/types.ts";
@@ -50,22 +50,26 @@ function spyChildTools(maxDepth?: number, currentDepth = 0): { execute: () => Pr
   const tool = createSubagentTool({
     parentLlm: llm,
     parentTools: [echoTool()],
-    profiles: defaultProfiles,
     ...(maxDepth !== undefined ? { maxDepth } : {}),
     currentDepth,
     chat: chatSpy,
   });
-  return { names, execute: () => (tool as Tool<SubagentArgs>).execute({ task: "x", profile: "coder", runInBackground: false }) };
+  return {
+    names,
+    execute: () => (tool as Tool<SubagentArgs>).execute({
+      task_name: "worker",
+      message: "x",
+      runInBackground: false,
+    }),
+  };
 }
 
 describe("SpecDev subagent injection (P0-1)", () => {
   it("maxDepth 1: a depth-1 Coder child receives no nested subagent tool", async () => {
     const { names, execute } = spyChildTools(1, 0);
     await execute();
-    // canSpawnChildren = depth(1) < maxDepth(1) is false, so the nested
-    // subagent tool (which is appended outside the allowedTools whitelist) is
-    // never added. echo is filtered out by the coder whitelist — that is the
-    // actual P0 contract, not a regression.
+    // canSpawnChildren = depth(1) < maxDepth(1) is false, so nested
+    // subagent tools are never added.
     assert.ok(!names.includes("subagent"), `SpecDev child must not get a nested subagent, got [${names}]`);
     assert.ok(!names.includes("subagent_batch"), `SpecDev child must not get batch, got [${names}]`);
   });
@@ -108,7 +112,11 @@ describe("SpecDev subagent injection (P0-1)", () => {
     const specdevTools = new SubagentToolsFactory().getTools(buildSpecdevSubagentToolsDeps(baseInput()));
     const allTools = [echoTool()];
     const manager = new PermissionManager("plan");
-    const { result } = await runDirectTool("subagent", { task: "t", profile: "coder", runInBackground: false }, {
+    const { result } = await runDirectTool("subagent", {
+      task_name: "worker",
+      message: "t",
+      runInBackground: false,
+    }, {
       allTools,
       extraTools: specdevTools,
       permissionSessionId: "s",
@@ -142,13 +150,16 @@ describe("SpecDev subagent injection (P0-1)", () => {
     const tool = createSubagentTool({
       parentLlm: llm,
       parentTools: [echoTool()],
-      profiles: defaultProfiles,
       maxDepth: 1,
       currentDepth: 0,
       chat: chatSpy,
       getBackgroundPermissionTurn: () => live,
     });
-    const result = await (tool as Tool<SubagentArgs>).execute({ task: "x", profile: "coder", runInBackground: false });
+    const result = await (tool as Tool<SubagentArgs>).execute({
+      task_name: "worker",
+      message: "x",
+      runInBackground: false,
+    });
     assert.ok(!result.isError, `subagent launch should succeed with a background turn: ${String(result.content)}`);
     assert.equal(manager.getMode(), "bypass", "host mode is bypass");
     assert.equal((live as unknown as { mode: string }).mode, "bypass", "child turn mode matches the host");

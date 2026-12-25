@@ -11,7 +11,6 @@ import { runAgentLoop, type LlmConfig } from "../src/loop.ts"
 import { createTools } from "../src/tools/index.ts"
 import { loadLlmConfigFromEnv } from "../src/llm/index.ts"
 import { createSubagentTool } from "../src/subagent/index.ts"
-import { coderProfile, researcherProfile } from "../src/subagent/profiles.ts"
 import type { Tool } from "../src/tools/types.ts"
 import type { AgentMessage } from "../src/types.ts"
 
@@ -26,9 +25,7 @@ interface BuildAgentOptions {
   extraTools?: Tool[]
   /** Override the default coding system prompt */
   systemPrompt?: string
-  /** Max turns before giving up */
-  maxTurns?: number
-  /** Auto-spawn sub-agents for complex tasks (default: true) */
+  /** Opt into the legacy deterministic subagent preflight (default: false) */
   autoSubagent?: boolean
 }
 
@@ -61,16 +58,16 @@ export async function buildAgent(
     llm,
     extraTools = [],
     systemPrompt = DEFAULT_SYSTEM_PROMPT,
-    maxTurns = 20,
-    autoSubagent = true,
+    autoSubagent = false,
   } = options
 
   const resolvedCwd = path.resolve(cwd)
 
-  // Load LLM config from env (reads .env + profiles)
+  // Load LLM config from env and the active model configuration
   const resolvedLlm = llm ?? loadLlmConfigFromEnv()
 
-  // Build tools: coding tools + subagent support
+  // Build tools: coding tools + dynamic subagent support. The model spawns
+  // children with { task_name, message }; they inherit these tools by default.
   const baseTools = createTools(resolvedCwd, {
     codebase: true,
   })
@@ -78,7 +75,6 @@ export async function buildAgent(
   const subagentTool = createSubagentTool({
     parentLlm: resolvedLlm,
     parentTools: baseTools,
-    profiles: [coderProfile, researcherProfile],
     maxDepth: 3,
   })
 
@@ -89,9 +85,8 @@ export async function buildAgent(
     llm: resolvedLlm,
     tools: allTools,
     systemPrompt,
-    maxTurns,
     autoSubagent: autoSubagent
-      ? { enabled: true, minScore: 2, profile: "researcher" }
+      ? { enabled: true, minScore: 2 }
       : undefined,
   })
 
@@ -131,12 +126,11 @@ export async function buildAgentContinue(
   newUserInput: string,
   options: Omit<BuildAgentOptions, "cwd"> = {},
 ): Promise<{ text: string; turns: number }> {
-  const { llm, maxTurns = 20 } = options
+  const { llm } = options
   const resolvedLlm = llm ?? loadLlmConfigFromEnv()
 
   const messages = await runAgentTurn(previousMessages, newUserInput, {
     llm: resolvedLlm,
-    maxTurns,
   })
 
   const lastMsg = messages.at(-1)

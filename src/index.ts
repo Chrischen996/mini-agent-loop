@@ -5,7 +5,6 @@
  */
 
 export {
-  MaxTurnsExceededError,
   RunStoppedError,
   runAgentLoop,
   runAgentTurn,
@@ -72,11 +71,6 @@ export type { ChatFn, LlmConfig, ModelSwitchOverrides } from "./llm/index.ts";
 export {
   createSubagentTool,
   createSubagentBatchTool,
-  defaultProfiles,
-  researcherProfile,
-  webResearcherProfile,
-  coderProfile,
-  reviewerProfile,
 } from "./subagent/index.ts";
 export {
   SubagentTaskRegistry,
@@ -93,7 +87,6 @@ export {
   waitAsyncBatch,
 } from "./subagent/index.ts";
 export type {
-  SubagentProfile,
   SubagentToolOptions,
   SubagentArgs,
   SubagentBatchArgs,

@@ -2,9 +2,9 @@
  * Subagent type definitions.
  *
  * A subagent is an independent, nested agent loop that the parent agent
- * can spawn as a tool call.  It has its own system prompt, tool set,
- * message history, and turn budget — completely isolated from the parent
- * context.
+ * dynamically spawns via `task_name` + `message` in one tool call. It inherits
+ * the parent's tools and configuration by default and has its own message
+ * history.
  */
 
 import type { AgentRuntimeRef, GlobalBudgetState, LoopEvent } from "../loop.ts";
@@ -19,82 +19,29 @@ import type { ThinkingMode } from "../thinking-policy.ts";
 import type { AgentMessage } from "../types.ts";
 import type { SubagentTaskRegistry } from "./task-registry.ts";
 
-// ─── Subagent configuration ─────────────────────────────────────────────────
-
-/**
- * Static configuration for a named subagent profile.
- *
- * Profiles let the orchestrating agent pick a pre-defined specialist
- * (e.g. "researcher", "coder", "reviewer") instead of configuring
- * everything from scratch in every tool call.
- */
-export type SubagentProfile = {
-  /** Unique name the parent agent uses to reference this profile. */
-  name: string;
-  /** Human-readable description shown to the parent LLM. */
-  description: string;
-  /** System prompt for the subagent. */
-  systemPrompt: string;
-  /**
-   * Tool names the subagent is allowed to use.
-   * Omit to inherit all tools from the parent (minus `subagent` itself to
-   * prevent infinite recursion unless explicitly allowed).
-   */
-  allowedTools?: string[];
-  /** Max turns before the subagent is force-stopped.  Default: 5. */
-  maxTurns?: number;
-  /**
-   * Timeout in milliseconds for the subagent execution.
-   * When exceeded, the subagent is aborted and an error is returned.
-   * Omit for no timeout (only maxTurns applies).
-   */
-  timeout?: number;
-  /**
-   * Optional separate LLM config for the subagent.
-   * When omitted, inherits the parent's current LLM config.
-   */
-  llm?: LlmConfig;
-  /**
-   * Thinking mode for the subagent loop. Defaults to "fixed".
-   * "adaptive" enables explainable effort escalation after tool failures.
-   */
-  thinkingMode?: ThinkingMode;
-  /**
-   * Maximum adaptive effort increases after tool or validation failures.
-   * Default: 2. Only used when thinkingMode is "adaptive".
-   */
-  maxThinkingEscalations?: number;
-  /** Optional token budget limit for this profile. */
-  tokenBudget?: number;
-  /** Optional cost budget limit (USD) for this profile. */
-  costBudget?: number;
-  /** Enforce a read-only tool boundary in addition to the prompt contract. */
-  readOnly?: boolean;
-};
-
 // ─── Runtime options passed when creating the subagent tool ──────────────────
 
 export type SubagentToolOptions = {
-  /** LLM config the subagent inherits when no profile overrides it. */
+  /** LLM config the subagent inherits when no model override is set. */
   parentLlm: LlmConfig;
   /**
    * Timeout in milliseconds for subagent execution.
-   * Profile-level timeout takes precedence when both are set.
    */
   timeout?: number;
   /**
    * Parent's thinking mode, inherited by child subagents that don't
-   * explicitly override it via args or profile.
+   * explicitly override it via args.
    */
   thinkingMode?: ThinkingMode;
   /**
    * Parent's max adaptive escalation count, inherited by child subagents
-   * that don't explicitly override it via args or profile.
+   * that don't explicitly override it via args.
    */
   maxThinkingEscalations?: number;
   /**
    * Optional callback to retrieve the parent's current message history.
-   * Used when the subagent args request `inheritContextHistory: true`.
+   * Used when `fork_turns` is `all` (the default); `inheritContextHistory`
+   * remains a compatibility alias.
    */
   getParentHistory?: () => import("../types.ts").AgentMessage[] | undefined;
   /**
@@ -142,8 +89,6 @@ export type SubagentToolOptions = {
   workerTaskId?: string;
   /** Max time a foreground subagent may block before continuing in the background. */
   subagentAwaitBudgetMs?: number;
-  /** Pre-defined subagent profiles. */
-  profiles?: SubagentProfile[];
   /**
    * Base directory for `isolation: "worktree"` subagents: dedicated git
    * worktrees are created under it (via the parent's GitWorkflow).
@@ -198,15 +143,15 @@ export type SubagentToolOptions = {
   /** @deprecated Use permissionTurn/getPermissionTurn. */
   authorizeTool?: (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => Promise<void>;
   /**
-   * Per-role LlmConfig overrides resolved from the profile store.
-   * Maps subagent role (profile name) to a full LlmConfig built from
-   * the user's saved model profiles.
-   * Takes lower priority than profile.llm and args.model.
+   * Per-`agent_type` LlmConfig overrides resolved from the profile store.
+   * Maps an optional agent_type value to a full LlmConfig built from the
+   * user's saved model profiles.
+   * Takes lower priority than args.model.
    *
-   * @example { researcher: llmConfigFromProfile, coder: llmConfigFromProfile }
+   * @example { explorer: llmConfigFromProfile, worker: llmConfigFromProfile }
    */
   roleLlmConfigs?: Record<string, import("../llm/index.ts").LlmConfig>;
-  /** Conversation-specific role models override global bindings and profile defaults. */
+  /** Conversation-specific role models override global bindings. */
   sessionRoleLlmConfigs?: Record<string, import("../llm/index.ts").LlmConfig>;
 };
 
@@ -217,26 +162,29 @@ export type SubagentArgs = {
   taskId?: string;
   /** Internal marker for a batch whose call slots were reserved atomically. */
   _callBudgetReserved?: boolean;
-  /** The task / prompt to send to the subagent. */
-  task: string;
+  /** The task / prompt to send to the subagent (normalized alias of `message`). */
+  task?: string;
+  /** The task prompt for the child agent (Codex-style `spawn_agent` field). */
+  message?: string;
+  /** Dynamic child name chosen by the parent model (`/^[a-z0-9_]+$/`, not `root`). */
+  task_name?: string;
+  /** Canonical path derived from the parent path and `task_name`. */
+  agentPath?: string;
+  /** Optional agent type layer; not a fixed specialist identity. */
+  agent_type?: string;
+  /** History inheritance: `all` (default) or `none`. */
+  fork_turns?: "all" | "none";
   /** Return immediately with a task ID. Defaults to true when a registry is configured. */
   runInBackground?: boolean;
   /** Continue a completed subagent transcript under the same task ID. */
   resumeFrom?: string;
-  /**
-   * Name of a pre-defined profile to use.
-   * When omitted, `systemPrompt` / `tools` / `maxTurns` can be set ad-hoc.
-   */
-  profile?: string;
-  /** Ad-hoc system prompt (ignored when a profile is selected). */
+  /** Optional host-side system prompt override. */
   systemPrompt?: string;
-  /** Ad-hoc tool whitelist (ignored when a profile is selected). */
+  /** Optional host-side tool whitelist. */
   tools?: string[];
-  /** Ad-hoc max turns (overrides profile default). */
-  maxTurns?: number;
   /**
    * Model identifier for this subagent (e.g. "openai/gpt-4o-mini").
-   * When set, overrides both profile.llm and parent LLM config.
+   * When set, overrides `agent_type` and parent LLM config.
    */
   model?: string;
   /**
@@ -245,7 +193,7 @@ export type SubagentArgs = {
    */
   sharedContext?: string;
   /**
-   * Thinking mode for the subagent loop. Overrides profile default.
+   * Thinking mode for the subagent loop. Overrides parent default.
    * "adaptive" enables explainable effort escalation after failures.
    */
   thinkingMode?: ThinkingMode;
@@ -265,8 +213,8 @@ export type SubagentArgs = {
    */
   skillNames?: string[];
   /**
-   * Whether to inherit the parent's message history (for session continuity).
-   * Default: false — subagent starts with a fresh context.
+   * Compatibility alias for `fork_turns`. Parent history is inherited by
+   * default (`all`); set `false` to disable it (`none`).
    */
   inheritContextHistory?: boolean;
   /**
@@ -280,7 +228,7 @@ export type SubagentArgs = {
   isolation?: SubagentIsolationMode;
   /**
    * Optional parent message history to pass to the subagent when
-   * `inheritContextHistory` is true. Used internally by the subagent tool.
+   * `fork_turns` is `all` (the default). Used internally by the subagent tool.
    */
   _parentHistory?: AgentMessage[];
   /** Optional token budget limit for this specific subagent call. */
@@ -308,12 +256,14 @@ export type SubagentBatchTask = {
   dependsOn?: string[];
   /** The task / prompt for this subagent. */
   task: string;
-  /** Profile name to use. */
-  profile?: string;
+  /** Dynamic child name chosen by the parent model. Defaults to `label`. */
+  task_name?: string;
+  /** Optional agent type layer; not a fixed specialist identity. */
+  agent_type?: string;
+  /** History inheritance: `all` (default) or `none`. */
+  fork_turns?: "all" | "none";
   /** Model override for this specific task. */
   model?: string;
-  /** Max turns override. */
-  maxTurns?: number;
   /** Shared context for this task. */
   sharedContext?: string;
   /** Thinking mode override. */
@@ -324,7 +274,7 @@ export type SubagentBatchTask = {
   contextPolicy?: import("../context.ts").ContextManagerOptions;
   /** Skill names override. */
   skillNames?: string[];
-  /** Whether to inherit the parent's current message history. */
+  /** Compatibility alias for `fork_turns`; defaults to inheriting history (`all`). */
   inheritContextHistory?: boolean;
   /** Filesystem isolation override for this batch task ("worktree" = dedicated git worktree). */
   isolation?: SubagentIsolationMode;
@@ -415,10 +365,10 @@ export type SubagentErrorKind =
   | "api"
   | "rate_limit"
   | "compaction"
-  | "max_turns"
   | "abort"
   | "permission"
   | "budget"
+  | "stalled"
   | "model";
 
 export type SubagentEvent =
@@ -427,7 +377,9 @@ export type SubagentEvent =
       /** Unique id for this subagent invocation. */
       id: string;
       task: string;
-      profile?: string;
+      taskName?: string;
+      agentPath?: string;
+      agentType?: string;
       depth: number;
       /** Runtime info about the resolved LLM configuration. */
       runtime: SubagentRuntimeInfo;

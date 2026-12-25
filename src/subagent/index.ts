@@ -8,24 +8,9 @@
  * const subagentTool = createSubagentTool({
  *   parentLlm: llmConfig,
  *   parentTools: existingTools,
- *   profiles: [
- *     {
- *       name: "researcher",
- *       description: "Reads and analyzes files to gather information",
- *       systemPrompt: "You are a research assistant. Read files and summarize findings.",
- *       allowedTools: ["read", "grep", "find", "ls"],
- *       maxTurns: 8,
- *     },
- *     {
- *       name: "coder",
- *       description: "Writes and edits code files",
- *       systemPrompt: "You are a coding assistant. Write clean, well-tested code.",
- *       allowedTools: ["read", "write", "edit"],
- *       maxTurns: 10,
- *     },
- *   ],
  * });
  *
+ * // The parent model calls the tool with { task_name, message }.
  * // Add to parent tool set
  * tools.push(subagentTool);
  * ```
@@ -42,6 +27,13 @@ export { resolveSubagentWorktree, subagentWorktreeHint } from "./worktree.ts";
 export type { SubagentWorktreeOutcome, ResolveSubagentWorktreeOptions } from "./worktree.ts";
 export { gcSubagentWorktrees } from "./worktree-gc.ts";
 export type { SubagentWorktreeGcResult, GcSubagentWorktreesOptions } from "./worktree-gc.ts";
+export {
+  restoreSubagentParentRuntime,
+  snapshotSubagentParentRuntime,
+  withSubagentParentRuntime,
+  withWorkerRecordAgentPath,
+} from "./runtime-context.ts";
+export type { SubagentParentRuntimeSnapshot } from "./runtime-context.ts";
 
 export {
   buildCoordinatorPromptFragment,
@@ -54,14 +46,6 @@ export {
   loadAutoSubagentOptionsFromEnv,
 } from "./auto.ts";
 
-export {
-  defaultProfiles,
-  researcherProfile,
-  webResearcherProfile,
-  coderProfile,
-  reviewerProfile,
-} from "./profiles.ts";
-
 export type {
   SubagentArgs,
   SubagentBatchArgs,
@@ -69,7 +53,6 @@ export type {
   SubagentCost,
   SubagentEvent,
   SubagentErrorKind,
-  SubagentProfile,
   SubagentTokenBreakdown,
   SubagentToolOptions,
 } from "./types.ts";

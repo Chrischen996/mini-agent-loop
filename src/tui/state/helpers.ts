@@ -142,7 +142,6 @@ export function createInitialState(modelName: string, layoutMode: TuiLayoutMode 
     // users can expand it with Ctrl+T or /tasks expanded.
     todoViewMode: "compact",
     spinnerMessage: undefined,
-    autoContinueCount: 0,
   };
 }
 
@@ -670,7 +669,7 @@ export function updateSubagentMessage(
   };
   // Hot-path lifecycle updates never copy the transcript array: the overlay
   // maps hold the normalized state, and pruning is deferred to the append
-  // sites (USER_MESSAGE, tool_start, done, AUTO_CONTINUE).
+  // sites (USER_MESSAGE, tool_start, done, CONTINUE_TURN).
   return updated;
 }
 

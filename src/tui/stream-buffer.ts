@@ -47,7 +47,7 @@ export class TurnEventBuffer {
     this.emit(event);
 
     if (event.type === "done" || event.type === "aborted" || event.type === "error"
-      || event.type === "max_turns" || event.type === "run_stopped") {
+      || event.type === "run_stopped") {
       this.finish(runId);
     }
     return true;

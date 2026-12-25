@@ -159,19 +159,6 @@ export class RunStoppedError extends Error {
   }
 }
 
-/** Compatibility error used by callers that translate bounded loop blocks. */
-export class MaxTurnsExceededError extends Error {
-  readonly messages: AgentMessage[];
-  readonly maxTurns: number;
-
-  constructor(messages: AgentMessage[], maxTurns: number) {
-    super(`maxTurns exceeded (${maxTurns})`);
-    this.name = "MaxTurnsExceededError";
-    this.messages = messages;
-    this.maxTurns = maxTurns;
-  }
-}
-
 function formatLlmIdentity(config: Pick<LlmConfig, "provider" | "model">): string {
   const provider = config.provider.trim();
   const model = config.model.trim();
@@ -215,18 +202,11 @@ export type AgentLoopOptions = {
   llm: LlmConfig;
   tools: ToolProvider;
   /**
-   * Optional code-level preflight delegation and parent coordinator policy.
-   * Entrypoints enable this by default via env; programmatic callers may omit it
-   * to keep pure LLM-only tool choice.
+   * Explicit opt-in legacy code-level preflight delegation and coordinator
+   * policy. Model-driven tool choice is the default when this is omitted.
    */
   autoSubagent?: AutoSubagentOptions;
   systemPrompt?: string;
-  /**
-   * Optional safety-cap override when no policy or server block cap is set.
-   * 0 disables the cap.
-   * Stopping emits `run_stopped` / `safety_cap_reached`, not a separate turn counter.
-   */
-  maxTurns?: number;
   /** Optional total token budget shared by this loop and nested subagents. */
   globalTokenBudget?: number;
   /** Inject a faux model in tests. */
@@ -296,9 +276,8 @@ export type AgentLoopOptions = {
    */
   skillRegistry?: SkillRegistry;
   /**
-   * Optional parent message history to pass when `inheritContextHistory`
-   * is requested by the subagent caller. Used internally; not exposed
-   * in the public tool args schema.
+   * Optional parent message history supplied internally by a subagent fork.
+   * Not exposed in the public tool args schema.
    */
   _parentHistory?: AgentMessage[];
   /**
@@ -321,13 +300,8 @@ export type AgentLoopOptions = {
   onCheckpoint?: (context: CheckpointContext) => Promise<void>;
   /** When true, runs in explicit continuation mode without appending a duplicate prompt. */
   isContinuation?: boolean;
-  /** Optional policy-driven execution rules (replaces fixed maxTurns). */
+  /** Optional policy-driven execution budgets and stall rules. */
   runPolicy?: AgentRunPolicy;
-  /**
-   * Server block bound. The loop returns after this many model turns
-   * instead of emitting safety_cap_reached, so the caller can continue.
-   */
-  blockTurns?: number;
   /** Usage already charged to this allocation when resuming its remaining budget. */
   initialBudgetUsage?: AgentBudgetUsage;
   /**
@@ -370,6 +344,8 @@ export type GlobalBudgetState = {
 export type AgentRuntimeRef = {
   llm?: LlmConfig;
   history?: AgentMessage[];
+  /** Canonical agent path (for example /root/task_name) used by nested spawns. */
+  agentPath?: string;
   thinkingMode?: ThinkingMode;
   maxThinkingEscalations?: number;
   context?: ContextManagerOptions;
@@ -394,7 +370,6 @@ export type LoopEvent =
   | { type: "context_compacted"; beforeTokens: number; afterTokens: number; reason: string }
   | { type: "assistant"; message: AssistantMessage; usage?: StreamChatUsage }
   | { type: "error"; message: string }
-  | { type: "max_turns"; maxTurns: number; messages: AgentMessage[] }
   | {
       type: "run_stopped";
       stopReason: StopReason;
@@ -416,12 +391,12 @@ export type LoopEvent =
       coordinatorMode: boolean;
       score: number;
       reasons: string[];
-      profile: string;
+      taskName: string;
     }
   | {
       type: "coordinator_mode";
       active: boolean;
-      profile: string;
+      taskName: string;
       preflightExecuted: boolean;
       maxDirectExploration: number;
       directExplorationUsed: number;
@@ -710,7 +685,7 @@ export async function runAgentTurn(
       await runtime.finish();
     }
   } catch (error) {
-    if (effectiveOptions.onCheckpoint && !(error instanceof MaxTurnsExceededError) && !(error instanceof RunStoppedError)) {
+    if (effectiveOptions.onCheckpoint && !(error instanceof RunStoppedError)) {
       try {
         const isAbort = isAbortError(error) || Boolean(merged.signal?.aborted);
         await effectiveOptions.onCheckpoint({
@@ -733,15 +708,6 @@ async function runAgentTurnInternal(
   userText: string,
   options: AgentTurnOptions,
 ): Promise<AgentMessage[]> {
-  const envTurnsRaw = process.env.MINI_AGENT_MAX_TURNS;
-  const envTurns = envTurnsRaw !== undefined && envTurnsRaw !== "" ? Number(envTurnsRaw) : undefined;
-  // A caller-supplied limit is authoritative; the environment is the default
-  // for entrypoints that do not pass an explicit compatibility limit.
-  // An explicit caller or MINI_AGENT_MAX_TURNS value is a safety cap.
-  // There is no default 80-turn stop; policy events decide when to pause.
-  const configuredMaxTurns = options.maxTurns ?? envTurns;
-  const maxTurns = configuredMaxTurns === 0 ? undefined : configuredMaxTurns;
-
   const {
     llm: configuredLlm,
     tools,
@@ -926,7 +892,8 @@ async function runAgentTurnInternal(
 
   // ── Stall & Action Policy Detector ───────────────────────────────────────
   let compactionsCount = 0;
-  const maxEmergencyTurns = options.blockTurns ?? runPolicy?.emergencyIterationCap ?? maxTurns;
+  // The loop exits on a final answer, pending-input/hook stop, cancellation,
+  // error, or budget exhaustion; there is no turn-count stop.
   const stopRun = async (stopReason: StopReason, details: string, turn: number): Promise<never> => {
     await triggerCheckpoint("paused", { turn, stopReason, details });
     const usage = budgetTracker.getUsage();
@@ -963,8 +930,8 @@ async function runAgentTurnInternal(
     onEvent?.({ type: "tool_start", call });
   };
 
-  const checkPolicyBudgets = (turnNumber: number): StopReason | undefined =>
-    budgetTracker.checkBudgets(turnNumber, runPolicy, activeSignal, maxEmergencyTurns);
+  const checkPolicyBudgets = (): StopReason | undefined =>
+    budgetTracker.checkBudgets(runPolicy, activeSignal);
 
   const syncRuntimeRef = (): void => {
     if (!activeRuntimeRef) return;
@@ -980,7 +947,11 @@ async function runAgentTurnInternal(
   };
   syncRuntimeRef();
 
-  const emitAssistantEvent = async (message: AssistantMessage, usage?: StreamChatUsage): Promise<void> => {
+  const emitAssistantEvent = async (
+    message: AssistantMessage,
+    usage: StreamChatUsage | undefined,
+    turn: number,
+  ): Promise<void> => {
     // Add message to history only once, here in emit
     messages.push(message);
     if (activeRuntimeRef) activeRuntimeRef.history = messages;
@@ -1008,7 +979,13 @@ async function runAgentTurnInternal(
         // example workspace teardown) must not fail the model turn itself.
       }
     }
-    if (exceeded) throw new Error(`Global agent token budget exceeded (${budget?.limit}).`);
+    if (exceeded) {
+      await stopRun(
+        "budget_exhausted",
+        `Global agent token budget exceeded (${budget?.limit}); progress was saved.`,
+        turn,
+      );
+    }
   };
 
   // Keep the model's active mode synchronized when a session changes modes.
@@ -1133,7 +1110,7 @@ async function runAgentTurnInternal(
     // ── No tool calls ──────────────────────────────────────────────
     if (calls.length === 0) {
       if (assistant.content.trim().length === 0) {
-        await emitAssistantEvent(assistant, usage);
+        await emitAssistantEvent(assistant, usage, turn);
         emptyAssistantResponses += 1;
         if (emptyAssistantResponses > MAX_EMPTY_ASSISTANT_RESPONSES) {
           throw new Error(
@@ -1143,21 +1120,19 @@ async function runAgentTurnInternal(
         return "continue";
       }
       emptyAssistantResponses = 0;
-      await emitAssistantEvent(assistant, usage);
+      await emitAssistantEvent(assistant, usage, turn);
       
       // Check if this is a plan generation in planning phase
       if (sessionPhase === "planning" && onPlanEvent) {
         recordGeneratedPlan(assistant.content, planSessionId, onPlanEvent);
       }
       
-      onEvent?.({ type: "done", messages });
-      await triggerCheckpoint("completed", { turn });
       return "done";
     }
 
     // ── Has tool calls ─────────────────────────────────────────────
     emptyAssistantResponses = 0;
-    await emitAssistantEvent(assistant, usage);
+    await emitAssistantEvent(assistant, usage, turn);
 
     // Checkpoint 2: received full tool calls, before executing tools
     await triggerCheckpoint("before_tool", { turn, toolCall: calls[0] });
@@ -1217,7 +1192,7 @@ async function runAgentTurnInternal(
         permissionTurn,
         authorizeTool,
         onAudit: effectiveAudit,
-        emitAssistant: (message) => emitAssistantEvent(message),
+        emitAssistant: (message) => emitAssistantEvent(message, undefined, turn),
         emitToolStart,
       });
       if (validation) {
@@ -1241,21 +1216,19 @@ async function runAgentTurnInternal(
     // "waiting". The checkpoint mirrors the native done path so resume/continue
     // still records this turn as completed.
     if (calls.some((call) => isAskUserToolName(call.name))) {
-      onEvent?.({ type: "done", messages });
-      await triggerCheckpoint("completed", { turn });
       return "done";
     }
     return "continue";
   }
 
-  for (let turn = 1; maxEmergencyTurns == null || turn <= maxEmergencyTurns; turn++) {
+  for (let turn = 1; ; turn++) {
     await pauseGate?.wait(activeSignal);
     if (activeSignal?.aborted) {
       emitAborted(onEvent, messages, permissionTurn);
       return messages;
     }
     await appendPendingUserMessages(turn);
-    const budgetExhaustedReason = checkPolicyBudgets(turn);
+    const budgetExhaustedReason = checkPolicyBudgets();
     if (budgetExhaustedReason) {
       const usage = budgetTracker.getUsage();
       const details = `Run budget exhausted (tokens=${usage.tokensUsed}, tools=${usage.toolCallsUsed}, writes=${usage.writeCallsUsed}, elapsedMs=${usage.elapsedMs}); progress was saved.`;
@@ -1264,7 +1237,11 @@ async function runAgentTurnInternal(
     const loopBudget = activeRuntimeRef?.globalBudgetState;
     if (loopBudget?.tokenLedger) loopBudget.used = await loopBudget.tokenLedger.readTokens();
     if (loopBudget?.limit !== undefined && loopBudget.used >= loopBudget.limit) {
-      throw new Error(`Global agent token budget exhausted (${loopBudget.limit}).`);
+      return stopRun(
+        "budget_exhausted",
+        `Global agent token budget exhausted (${loopBudget.limit}); progress was saved.`,
+        turn - 1,
+      );
     }
     try {
       permissionTurn?.assertCurrent();
@@ -1312,7 +1289,7 @@ async function runAgentTurnInternal(
           coordinatorMode: decision.coordinatorMode,
           score: decision.score,
           reasons: decision.reasons,
-          profile: decision.profile,
+          taskName: decision.taskName,
         });
 
         // Activate coordinator guidance even if the preflight tool call cannot run
@@ -1324,20 +1301,19 @@ async function runAgentTurnInternal(
 
         if (canExecute && subagentTool) {
           const properties = subagentTool.parameters.properties;
-          const supportsProfile = Boolean(
+          const supportsTaskName = Boolean(
             properties &&
             typeof properties === "object" &&
-            Object.prototype.hasOwnProperty.call(properties, "profile"),
+            Object.prototype.hasOwnProperty.call(properties, "task_name"),
           );
           const call: ToolCall = {
             id: `auto_subagent_${randomUUID()}`,
             name: "subagent",
             arguments: {
               // Use a focused preflight task, not the raw user prompt blob.
-              task: decision.task,
-              ...(supportsProfile ? { profile: decision.profile } : {}),
+              ...(supportsTaskName ? { task_name: decision.taskName } : {}),
+              message: decision.task,
               ...(autoPolicy.model ? { model: autoPolicy.model } : {}),
-              ...(autoPolicy.maxTurns ? { maxTurns: autoPolicy.maxTurns } : {}),
               runInBackground: false,
             },
           };
@@ -1346,7 +1322,7 @@ async function runAgentTurnInternal(
             content: "",
             toolCalls: [call],
           };
-          await emitAssistantEvent(assistant);
+          await emitAssistantEvent(assistant, undefined, turn);
           emitToolStart(call);
 
           let result: ToolResult;
@@ -1397,7 +1373,7 @@ async function runAgentTurnInternal(
             coordinatorMode: decision.coordinatorMode,
             score: decision.score,
             reasons: decision.reasons,
-            profile: decision.profile,
+            taskName: decision.taskName,
           });
 
           if (wasAborted || activeSignal?.aborted) {
@@ -1410,7 +1386,7 @@ async function runAgentTurnInternal(
     }
 
     // Preflight delegation can consume a budget before the first model request.
-    const preflightStopReason = checkPolicyBudgets(turn);
+    const preflightStopReason = checkPolicyBudgets();
     if (preflightStopReason) {
       return stopRun(preflightStopReason, "Run budget exhausted after preflight; progress was saved.", turn - 1);
     }
@@ -1460,18 +1436,17 @@ async function runAgentTurnInternal(
           if (isAbortError(err)) {
             if (streamed) {
               assistant = { role: "assistant", content: streamed };
-              await emitAssistantEvent(assistant);
+              await emitAssistantEvent(assistant, undefined, turn);
             }
             emitAborted(onEvent, messages, permissionTurn);
             return messages;
           }
           // Timeout is a terminal state: preserve partial output but re-throw
-          // so the upper layer emits an error event instead of continuing
-          // the loop or hitting MaxTurnsExceededError.
+          // so the upper layer emits an error event instead of continuing.
           if (err instanceof LlmTimeoutError) {
             if (streamed) {
               const partial = { role: "assistant" as const, content: streamed };
-              await emitAssistantEvent(partial);
+              await emitAssistantEvent(partial, undefined, turn);
             }
             // Attach the accumulated messages so the caller can restore history.
             throw new LlmTimeoutError(
@@ -1612,6 +1587,12 @@ async function runAgentTurnInternal(
       throw err;
     }
 
+    if (action === "aborted") return messages;
+    if (activeSignal?.aborted) {
+      emitAborted(onEvent, messages, permissionTurn);
+      return messages;
+    }
+
     timeoutRetries = 0;
     truncatedStreamRetries = 0;
     retryCoordinator.resetAfterSuccess();
@@ -1625,24 +1606,38 @@ async function runAgentTurnInternal(
     const assistantCallIds = new Set((assistant.toolCalls ?? []).map((c) => c.id));
     const turnToolResults = afterToolResults.filter((m) => assistantCallIds.has(m.toolCallId));
 
-    await runSkillHooks(activeSkills, "afterTurn", {
+    const hookStop = await runSkillHooks(activeSkills, "afterTurn", {
       turn,
       currentLlm,
       assistantMessage: assistant,
       toolResults: turnToolResults,
       messages: [...messages],
     });
+    if (activeSignal?.aborted) {
+      emitAborted(onEvent, messages, permissionTurn);
+      return messages;
+    }
+    if (hookStop) {
+      await stopRun(
+        "hook_stopped",
+        hookStop.reason?.trim() || "Stopped by afterTurn skill hook.",
+        turn,
+      );
+    }
 
-    if (action === "aborted") return messages;
     if (action === "done") {
       if (await appendPendingUserMessages(turn + 1)) continue;
+      if (activeSignal?.aborted) {
+        emitAborted(onEvent, messages, permissionTurn);
+        return messages;
+      }
+      await triggerCheckpoint("completed", { turn });
+      onEvent?.({ type: "done", messages });
       return messages;
     }
   }
 
-  if (options.blockTurns !== undefined) return messages;
-  const details = `Safety cap reached (${maxEmergencyTurns} steps); progress was saved.`;
-  return stopRun("safety_cap_reached", details, maxEmergencyTurns ?? 0);
+  return messages;
 }
 
 /** Helper for logging / tests */

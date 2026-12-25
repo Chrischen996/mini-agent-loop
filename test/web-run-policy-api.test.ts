@@ -56,7 +56,7 @@ describe("Web policy API and restart persistence", () => {
       assert.equal(stops[0].budgetUsage.tokensUsed, 12);
       assert.equal(stops[0].budgetUsage.toolCallsUsed, 1);
       assert.equal(stops[0].budgetUsage.writeCallsUsed, 1);
-      assert.equal(events.some((event) => ["error", "done", "max_turns"].includes(event.type)), false);
+      assert.equal(events.some((event) => ["error", "done"].includes(event.type)), false);
 
       const logPath = await sessionLog(base.dataDir!, id);
       const snapshots = frames(await readFile(logPath, "utf8")).filter((event) => event.runState);
@@ -98,7 +98,7 @@ describe("Web policy API and restart persistence", () => {
       const latest = [...events].reverse().find((event) => event.runState)!;
       const state: WebRunState = {
         ...latest.runState, status: "running", savedAt: Date.now() - 3600000,
-        budgetPolicy: { tokenBudget: 50, toolCallBudget: 5, deadlineMs: 300000, emergencyIterationCap: 50 },
+        budgetPolicy: { tokenBudget: 50, toolCallBudget: 5, deadlineMs: 300000 },
         budgetUsage: { tokensUsed: 20, toolCallsUsed: 2, writeCallsUsed: 1, elapsedMs: 5000 },
         cumulativeBudgetUsage: { tokensUsed: 120, toolCallsUsed: 12, writeCallsUsed: 3, elapsedMs: 20000 },
       };

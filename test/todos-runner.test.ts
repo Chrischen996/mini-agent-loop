@@ -533,6 +533,8 @@ describe("planRunnerTask / subagentPromptFor / defaultBgCommand", () => {
       assert.ok(plan.task.includes("src/auth.ts"));
       assert.equal(plan.model, "claude-sonnet");
       assert.equal(plan.label, "feat");
+      assert.equal(plan.agentType, "coder");
+      assert.equal("profile" in plan, false);
     }
   });
 

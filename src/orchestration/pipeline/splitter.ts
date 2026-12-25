@@ -17,7 +17,7 @@
 
 import { contentAsString } from "../../content.ts";
 import type { ChatFn, LlmConfig } from "../../llm/index.ts";
-import { createSubagentTool, researcherProfile } from "../../subagent/index.ts";
+import { createSubagentTool } from "../../subagent/index.ts";
 import type { ToolProvider } from "../../tools/types.ts";
 import type { ModelHint, PipelineLogEvent, TaskSpec } from "./types.ts";
 import { topologicalBatches } from "./orchestrator.ts";
@@ -27,7 +27,7 @@ import { topologicalBatches } from "./orchestrator.ts";
 export interface SplitOptions {
   /** LLM config the analyzer subagent inherits. */
   parentLlm: LlmConfig;
-  /** Parent tool set; the researcher profile picks its read-only subset. */
+  /** Parent tool set; the analyzer call applies its own read-only allowlist. */
   parentTools: ToolProvider;
   /** Inject a faux chat function for offline tests. */
   chat?: ChatFn;
@@ -43,7 +43,7 @@ export interface SplitOptions {
   timeout?: number;
   /** Cancellation signal. */
   signal?: AbortSignal;
-  /** Per-role LLM configs; lets the bound researcher profile override the parent model. */
+  /** Per-type LLM configs; lets a bound researcher agent_type override the parent model. */
   roleLlmConfigs?: Record<string, LlmConfig>;
   /** Emit split events (`split` on success, `fail` on per-round errors). */
   onEvent?: (event: PipelineLogEvent) => void;
@@ -243,7 +243,6 @@ export async function analyzeRequirement(
   const tool = createSubagentTool({
     parentLlm: options.parentLlm,
     parentTools: options.parentTools,
-    profiles: [researcherProfile],
     ...(options.chat !== undefined ? { chat: options.chat } : {}),
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -258,7 +257,24 @@ export async function analyzeRequirement(
     let raw: string;
     try {
       const toolResult = await tool.execute(
-        { task: prompt, profile: "researcher", ...(options.model !== undefined ? { model: options.model } : {}) },
+        {
+          task_name: "requirement_analyzer",
+          message: prompt,
+          agent_type: "researcher",
+          tools: [
+            "read",
+            "grep",
+            "find",
+            "ls",
+            "batch_search",
+            "quick_outline",
+            "codebase_open",
+            "codebase_search",
+            "codebase_read",
+            "codebase_explain",
+          ],
+          ...(options.model !== undefined ? { model: options.model } : {}),
+        },
         options.signal,
       );
       raw = contentAsString(toolResult.content);

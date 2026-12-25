@@ -23,7 +23,7 @@ export function toMessageRenderModel(message: ChatMessage): MessageRenderModel {
     case "notice":
       return { kind: "notice", marker: "─", label: message.title, text: message.text };
     case "subagent_call":
-      return { kind: "subagent", marker: "⎿", label: message.profile ?? "subagent", state: message.status, text: message.result ?? message.task };
+      return { kind: "subagent", marker: "⎿", label: message.taskName ?? message.agentPath ?? "subagent", state: message.status, text: message.result ?? message.task };
     case "error":
       return { kind: "error", marker: STATUS_ERROR, text: message.text };
   }

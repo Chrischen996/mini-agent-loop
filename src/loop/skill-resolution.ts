@@ -1,5 +1,6 @@
 import {
   type Skill,
+  type SkillHookStop,
   type SkillRegistry,
 } from "../skills/types.ts";
 import { formatActivatedSkillPrompt, formatSkillCatalog } from "../skills/index.ts";
@@ -70,8 +71,17 @@ export async function runSkillHooks(
     toolResults: ToolResultMessage[];
     messages: AgentMessage[];
   },
-): Promise<void> {
+): Promise<SkillHookStop | undefined> {
   for (const skill of activeSkills) {
-    await skill.hooks?.[phase]?.(ctx);
+    const result = await skill.hooks?.[phase]?.(ctx);
+    if (isSkillHookStop(result)) return result;
   }
+  return undefined;
+}
+
+function isSkillHookStop(value: unknown): value is SkillHookStop {
+  return typeof value === "object"
+    && value !== null
+    && "stop" in value
+    && value.stop === true;
 }

@@ -1,17 +1,30 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { contentAsString } from "../src/content.ts";
 import { createTools } from "../src/tools/index.ts";
 import type { Tool } from "../src/tools/types.ts";
 import { createWebAccessTools, type WebAccessModules } from "../src/web-access/index.ts";
 
-function createFakeWebModules(): { modules: WebAccessModules; stored: Map<string, unknown>; calls: string[] } {
+function createFakeWebModules(): {
+  modules: WebAccessModules;
+  stored: Map<string, unknown>;
+  calls: string[];
+  searchOptions: Array<Record<string, unknown> | undefined>;
+  searchEnv: Array<string | undefined>;
+} {
   const stored = new Map<string, unknown>();
   const calls: string[] = [];
+  const searchOptions: Array<Record<string, unknown> | undefined> = [];
+  const searchEnv: Array<string | undefined> = [];
   let id = 0;
   const modules: WebAccessModules = {
-    search: async (query) => {
+    search: async (query, options) => {
       calls.push(`search:${query}`);
+      searchOptions.push(options);
+      searchEnv.push(process.env.TAVILY_API_KEY);
       return {
         answer: `Answer for ${query}`,
         provider: "fake",
@@ -67,7 +80,22 @@ function createFakeWebModules(): { modules: WebAccessModules; stored: Map<string
       artifact,
     }),
   };
-  return { modules, stored, calls };
+  return { modules, stored, calls, searchOptions, searchEnv };
+}
+
+async function withSearchConfig<T>(config: unknown, run: () => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mini-agent-search-"));
+  const configPath = path.join(dir, "search.json");
+  await writeFile(configPath, JSON.stringify(config), "utf8");
+  const previous = process.env.MINI_AGENT_SEARCH_CONFIG;
+  process.env.MINI_AGENT_SEARCH_CONFIG = configPath;
+  try {
+    return await run();
+  } finally {
+    if (previous === undefined) delete process.env.MINI_AGENT_SEARCH_CONFIG;
+    else process.env.MINI_AGENT_SEARCH_CONFIG = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 describe("pi-web-access adapter", () => {
@@ -104,6 +132,64 @@ describe("pi-web-access adapter", () => {
     const stored = await getContent.execute({ responseId: "fake-2", findText: "requested passage" });
     assert.equal(stored.isError, undefined);
     assert.match(contentAsString(stored.content), /matches=requested passage:yes/);
+  });
+
+  it("forwards explicit and multi-provider selections to pi-web-access", async () => {
+    const fake = createFakeWebModules();
+    const tools = createWebAccessTools(process.cwd(), { moduleLoader: async () => fake.modules });
+    const search = tools.find((tool) => tool.name === "web_search")!;
+
+    const single = await search.execute({ query: "single provider", provider: "tavily" });
+    assert.equal(single.isError, undefined);
+    assert.equal(fake.searchOptions[0]?.provider, "tavily");
+
+    const multiple = await search.execute({ query: "multiple providers", provider: ["brave", "exa"] });
+    assert.equal(multiple.isError, undefined);
+    assert.deepEqual(fake.searchOptions[1]?.provider, ["brave", "exa"]);
+
+    const all = await search.execute({ query: "all providers", provider: "all" });
+    assert.equal(all.isError, undefined);
+    assert.equal(fake.searchOptions[2]?.provider, "all");
+  });
+
+  it("rejects unknown providers instead of silently falling back to auto", async () => {
+    const fake = createFakeWebModules();
+    const tools = createWebAccessTools(process.cwd(), { moduleLoader: async () => fake.modules });
+    const result = await tools.find((tool) => tool.name === "web_search")!.execute({
+      query: "unknown provider",
+      provider: "not-a-real-provider",
+    });
+
+    assert.equal(result.isError, true);
+    assert.match(contentAsString(result.content), /Unsupported search provider/);
+    assert.equal(fake.searchOptions.length, 0);
+  });
+
+  it("injects a persisted key for its configured provider and restores the environment", async () => {
+    const previous = process.env.TAVILY_API_KEY;
+    await withSearchConfig({ version: 1, provider: "tavily", apiKey: "test-key" }, async () => {
+      const fake = createFakeWebModules();
+      const tools = createWebAccessTools(process.cwd(), { moduleLoader: async () => fake.modules });
+      const result = await tools.find((tool) => tool.name === "web_search")!.execute({ query: "keyed search" });
+
+      assert.equal(result.isError, undefined);
+      assert.deepEqual(fake.searchEnv, ["test-key"]);
+    });
+    assert.equal(process.env.TAVILY_API_KEY, previous);
+  });
+
+  it("routes source_check through the shared registry and persisted provider", async () => {
+    await withSearchConfig({ version: 1, provider: "brave" }, async () => {
+      const fake = createFakeWebModules();
+      const tools = createWebAccessTools(process.cwd(), { moduleLoader: async () => fake.modules });
+      const result = await tools.find((tool) => tool.name === "source_check")!.execute({
+        claim: "The sky is blue",
+        fetchContent: false,
+      });
+
+      assert.equal(result.isError, undefined);
+      assert.equal(fake.searchOptions[0]?.provider, "brave");
+    });
   });
 
   it("authorizes and reuses the owning MCP runtime for web search", async () => {

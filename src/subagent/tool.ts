@@ -10,31 +10,28 @@
  * - `maxDepth` caps nesting (default 3).
  * - The subagent tool is excluded from the child tool set by default to
  *   prevent runaway recursion.
- * - Each subagent has its own `maxTurns` budget.
+ * - Child agents have no fixed turn cap; they exit on a final answer,
+ *   cancellation, hook stop, error, or an explicit budget.
  * - The parent's `AbortSignal` is propagated so the whole tree can be
  *   cancelled.
  * - Optional `timeout` aborts long-running subagents.
  */
 
 import { randomUUID } from "node:crypto";
-import { contentAsString } from "../content.ts";
 import { LlmTimeoutError, switchLlmModel, type LlmConfig } from "../llm/index.ts";
 import {
-  MaxTurnsExceededError,
   runAgentLoop,
   RunStoppedError,
   type AgentRuntimeRef,
   type GlobalBudgetState,
   type LoopEvent,
 } from "../loop.ts";
-import { resolveToolProvider, type Tool, type ToolExecutionOptions, type ToolProvider } from "../tools/types.ts";
-import { resolveToolCapabilities } from "../runtime/tool-types.ts";
+import type { Tool, ToolExecutionOptions } from "../tools/types.ts";
 import type {
   SubagentArgs,
   SubagentBatchArgs,
   SubagentCost,
   SubagentErrorKind,
-  SubagentProfile,
   SubagentRuntimeInfo,
   SubagentTokenBreakdown,
   SubagentToolOptions,
@@ -49,251 +46,25 @@ import { resolveSharedGlobalBudgetState } from "./tool-runtime.ts";
 import { resolveSubagentWorktree, subagentWorktreeHint } from "./worktree.ts";
 import type { ThinkingMode } from "../thinking-policy.ts";
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "../types.ts";
-
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-const DEFAULT_MAX_TURNS = 8;
-const DEFAULT_MAX_DEPTH = 3;
-const DEFAULT_SUBAGENT_AWAIT_BUDGET_MS = 10 * 60_000;
-const MAX_SUBAGENT_AWAIT_BUDGET_MS = 2_147_483_647;
-const SUBAGENT_TOOL_NAME = "subagent";
-const SUBAGENT_TOOL_NAMES = new Set(["subagent", "subagent_batch", "subagent_tasks", "subagent_output", "subagent_wait", "subagent_kill"]);
-
-function modelReferenceMatchesConfig(reference: string, config: LlmConfig): boolean {
-  const normalizedReference = reference.trim().toLowerCase();
-  const normalizedModelId = config.model.trim().toLowerCase();
-  if (!normalizedReference || !normalizedModelId) return false;
-  const normalizedProvider = config.provider.trim().toLowerCase();
-  return normalizedReference === normalizedModelId
-    || normalizedReference === `${normalizedProvider}/${normalizedModelId}`;
-}
-
-/**
- * Session-level tools a child agent must never receive.
- *
- * `request_permission_mode` asks the *human* to change the session policy. A
- * subagent has no client to render that card, and a child silently widening
- * its parent's permissions would defeat plan mode.
- */
-const SESSION_ONLY_TOOL_NAMES = new Set(["request_permission_mode"]);
-const MAX_PARTIAL_TOOL_SNIPPETS = 4;
-const MAX_PARTIAL_TOOL_CHARS = 400;
-
-function resolveSubagentAwaitBudgetMs(configured?: number): number {
-  if (configured !== undefined) {
-    return Math.min(MAX_SUBAGENT_AWAIT_BUDGET_MS, Math.max(0, configured));
-  }
-  const configuredValue = process.env.MINI_AGENT_SUBAGENT_AWAIT_BUDGET_MS?.trim();
-  if (configuredValue === "0") return 0;
-  const environmentValue = Number(configuredValue);
-  return Number.isSafeInteger(environmentValue) && environmentValue > 0
-    ? Math.min(MAX_SUBAGENT_AWAIT_BUDGET_MS, environmentValue)
-    : DEFAULT_SUBAGENT_AWAIT_BUDGET_MS;
-}
-
-const DEFAULT_SUBAGENT_SYSTEM_PROMPT = [
-  "You are a focused sub-agent. Complete the given task precisely and return a clear, concise result.",
-  "Do not ask follow-up questions — work with the information provided.",
-  "When you have finished the task, respond with your final answer as plain text.",
-  "Important: always end with a non-empty text answer. Tool calls alone are not enough.",
-].join("\n");
-
-type ExtractedAnswer = {
-  text: string;
-  /** True when we had to synthesize/fallback instead of a clean final assistant answer. */
-  partial: boolean;
-  source: "assistant" | "tool_results" | "none";
-};
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function resolveProfile(
-  name: string | undefined,
-  profiles: SubagentProfile[],
-): SubagentProfile | undefined {
-  if (!name) return undefined;
-  return profiles.find((p) => p.name === name);
-}
-
-function buildChildTools(
-  parentTools: ToolProvider,
-  allowedNames: string[] | undefined,
-  /**
-   * Whether to allow the `subagent` tool itself in the child.
-   * Default: false (prevents infinite recursion).
-   */
-  allowRecursion: boolean,
-  readOnly = false,
-): Tool[] {
-  const all = resolveToolProvider(parentTools);
-  let filtered = all;
-
-  if (allowedNames && allowedNames.length > 0) {
-    const nameSet = new Set(allowedNames);
-    filtered = all.filter((t) => nameSet.has(t.name));
-  }
-
-  if (!allowRecursion) {
-    filtered = filtered.filter((t) => !SUBAGENT_TOOL_NAMES.has(t.name));
-  }
-
-  // Session policy belongs to the parent's human, never to a child agent.
-  filtered = filtered.filter((t) => !SESSION_ONLY_TOOL_NAMES.has(t.name));
-
-  if (readOnly) {
-    const blockedNames = new Set([
-      "bash", "write", "edit", "patch", "mkdir", "copy", "move", "delete",
-      "document_edit", "apply_edits", "git_checkpoint", "git_undo", "git_branch_isolate",
-    ]);
-    filtered = filtered.filter((tool) => {
-      if (blockedNames.has(tool.name)) return false;
-      // Remote tools are not assumed read-only unless they explicitly declare it.
-      if (tool.source?.kind === "mcp" && tool.capabilities?.writeWorkspace !== false) return false;
-      const capabilities = resolveToolCapabilities(tool);
-      return !capabilities.writeWorkspace
-        && !capabilities.destructive
-        && !capabilities.executeProcess
-        && !capabilities.network
-        && !capabilities.externalData
-        && capabilities.readWorkspace;
-    });
-  }
-
-  return filtered;
-}
-
-/**
- * Extract the best available answer from a completed (or partial) message list.
- * Prefers the last non-empty assistant text; falls back to recent tool outputs
- * so maxTurns / empty-final-answer cases still return usable progress.
- */
-function extractBestAnswer(messages: AgentMessage[]): ExtractedAnswer {
-  // Prefer the latest non-empty assistant text, not merely the last assistant
-  // message (which may be a tool-call-only turn with empty content).
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!;
-    if (msg.role !== "assistant") continue;
-    const text = contentAsString(msg.content).trim();
-    if (text.length > 0) {
-      return { text, partial: false, source: "assistant" };
-    }
-  }
-
-  const toolSnippets: string[] = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!;
-    if (msg.role !== "tool") continue;
-    const toolMsg = msg as ToolResultMessage;
-    const body = contentAsString(toolMsg.content).trim();
-    if (!body) continue;
-    const clipped =
-      body.length > MAX_PARTIAL_TOOL_CHARS
-        ? `${body.slice(0, MAX_PARTIAL_TOOL_CHARS)}…`
-        : body;
-    const flag = toolMsg.isError ? "error" : "ok";
-    toolSnippets.push(`- ${toolMsg.name} [${flag}]: ${clipped}`);
-    if (toolSnippets.length >= MAX_PARTIAL_TOOL_SNIPPETS) break;
-  }
-
-  if (toolSnippets.length > 0) {
-    return {
-      text: [
-        "No final assistant summary was produced. Recovered recent tool output:",
-        ...toolSnippets.reverse(),
-      ].join("\n"),
-      partial: true,
-      source: "tool_results",
-    };
-  }
-
-  // Last resort: mention tool-call-only assistant turns so the parent knows work happened.
-  const toolOnlyTurns = messages.filter(
-    (msg): msg is AssistantMessage =>
-      msg.role === "assistant" && Boolean(msg.toolCalls?.length),
-  ).length;
-  if (toolOnlyTurns > 0) {
-    return {
-      text: `Sub-agent made ${toolOnlyTurns} tool-calling turn(s) but produced no textual answer or tool output to recover.`,
-      partial: true,
-      source: "none",
-    };
-  }
-
-  return { text: "", partial: true, source: "none" };
-}
-
-function countTurns(messages: AgentMessage[]): number {
-  return messages.filter((message) => message.role === "assistant").length;
-}
-
-function classifySubagentError(error: unknown): SubagentErrorKind {
-  const message = error instanceof Error ? error.message : String(error);
-  const name = error instanceof Error ? error.name : "";
-  if (name === "AbortError" || /\babort(?:ed)?\b/i.test(message)) return "abort";
-  if (name === "LlmTimeoutError" || /timed out|timeout/i.test(message)) return "timeout";
-  if (/permission denied|plan mode|authorization|policy revision|sandbox policy/i.test(message)) return "permission";
-  if (/context (?:window|length)|too many tokens|prompt is too long|token limit/i.test(message)) return "compaction";
-  if (/budget|tokens? exhausted|cost budget/i.test(message)) return "budget";
-  const numericStatus = (error as { status?: unknown })?.status;
-  const numericCode = (error as { code?: unknown })?.code;
-  if (numericStatus === 429 || numericCode === 429) return "rate_limit";
-  if (/\b429\b|rate.?limit|too many requests|overloaded|quota exceeded/i.test(message)) {
-    return "rate_limit";
-  }
-  if (/model .*not found|invalid model|thinking cannot be disabled|reasoning without a final answer/i.test(message)) return "model";
-  return "api";
-}
-
-function partialMessagesFromError(error: unknown): AgentMessage[] | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const messages = (error as { messages?: unknown }).messages;
-  return Array.isArray(messages) ? messages as AgentMessage[] : undefined;
-}
-
-function partialTextFromError(error: unknown): string | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const content = (error as { partialContent?: unknown }).partialContent;
-  return typeof content === "string" && content.trim() ? content.trim() : undefined;
-}
-
-/**
- * Build runtime info for a resolved LLM config.
- * Tracks whether the model switch succeeded or fell back.
- */
-function buildRuntimeInfo(
-  llm: LlmConfig,
-  requestedModel: string | undefined,
-  switchSucceeded: boolean,
-  thinkingMode: ThinkingMode,
-): SubagentRuntimeInfo {
-  return {
-    model: llm.model,
-    provider: llm.provider,
-    baseUrl: llm.baseUrl,
-    thinkingMode,
-    thinkingLevel: llm.thinkingLevel,
-    modelSwitchSucceeded: switchSucceeded,
-    requestedModel,
-  };
-}
-
-/**
- * Merge multiple abort signals into one native composite signal.
- *
- * Returns a signal that aborts when ANY of the input signals fires.
- */
-function mergeAbortSignals(
-  ...signals: (AbortSignal | undefined)[]
-): { signal: AbortSignal; cleanup: () => void } {
-  const active = [...new Set(
-    signals.filter((signal): signal is AbortSignal => Boolean(signal)),
-  )];
-  if (active.length === 0) {
-    return { signal: new AbortController().signal, cleanup: () => {} };
-  }
-  if (active.length === 1) return { signal: active[0]!, cleanup: () => {} };
-  return { signal: AbortSignal.any(active), cleanup: () => {} };
-}
+import {
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_SUBAGENT_SYSTEM_PROMPT,
+  SUBAGENT_TOOL_NAME,
+  buildChildTools,
+  buildRuntimeInfo,
+  classifySubagentError,
+  classifySubagentStopReason,
+  countTurns,
+  extractBestAnswer,
+  mergeAbortSignals,
+  modelReferenceMatchesConfig,
+  partialMessagesFromError,
+  partialTextFromError,
+  resolveAgentPath,
+  resolveSubagentAwaitBudgetMs,
+  sanitizeForkHistory,
+  validateTaskName,
+} from "./tool-helpers.ts";
 
 // ─── Main factory ────────────────────────────────────────────────────────────
 
@@ -301,7 +72,7 @@ function mergeAbortSignals(
  * Create the `subagent` {@link Tool} that spawns nested agent loops.
  *
  * The returned tool can be added to any agent's tool set.  It handles
- * profile resolution, tool filtering, depth limiting, event
+ * dynamic task-name validation, tool filtering, depth limiting, event
  * propagation, abort signal forwarding, timeout, and token tracking.
  */
 export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentArgs> {
@@ -312,7 +83,6 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
     launchBackgroundTask,
     workerTaskId,
     subagentAwaitBudgetMs: configuredAwaitBudgetMs,
-    profiles = [],
     preprocessors = [],
     signal,
     maxDepth = DEFAULT_MAX_DEPTH,
@@ -345,39 +115,25 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
   const resolveGlobalBudgetState = (): GlobalBudgetState | undefined =>
     options.parentRuntime?.globalBudgetState ?? configuredGlobalBudgetState;
 
-  // Build the parameter schema dynamically to include available profile names.
-  const profileEnum =
-    profiles.length > 0
-      ? profiles.map((p) => p.name)
-      : undefined;
-
-  const profileDescription = profiles.length > 0
-    ? `Available profiles: ${profiles.map((p) => `"${p.name}" — ${p.description}`).join("; ")}.`
-    : "No pre-defined profiles available. Use systemPrompt and tools for ad-hoc configuration.";
-
   return {
     name: SUBAGENT_TOOL_NAME,
-    displayName: "Sub-Agent",
+    displayName: "Spawn Agent",
     description: [
-      "Spawn a sub-agent to handle a focused sub-task independently.",
+      "Spawn a child agent dynamically with a model-chosen task_name and message.",
+      "The child inherits the parent's tools and model configuration unless overridden; there are no pre-defined specialist profiles.",
       taskRegistry
         ? "By default the sub-agent runs in the background and this tool returns a task ID; use subagent_tasks, subagent_output, subagent_wait, or subagent_kill to manage it. Set runInBackground=false to wait for the text result in this call. Use resumeFrom with the task ID and a new task prompt to continue a completed transcript."
         : "The sub-agent runs in its own context with its own tool set and returns a text result.",
       "Use this to delegate complex or independent pieces of work.",
-      profileDescription,
     ].join(" "),
     annotations: {
-      title: "Sub-Agent",
+      title: "Spawn Agent",
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
       openWorldHint: false,
     },
-    parameters: buildSubagentParameters({
-      profileEnum,
-      profileDescription,
-      defaultMaxTurns: DEFAULT_MAX_TURNS,
-    }),
+    parameters: buildSubagentParameters(),
 
     execute: async (args: SubagentArgs, execSignal?: AbortSignal, execution?: ToolExecutionOptions): Promise<import("../tools/types.ts").ToolResult> => {
       // ── Depth check ─────────────────────────────────────────────
@@ -398,7 +154,7 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
         if (!resumeRecord || resumeRecord.killed || (resumeRecord.status !== "queued" && resumeRecord.status !== "running")) {
           return { content: "Detached sub-agent task is missing or no longer active.", isError: true };
         }
-        args = { ...resumeRecord.args, ...args, task: resumeRecord.task };
+        args = { ...resumeRecord.args, ...args, task: resumeRecord.task, message: resumeRecord.task };
       } else if (args.resumeFrom) {
         if (!taskRegistry) {
           return { content: "resumeFrom requires sub-agent task management to be configured.", isError: true };
@@ -410,8 +166,52 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
         if (resumeRecord.status === "completed" && !resumeRecord.messages?.length) {
           return { content: "This completed sub-agent task has no saved transcript to resume.", isError: true };
         }
-        args = { ...resumeRecord.args, ...args, task: args.task };
+        const resumeMessage = args.message ?? args.task;
+        args = { ...resumeRecord.args, ...args, task: resumeMessage, message: resumeMessage };
       }
+      const messageText = (args.message ?? args.task ?? "").trim();
+      if (!messageText) {
+        return { content: "message is required to spawn a sub-agent.", isError: true };
+      }
+      if (args.fork_turns !== undefined && args.fork_turns !== "all" && args.fork_turns !== "none") {
+        return {
+          content: `Invalid fork_turns "${String(args.fork_turns)}": use "all" or "none".`,
+          isError: true,
+        };
+      }
+      const fallbackResumeName = resumeRecord
+        ? `agent_${resumeRecord.taskId.replace(/[^a-z0-9]/gi, "").slice(-8).toLowerCase()}`
+        : undefined;
+      const taskNameInput =
+        resumeRecord?.taskName
+        ?? args.task_name
+        ?? (resumeRecord?.agentPath ? resumeRecord.agentPath.split("/").pop() : undefined)
+        ?? fallbackResumeName;
+      const taskNameError = validateTaskName(taskNameInput);
+      if (taskNameError) return { content: taskNameError, isError: true };
+      const taskName = taskNameInput!;
+      const agentPath =
+        resumeRecord?.agentPath
+        ?? args.agentPath
+        ?? resolveAgentPath(parentRuntime?.agentPath, taskName);
+      const legacyProfile =
+        typeof (args as { profile?: unknown }).profile === "string"
+          ? (args as { profile?: string }).profile
+          : resumeRecord?.profile;
+      const agentType =
+        args.agent_type
+        ?? resumeRecord?.agentType
+        ?? (legacyProfile?.trim() || undefined);
+      const { profile: _legacyProfile, ...normalizedArgs } = args as SubagentArgs & { profile?: string };
+      args = {
+        ...normalizedArgs,
+        message: messageText,
+        task: messageText,
+        task_name: taskName,
+        agentPath,
+        ...(agentType ? { agent_type: agentType } : {}),
+      };
+
       const runInBackground = args.runInBackground ?? Boolean(taskRegistry);
       if (runInBackground && !taskRegistry) {
         return { content: "runInBackground requires sub-agent task management to be configured.", isError: true };
@@ -420,9 +220,7 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
       const depth = currentDepth + 1;
 
       // ── Resolve configuration ───────────────────────────────────
-      const profile = resolveProfile(args.profile, profiles);
-      const baseSystemPrompt =
-        profile?.systemPrompt ?? args.systemPrompt ?? DEFAULT_SUBAGENT_SYSTEM_PROMPT;
+      const baseSystemPrompt = args.systemPrompt ?? DEFAULT_SUBAGENT_SYSTEM_PROMPT;
       // Keep static system prompt prefix first for prompt cache matching
       const systemPrompt = args.sharedContext
         ? `${baseSystemPrompt}
@@ -431,12 +229,10 @@ export function createSubagentTool(options: SubagentToolOptions): Tool<SubagentA
 ${args.sharedContext}
 [End shared context]`
         : baseSystemPrompt;
-      const allowedTools = profile?.allowedTools ?? args.tools;
-      const maxTurns = args.maxTurns ?? profile?.maxTurns ?? DEFAULT_MAX_TURNS;
-      // Resolve timeout: profile.timeout > constructor timeout
-      const timeout = profile?.timeout ?? constructorTimeout;
+      const allowedTools = args.tools;
+      const timeout = constructorTimeout;
 
-      // ── Thinking mode & escalation: args > profile > parent > default ──
+      // ── Thinking mode & escalation: args > parent > default ──
       const effectiveParentLlm = parentRuntime?.llm ?? parentLlm;
       const effectiveParentThinkingMode = parentRuntime?.thinkingMode ?? parentThinkingMode;
       const effectiveParentMaxEscalations = parentRuntime?.maxThinkingEscalations ?? parentMaxEscalations;
@@ -477,45 +273,57 @@ ${args.sharedContext}
         : effectiveRuntimeContext;
       const effectiveToolExecutionBroker = parentRuntime?.toolExecutionBroker ?? toolExecutionBroker;
       const effectiveAudit = parentRuntime?.onToolExecutionAudit ?? onToolExecutionAudit;
-      const inheritedParentHistory = !resumeRecord && args.inheritContextHistory
-        ? parentRuntime?.history ?? getParentHistory?.()
+      const forkTurns = args.fork_turns ?? (args.inheritContextHistory === false ? "none" : "all");
+      const initialWorkerRun = Boolean(workerTaskId)
+        && resumeRecord?.taskId === workerTaskId
+        && !resumeRecord?.messages?.length;
+      const forkSource = (initialWorkerRun ? resumeRecord?.forkedHistory : undefined)
+        ?? parentRuntime?.history
+        ?? getParentHistory?.()
+        ?? args._parentHistory;
+      const inheritedParentHistory =
+        (!resumeRecord || initialWorkerRun) && forkTurns === "all" && forkSource
+          ? sanitizeForkHistory(structuredClone(forkSource))
+          : undefined;
+      const forkedHistoryForRecord = !resumeRecord || initialWorkerRun
+        ? inheritedParentHistory
+          ?? (resumeRecord?.forkedHistory
+            ? sanitizeForkHistory(structuredClone(resumeRecord.forkedHistory))
+            : undefined)
+        : undefined;
+      const resumedMessages = resumeRecord?.messages
+        ? sanitizeForkHistory(structuredClone(resumeRecord.messages))
         : undefined;
       const effectiveThinkingMode: ThinkingMode =
-        args.thinkingMode ?? profile?.thinkingMode ?? effectiveParentThinkingMode ?? "fixed";
+        args.thinkingMode ?? effectiveParentThinkingMode ?? "fixed";
       const effectiveMaxEscalations =
-        args.maxThinkingEscalations ?? profile?.maxThinkingEscalations ?? effectiveParentMaxEscalations ?? 2;
+        args.maxThinkingEscalations ?? effectiveParentMaxEscalations ?? 2;
 
       // Track whether the model switch actually succeeded.
-      let llm: LlmConfig = profile?.llm ?? effectiveParentLlm;
+      let llm: LlmConfig = effectiveParentLlm;
       let modelSwitchSucceeded = true;
 
-      // Per-role resolution: explicit model > session role > profile > global role > parent.
-      const sessionRoleLlmOverride = args.profile ? sessionRoleLlmConfigs[args.profile] : undefined;
-      const globalRoleLlmOverride = args.profile ? roleLlmConfigs[args.profile] : undefined;
-      if (!args.model && sessionRoleLlmOverride) {
-        llm = sessionRoleLlmOverride;
-      } else if (!args.model && profile?.llm) {
-        llm = profile.llm;
-      } else if (!args.model && globalRoleLlmOverride) {
-        llm = globalRoleLlmOverride;
-      }
+      // Optional agent_type config layer: explicit model > session role > global role > parent.
+      const sessionRoleLlmOverride = agentType ? sessionRoleLlmConfigs[agentType] : undefined;
+      const globalRoleLlmOverride = agentType ? roleLlmConfigs[agentType] : undefined;
+      if (!args.model) llm = sessionRoleLlmOverride ?? globalRoleLlmOverride ?? llm;
       if (args.model) {
         try {
           // A model hint can repeat the current model either qualified or bare.
           // Keep the full active config in that case so private gateways and
-          // profile-owned credentials are not replaced by catalog defaults.
+          // saved credentials are not replaced by catalog defaults.
           llm = modelReferenceMatchesConfig(args.model, llm)
             ? llm
             : switchLlmModel(effectiveParentLlm, args.model);
         } catch (error) {
           // Explicit model override failed — return isError instead of
-          // silently falling back to the profile or parent model.
+          // silently falling back to the parent model.
           return {
             content: `model "${args.model}" not found or invalid: ${error instanceof Error ? error.message : String(error)}`,
             isError: true,
           };
         }
-      } else if (resumeRecord?.runtime?.model && !profile?.llm && !sessionRoleLlmOverride && !globalRoleLlmOverride) {
+      } else if (resumeRecord?.runtime?.model && !sessionRoleLlmOverride && !globalRoleLlmOverride) {
         try {
           llm = switchLlmModel(effectiveParentLlm, resumeRecord.runtime.model);
         } catch {
@@ -523,8 +331,7 @@ ${args.sharedContext}
         }
       }
 
-      const effectiveTokenBudget = args.tokenBudget ?? profile?.tokenBudget;
-      const effectiveCostBudget = profile?.costBudget;
+      const effectiveTokenBudget = args.tokenBudget;
       if (effectiveTokenBudget !== undefined && effectiveTokenBudget <= 0) {
         return {
           content: `Sub-agent token budget exhausted (${effectiveTokenBudget}).`,
@@ -552,18 +359,17 @@ ${args.sharedContext}
       );
 
       // ── Build child tool set ────────────────────────────────────
-      const childTools = buildChildTools(parentTools, allowedTools, false, profile?.readOnly === true);
-      // Leaf children (read-only, or already at max depth) cannot spawn sub-agents,
-      // so they get no sub-agent management tools either. Every tool schema is resent each turn.
-      const canSpawnChildren = depth < maxDepth && profile?.readOnly !== true;
+      const childTools = buildChildTools(parentTools, allowedTools, false);
+      const canSpawnChildren = depth < maxDepth;
       if (taskRegistry && canSpawnChildren) {
         for (const tool of createSubagentTaskTools(taskRegistry)) {
           if (!childTools.some((existing) => existing.name === tool.name)) childTools.push(tool);
         }
       }
-      const childRuntimeRef: AgentRuntimeRef = globalBudgetState
-        ? { globalBudgetState }
-        : {};
+      const childRuntimeRef: AgentRuntimeRef = {
+        agentPath,
+        ...(globalBudgetState ? { globalBudgetState } : {}),
+      };
 
       // If the child is allowed to spawn sub-agents itself (depth < maxDepth),
       // add a nested subagent tool with incremented depth.
@@ -577,7 +383,6 @@ ${args.sharedContext}
           parentTools: childTools,
           taskRegistry,
           launchBackgroundTask,
-          profiles,
           preprocessors,
           signal: childController.signal,
           maxDepth,
@@ -599,7 +404,9 @@ ${args.sharedContext}
           onToolExecutionAudit: effectiveAudit,
           globalBudgetState,
           globalConcurrencyLimit,
-        sessionConcurrencyLimit,
+          sessionConcurrencyLimit,
+          roleLlmConfigs,
+          sessionRoleLlmConfigs,
           checkGlobalBudget: options.checkGlobalBudget,
           ...(worktreeBaseDir ? { worktreeBaseDir } : {}),
           ...(nestedWorktreeSourceCwd ? { worktreeSourceCwd: nestedWorktreeSourceCwd } : {}),
@@ -612,8 +419,11 @@ ${args.sharedContext}
         await taskRegistry.start({
           taskId: invocationId,
           ...(ownerSessionId ? { ownerSessionId } : {}),
-          task: args.task,
-          ...(args.profile ? { profile: args.profile } : {}),
+          task: messageText,
+          taskName,
+          agentPath,
+          ...(agentType ? { agentType } : {}),
+          ...(forkedHistoryForRecord ? { forkedHistory: forkedHistoryForRecord } : {}),
           args,
           status: effectiveRunInBackground && launchBackgroundTask ? "queued" : "running",
           runInBackground: effectiveRunInBackground,
@@ -623,7 +433,7 @@ ${args.sharedContext}
           ...(isolatedWorktree ? { worktreePath: isolatedWorktree.worktreePath, worktreeBranch: isolatedWorktree.worktreeBranch } : {}),
           createdAt: resumeRecord?.createdAt ?? now,
           startedAt: now,
-          ...(resumeRecord?.messages ? { messages: resumeRecord.messages } : {}),
+          ...(resumedMessages ? { messages: resumedMessages } : {}),
           runtime: runtimeInfo,
           killed: false,
           blockWaited: false,
@@ -636,8 +446,10 @@ ${args.sharedContext}
       onSubagentEvent?.({
         type: "subagent_start",
         id: invocationId,
-        task: args.task,
-        profile: args.profile,
+        task: messageText,
+        taskName,
+        agentPath,
+        ...(agentType ? { agentType } : {}),
         depth,
         runtime: runtimeInfo,
       });
@@ -646,7 +458,7 @@ ${args.sharedContext}
         onSubagentEvent?.({
           type: "subagent_backgrounded",
           id: invocationId,
-          task: args.task,
+          task: messageText,
           depth,
           ownerSessionId,
         });
@@ -693,7 +505,7 @@ ${args.sharedContext}
         onSubagentEvent?.({
           type: "subagent_backgrounded",
           id: invocationId,
-          task: args.task,
+          task: messageText,
           depth,
           ownerSessionId,
         });
@@ -777,7 +589,7 @@ ${args.sharedContext}
         onSubagentEvent?.({
           type: "subagent_backgrounded",
           id: invocationId,
-          task: args.task,
+          task: messageText,
           depth,
           ownerSessionId,
         });
@@ -816,14 +628,16 @@ ${args.sharedContext}
       const runPromise = (async (): Promise<import("../tools/types.ts").ToolResult> => {
       let finalMessages: AgentMessage[] = [];
       let success = true;
-      let hitMaxTurns = false;
+      let stoppedEarly = false;
+      let stopOutcome: ReturnType<typeof classifySubagentStopReason> | undefined;
+      let stopMessage: string | undefined;
+      let abortedBySignal = false;
 
       try {
-        finalMessages = await runAgentLoop(args.task, {
+        finalMessages = await runAgentLoop(messageText, {
           llm,
           tools: childTools,
           systemPrompt,
-          maxTurns,
           signal: merged.signal,
           ...(taskRegistry ? { getPendingUserMessages: () => taskRegistry.takeInputMessages(invocationId) } : {}),
           preprocessors,
@@ -839,9 +653,9 @@ ${args.sharedContext}
           ...(childRuntimeContext ? { runtimeContext: childRuntimeContext } : {}),
           ...(effectiveToolExecutionBroker ? { toolExecutionBroker: effectiveToolExecutionBroker } : {}),
           ...(effectiveAudit ? { onToolExecutionAudit: effectiveAudit } : {}),
-          ...(resumeRecord?.messages ? { initialMessages: resumeRecord.messages } : {}),
-          ...(resumeRecord?.messages?.length && (
-            workerTaskId || (resumeRecord.status === "interrupted" && resumeRecord.task === args.task)
+          ...(resumedMessages ? { initialMessages: resumedMessages } : {}),
+          ...(resumedMessages?.length && (
+            workerTaskId || (resumeRecord?.status === "interrupted" && resumeRecord.task === messageText)
           ) ? { isContinuation: true } : {}),
           ...(taskRegistry ? {
             onCheckpoint: async (checkpoint: import("../loop.ts").CheckpointContext) => {
@@ -861,6 +675,7 @@ ${args.sharedContext}
           ...(inheritedParentHistory ? { _parentHistory: inheritedParentHistory } : {}),
           runtimeRef: childRuntimeRef,
           onEvent: (event: LoopEvent) => {
+            if (event.type === "aborted") abortedBySignal = true;
             // Accumulate token usage from assistant events
             if (event.type === "assistant" && event.usage) {
               const delta = event.usage.totalTokens;
@@ -892,16 +707,11 @@ ${args.sharedContext}
               }
 
               if (effectiveTokenBudget !== undefined && accumulatedTokens > effectiveTokenBudget) {
-                throw new Error(`Sub-agent token budget exceeded (${effectiveTokenBudget}).`);
-              }
-
-              if (effectiveCostBudget !== undefined) {
-                const { estimatedCost } = getBreakdownAndCost();
-                if (estimatedCost && estimatedCost.total > effectiveCostBudget) {
-                  throw new Error(
-                    `Sub-agent cost budget exceeded ($${estimatedCost.total.toFixed(6)} > $${effectiveCostBudget}).`,
-                  );
-                }
+                throw new RunStoppedError(
+                  [...(childRuntimeRef.history ?? [])],
+                  "budget_exhausted",
+                  `Sub-agent token budget exceeded (${effectiveTokenBudget}); partial progress was preserved.`,
+                );
               }
 
               options.checkGlobalBudget?.(globalBudgetState?.used ?? accumulatedTokens);
@@ -910,13 +720,6 @@ ${args.sharedContext}
             // Capture notable errors for subagent_end reporting
             if (event.type === "error") {
               errors.push({ message: event.message, kind: "api" });
-            }
-            if (event.type === "max_turns") {
-              hitMaxTurns = true;
-              errors.push({
-                message: `maxTurns exceeded (${event.maxTurns})`,
-                kind: "max_turns",
-              });
             }
 
             onSubagentEvent?.({
@@ -928,33 +731,18 @@ ${args.sharedContext}
           },
         });
       } catch (err) {
-        // maxTurns is partial success when we already have messages/progress.
-        if (err instanceof MaxTurnsExceededError || (err instanceof Error && err.name === "MaxTurnsExceededError")) {
-          hitMaxTurns = true;
-          finalMessages = err instanceof MaxTurnsExceededError
-            ? err.messages
-            : ((err as { messages?: AgentMessage[] }).messages ?? []);
-          if (!errors.some((item) => item.kind === "max_turns")) {
-            errors.push({
-              message: err instanceof Error ? err.message : String(err),
-              kind: "max_turns",
-            });
-          }
-        } else if (err instanceof RunStoppedError || (err instanceof Error && err.name === "RunStoppedError")) {
-          // Bounded loop stop (safety cap / run budgets / block boundary):
-          // the error carries the partial history, so recover it the same
-          // way as maxTurns instead of hard-failing. The parent can adopt
-          // the findings, retry with a bigger budget, or continue the run.
+        if (err instanceof RunStoppedError || (err instanceof Error && err.name === "RunStoppedError")) {
+          // Budget, hook, or cancellation stop: preserve partial history so
+          // the parent can adopt findings, adjust the budget, or continue.
           const stopped = err as RunStoppedError;
-          hitMaxTurns = true;
+          stoppedEarly = true;
+          success = false;
           finalMessages = stopped.messages ?? [];
-          const stopKind: SubagentErrorKind =
-            stopped.stopReason === "budget_exhausted" ? "budget"
-            : stopped.stopReason === "cancelled" ? "abort"
-            : stopped.stopReason === "context_exhausted" ? "compaction"
-            : "max_turns";
-          if (!errors.some((item) => item.kind === stopKind)) {
-            errors.push({ message: stopped.message, kind: stopKind });
+          const outcome = classifySubagentStopReason(stopped.stopReason);
+          stopOutcome = outcome;
+          stopMessage = stopped.message;
+          if (!errors.some((item) => item.kind === outcome.kind)) {
+            errors.push({ message: stopped.message, kind: outcome.kind });
           }
         } else {
           success = false;
@@ -1067,21 +855,46 @@ ${args.sharedContext}
         };
       }
 
+      if (!stoppedEarly && abortedBySignal) {
+        stoppedEarly = true;
+        success = false;
+        stopOutcome = classifySubagentStopReason("cancelled");
+        stopMessage = "Sub-agent was cancelled before producing a final answer.";
+        if (!errors.some((item) => item.kind === stopOutcome!.kind)) {
+          errors.push({ message: stopMessage, kind: stopOutcome.kind });
+        }
+      }
+
       // ── Extract best available result (including partial progress) ─
       const extracted = extractBestAnswer(finalMessages ?? []);
       const turns = countTurns(finalMessages ?? []);
-      const partial = extracted.partial || hitMaxTurns;
-      // Partial progress is still useful to the parent; only hard-fail when
-      // we truly recovered nothing.
-      success = extracted.text.length > 0 && !partial;
+      const partial = extracted.partial || stoppedEarly;
+      success = !stoppedEarly && extracted.text.length > 0 && !partial;
+      const isolationNote = isolatedWorktree
+        ? subagentWorktreeHint(isolatedWorktree.worktreePath, isolatedWorktree.worktreeBranch)
+        : worktreeNote
+          ? `\n\n${worktreeNote}`
+          : "";
+      const terminalStatus = stoppedEarly
+        ? stopOutcome?.status ?? "failed"
+        : childController.signal.aborted
+          ? "cancelled"
+          : extracted.text
+            ? "completed"
+            : "failed";
+      const terminalError = stoppedEarly
+        ? stopMessage
+        : extracted.text
+          ? undefined
+          : "Sub-agent completed without a recoverable final answer.";
 
       const { tokenBreakdown, estimatedCost } = getBreakdownAndCost();
       await taskRegistry?.finish(invocationId, {
-        status: childController.signal.aborted ? "cancelled" : extracted.text ? "completed" : "failed",
+        status: terminalStatus,
         result: extracted.text,
-        isError: !extracted.text,
+        isError: stoppedEarly || !extracted.text,
         partial: partial || undefined,
-        error: extracted.text ? undefined : "Sub-agent completed without a recoverable final answer.",
+        error: terminalError,
         messages: finalMessages ?? [],
         runtime: runtimeInfo,
       });
@@ -1106,24 +919,22 @@ ${args.sharedContext}
 
       if (!extracted.text) {
         return {
-          content: hitMaxTurns
-            ? `Sub-agent stopped after maxTurns=${maxTurns} without recoverable progress. Narrow the task or raise maxTurns.`
+          content: stoppedEarly
+            ? `Sub-agent stopped (${stopOutcome?.label ?? "stopped"}) before producing a recoverable final answer: ${stopMessage ?? "No final answer was produced."}`
             : "Sub-agent completed but produced no final answer.",
           isError: true,
+          ...(stoppedEarly ? { partial: true } : {}),
         };
       }
 
-      const prefix = hitMaxTurns
-        ? `[Partial: maxTurns=${maxTurns}] `
-        : extracted.partial
-          ? "[Partial] "
-          : "";
-
-      const isolationNote = isolatedWorktree
-        ? subagentWorktreeHint(isolatedWorktree.worktreePath, isolatedWorktree.worktreeBranch)
-        : worktreeNote
-          ? `\n\n${worktreeNote}`
-          : "";
+      if (stoppedEarly) {
+        return {
+          content: `[Partial: stopped early] ${extracted.text}${isolationNote}\n\nSub-agent stopped (${stopOutcome?.label ?? "stopped"}): ${stopMessage ?? "No final answer was produced."}`,
+          isError: true,
+          partial: true,
+        };
+      }
+      const prefix = extracted.partial ? "[Partial] " : "";
       return { content: prefix + extracted.text + isolationNote, partial: partial || undefined };
       })().finally(async () => {
         if (timeoutId !== undefined) clearTimeout(timeoutId);

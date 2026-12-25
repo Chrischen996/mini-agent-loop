@@ -103,7 +103,7 @@ export type MultiAgentSetupState = {
  * User picks a profile name (from saved profiles) for each role, or skips.
  */
 export type RoleSetupState = {
-  /** The three built-in roles, in order */
+  /** The three workflow roles, in order */
   roles: Array<"researcher" | "coder" | "reviewer">;
   /** Which role we are currently assigning (index into roles[]) */
   currentRoleIndex: number;

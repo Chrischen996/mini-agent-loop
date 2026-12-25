@@ -17,9 +17,16 @@ import type { TurnContext } from "../loop.ts";
 
 export type SkillHookContext = TurnContext;
 
+export type SkillHookStop = {
+  /** Stop the current run after this turn. */
+  stop: true;
+  /** Optional human-readable explanation saved with the stopped run. */
+  reason?: string;
+};
+
 export type SkillHooks = {
   beforeTurn?: (ctx: SkillHookContext) => void | Promise<void>;
-  afterTurn?: (ctx: SkillHookContext) => void | Promise<void>;
+  afterTurn?: (ctx: SkillHookContext) => void | SkillHookStop | Promise<void | SkillHookStop>;
 };
 
 export type Skill = {

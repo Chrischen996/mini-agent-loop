@@ -210,7 +210,7 @@ export function reduceLoopEvent(
           // Do NOT clear streamRetryCommittedText here: in a pure-text turn
           // this assistant event seals the retried stream, and the seal
           // dedup needs the frozen-prefix baseline set by attempt_reset.
-          // USER_MESSAGE / error / run_stopped / max_turns clear it.
+          // USER_MESSAGE / error / run_stopped clear it.
           status: hasTools ? "Running tool…" : "Finalizing response…",
           // Track the frozen streaming prefix of the just-finalized message
           // so the document-layout frame can drop those rows when the
@@ -303,12 +303,9 @@ export function reduceLoopEvent(
             : `Request failed, retrying (${event.attempt}/${event.maxRetries})…`,
         };
 
-      case "run_stopped":
-      case "max_turns": {
-        const details = event.type === "max_turns"
-          ? "Run stopped by its safety cap."
-          : event.details ?? event.message ?? `Run stopped: ${event.stopReason}.`;
-        const usage = event.type === "run_stopped" ? event.budgetUsage : undefined;
+      case "run_stopped": {
+        const details = event.details ?? event.message ?? `Run stopped: ${event.stopReason}.`;
+        const usage = event.budgetUsage;
         const consumption = usage
           ? `\nUsed: ${usage.tokensUsed} tokens · ${usage.toolCallsUsed} tool calls · ${usage.writeCallsUsed} writes · ${Math.ceil(usage.elapsedMs / 1000)}s.`
           : "";
@@ -374,9 +371,9 @@ export function reduceLoopEvent(
         return {
           ...state,
           status: event.executed
-            ? `Auto subagent started (${event.profile}, score=${event.score})`
+            ? `Auto subagent started (${event.taskName}, score=${event.score})`
             : event.shouldDelegate
-              ? `Subagent delegation suggested (${event.profile}, score=${event.score})`
+              ? `Subagent delegation suggested (${event.taskName}, score=${event.score})`
               : `No auto delegation (score=${event.score})`,
         };
 
@@ -384,7 +381,7 @@ export function reduceLoopEvent(
         return {
           ...state,
           status: event.active
-            ? `Orchestration: ${event.profile} (exploration ${event.directExplorationUsed}/${event.maxDirectExploration})`
+            ? `Orchestration: ${event.taskName} (exploration ${event.directExplorationUsed}/${event.maxDirectExploration})`
             : "Orchestration disabled",
         };
 

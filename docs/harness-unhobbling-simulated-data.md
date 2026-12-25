@@ -2,9 +2,14 @@
 
 Date: 2026-12-11
 
-This is a simulation of the proposed repair, not a live model benchmark. The delegation decision columns were computed by running `decideAutoSubagent` from `src/subagent/auto.ts` on 2026-12-11. The "after repair" decision column applies the Phase 2 rule from `docs/harness-unhobbling-development.md`: automatic delegation only when there is an explicit delegation signal, a complex or parallel signal, or a deep multi-file scope.
+This is a simulation of the proposed repair, not a live model benchmark. The delegation decision columns were computed by running `decideAutoSubagent` from `src/subagent/auto.ts` on 2026-12-11. The "after repair" decision column applies the historical Phase 2 gate from `docs/harness-unhobbling-development.md` to the opted-in legacy preflight: delegation only when there is an explicit delegation signal, a complex or parallel signal, or a deep multi-file scope.
 
 Rows marked simulated are planning estimates. They are not measured task runs.
+
+The legacy preflight is now explicit opt-in: the current runtime default is
+model-driven delegation. This file retains the 2026-12-11 scoring snapshot for
+historical comparison and no longer lists inferred specialist profiles, because
+current children use the model-chosen `task_name` and `message`.
 
 ## Measured baseline
 
@@ -19,28 +24,28 @@ These values come from repository measurements or direct code execution.
 | `batch_search`, 8 queries, before | 255 ms | `docs/tool-latency-notes.md` |
 | `batch_search`, 8 queries, after | 60 ms | `docs/tool-latency-notes.md` |
 | Search improvement | 76% | `docs/tool-latency-notes.md` |
-| Auto-delegation default | enabled | `loadAutoSubagentOptionsFromEnv` |
-| Delegation threshold | 2 | `DEFAULT_MIN_SCORE` |
+| Auto-delegation default | disabled (explicit opt-in) | `loadAutoSubagentOptionsFromEnv` |
+| Delegation threshold when opted in | 2 | `DEFAULT_MIN_SCORE` |
 | Direct exploration cap | 3 | `DEFAULT_MAX_DIRECT_EXPLORATION` |
 
 ## Delegation sample
 
-`Current` is the real scorer. `After` is the proposed gate. Profile stays as the current scorer inferred it.
+`Current` is the historical scorer. `After` is the proposed gate.
 
-| ID | Task | Score | Current delegate | After delegate | Profile |
-| --- | --- | ---: | --- | --- | --- |
-| S1 | 修一下 README 里的错别字 | 0 | no | no | researcher |
-| S2 | Read `src/loop.ts` and explain the stop condition | 2 | yes | no | researcher |
-| S3 | 修改 `src/loop/prompt.ts` 的委托规则 | 6 | yes | no | researcher |
-| S4 | 先分析权限模型，然后修改 `src/permissions.ts`，最后补测试 | 7 | yes | no | researcher |
-| S5 | review the subagent auto delegation and summarize risks | 5 | yes | no | reviewer |
-| S6 | 并行检查多个测试文件为什么失败 | 5 | yes | yes | researcher |
-| S7 | Use a subagent to inspect `src/goal/steering.ts` | 4 | yes | yes | researcher |
-| S8 | What does plan mode do? | 0 | no | no | researcher |
-| S9 | 实现 `batch_search` 的单遍扫描并更新 `docs/tool-latency-notes.md` | 6 | yes | yes | researcher |
-| S10 | 对比 CLI 和 TUI 的 run policy，然后给出修改建议 | 4 | yes | no | researcher |
-| S11 | fix the typo | 3 | yes | no | researcher |
-| S12 | 在两个工具文件里同时减少重复读取 | 5 | yes | yes | researcher |
+| ID | Task | Score | Current delegate | After delegate |
+| --- | --- | ---: | --- | --- |
+| S1 | 修一下 README 里的错别字 | 0 | no | no |
+| S2 | Read `src/loop.ts` and explain the stop condition | 2 | yes | no |
+| S3 | 修改 `src/loop/prompt.ts` 的委托规则 | 6 | yes | no |
+| S4 | 先分析权限模型，然后修改 `src/permissions.ts`，最后补测试 | 7 | yes | no |
+| S5 | review the subagent auto delegation and summarize risks | 5 | yes | no |
+| S6 | 并行检查多个测试文件为什么失败 | 5 | yes | yes |
+| S7 | Use a subagent to inspect `src/goal/steering.ts` | 4 | yes | yes |
+| S8 | What does plan mode do? | 0 | no | no |
+| S9 | 实现 `batch_search` 的单遍扫描并更新 `docs/tool-latency-notes.md` | 6 | yes | yes |
+| S10 | 对比 CLI 和 TUI 的 run policy，然后给出修改建议 | 4 | yes | no |
+| S11 | fix the typo | 3 | yes | no |
+| S12 | 在两个工具文件里同时减少重复读取 | 5 | yes | yes |
 
 Current result: 10 of 12 delegated. Proposed result: 4 of 12 delegated. The six removed delegations are explanation or ordinary edit prompts. S6, S7, S9, and S12 stay delegated because they are parallel, explicit, or deep multi-file work.
 
@@ -82,4 +87,8 @@ The assumption fails if a real run shows that S4 or S10 needed the preflight sub
 
 ## How to replace this simulation
 
-For each task, run the same prompt once with the current default and once with `MINI_AGENT_AUTO_SUBAGENT=0`, then replace the simulated rows with measured rounds, tool calls, subagent launches, token usage, and pass or fail. Keep this file's measured baseline table. Replace the simulated tables instead of mixing measured and estimated rows.
+For each task, run the same prompt once with the current model-driven default
+and once with the explicit legacy preflight (`MINI_AGENT_AUTO_SUBAGENT=1`), then
+replace the simulated rows with measured rounds, tool calls, subagent launches,
+token usage, and pass or fail. Keep this file's measured baseline table.
+Replace the simulated tables instead of mixing measured and estimated rows.

@@ -53,7 +53,7 @@ function messageRows(message: ChatMessage, width: number, focused: boolean): str
     return ["", ...rowsFor(lines.map((line) => `${line.prefix ?? ""}${line.text}`).join("\n"), width)];
   }
   if (message.kind === "error") return ["", ...rowsFor(`✗ ${message.text}`, width)];
-  if (message.kind === "subagent_call") return ["", ...rowsFor(`⎿ ${message.profile ?? "subagent"} ${message.status}`, width)];
+  if (message.kind === "subagent_call") return ["", ...rowsFor(`⎿ ${message.taskName ?? message.agentPath ?? "subagent"} ${message.status}`, width)];
   return [];
 }
 

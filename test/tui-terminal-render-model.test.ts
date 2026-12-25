@@ -648,7 +648,7 @@ describe("standalone terminal render model", () => {
         type: "subagent_start",
         id: "agent-1",
         task: "Inspect the workspace",
-        profile: "researcher",
+        taskName: "researcher",
         depth: 1,
         runtime: {
           model: "test-model",
@@ -720,8 +720,8 @@ describe("standalone terminal render model", () => {
   });
 
   it("recognizes only serialized subagent calls as assistant protocol noise", () => {
-    assert.equal(isSubagentProtocolText("subagent(task=Inspect files, profile=researcher)"), true);
-    assert.equal(isSubagentProtocolText("functions.subagent(task=Inspect files, profile=researcher)"), true);
+    assert.equal(isSubagentProtocolText("subagent(task_name=researcher, message=Inspect files)"), true);
+    assert.equal(isSubagentProtocolText("functions.subagent(task_name=researcher, message=Inspect files)"), true);
     assert.equal(isSubagentProtocolText("Please explain subagent(task=Inspect files)"), false);
     assert.equal(isSubagentProtocolText("The task is complete."), false);
   });
@@ -731,7 +731,7 @@ describe("standalone terminal render model", () => {
       kind: "subagent_call" as const,
       id: "agent-2",
       task: "Review changes",
-      profile: "reviewer",
+      taskName: "reviewer",
       depth: 1,
       status: "done" as const,
       totalTokens: 3200,
@@ -763,7 +763,7 @@ describe("standalone terminal render model", () => {
       kind: "subagent_call" as const,
       id: "agent-failed",
       task: "Audit the external repository loading and spinner presentation",
-      profile: "researcher",
+      agentPath: "/root/auditor",
       depth: 1,
       status: "error" as const,
       innerEvents: [],
@@ -774,6 +774,7 @@ describe("standalone terminal render model", () => {
       result: "No final assistant summary was produced. Recovered recent tool output: command failed",
     };
     const rows = subagentRenderLines(message, "failed");
+    assert.match(rows[0]?.text ?? "", /^\/root\/auditor /);
     assert.equal(rows[0]?.tone, undefined);
     assert.equal(rows[0]?.prefixTone, "error");
     assert.equal(rows[1]?.tone, "error");
@@ -786,7 +787,7 @@ describe("standalone terminal render model", () => {
       kind: "subagent_call" as const,
       id: "agent-active",
       task: "Inspect files",
-      profile: "researcher",
+      taskName: "researcher",
       depth: 1,
       status: "running" as const,
       innerEvents: [
@@ -809,7 +810,7 @@ describe("standalone terminal render model", () => {
       type: "LOOP_EVENT",
       event: {
         type: "tool_start",
-        call: { id: "parent-call", name: "subagent", arguments: { task: "internal scaffold", profile: "researcher" } },
+        call: { id: "parent-call", name: "subagent", arguments: { task_name: "researcher", message: "internal scaffold" } },
       },
     });
     state = tuiReducer(state, {
@@ -818,7 +819,7 @@ describe("standalone terminal render model", () => {
         type: "subagent_start",
         id: "child-call",
         task: "You are the researcher subagent.\n\nUser request:\nCheck the upgrade list",
-        profile: "researcher",
+        taskName: "researcher",
         depth: 1,
         runtime: {
           model: "test-model",
@@ -831,7 +832,7 @@ describe("standalone terminal render model", () => {
     });
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
-      event: { type: "assistant", message: { role: "assistant", content: "subagent(task=internal scaffold, profile=researcher)" } },
+      event: { type: "assistant", message: { role: "assistant", content: "subagent(task_name=researcher, message=internal scaffold)" } },
     });
     const lines = buildTerminalRenderLines(state);
     assert.equal(lines.some((line) => line.text.includes("internal scaffold")), false);

@@ -126,7 +126,12 @@ describe("orchestration primitives", () => {
   });
 
   it("runs bounded planner, worker, reviewer, and rework handoffs", async () => {
-    const calls: string[] = [];
+    const calls: Array<{
+      taskName: string;
+      agentType?: string;
+      message: string;
+      sharedContext: string;
+    }> = [];
     let reviewerContext = "";
     const state = await runPlannerWorkerReviewer({
       goal: "implement feature",
@@ -138,17 +143,31 @@ describe("orchestration primitives", () => {
         validation: ["typecheck: PASS"],
         evidence: ["diff: feature"],
       }),
-      invoke: async ({ profile, sharedContext }) => {
-        calls.push(profile);
-        if (profile === "researcher") return "step one\nstep two";
-        if (profile === "coder") return "changed files";
+      invoke: async ({ taskName, agentType, message, sharedContext }) => {
+        calls.push({ taskName, ...(agentType ? { agentType } : {}), message, sharedContext });
+        if (taskName === "planner") return "step one\nstep two";
+        if (taskName === "worker") return "changed files";
         reviewerContext = sharedContext;
-        return calls.filter((item) => item === "reviewer").length === 1 ? "REWORK: add tests" : "PASS: tests pass";
+        return calls.filter((item) => item.taskName === "reviewer").length === 1
+          ? "REWORK: add tests"
+          : "PASS: tests pass";
       },
     });
     assert.equal(state.stage, "completed");
     assert.equal(state.reworkCount, 1);
-    assert.deepEqual(calls, ["researcher", "coder", "reviewer", "coder", "reviewer"]);
+    assert.deepEqual(
+      calls.map((call) => call.taskName),
+      ["planner", "worker", "reviewer", "worker", "reviewer"],
+    );
+    assert.deepEqual(
+      calls.map((call) => call.agentType),
+      ["researcher", "coder", "reviewer", "coder", "reviewer"],
+    );
+    assert.match(calls[0]?.message ?? "", /Create a concise implementation plan/);
+    assert.match(calls[1]?.message ?? "", /implement feature/);
+    assert.match(calls[2]?.message ?? "", /Review the worker result/);
+    assert.equal(state.workOrder.workerTaskName, "worker");
+    assert.equal(state.workOrder.reviewerTaskName, "reviewer");
     assert.deepEqual(state.workerReport?.changedFiles, ["src/feature.ts"]);
     assert.deepEqual(state.workerReport?.validation, ["typecheck: PASS"]);
     assert.deepEqual(state.reviewReport?.evidence, ["diff: feature"]);
@@ -157,8 +176,8 @@ describe("orchestration primitives", () => {
       goal: "goal",
       plan: [],
       acceptanceCriteria: [],
-      workerProfile: "coder",
-      reviewerProfile: "reviewer",
+      workerTaskName: "implementer",
+      reviewerTaskName: "auditor",
       workspace: "/workspace",
       constraints: [],
     }).goal, "goal");
@@ -169,7 +188,7 @@ describe("orchestration primitives", () => {
       goal: "implement feature",
       workspace: "/workspace",
       acceptanceCriteria: ["tests pass"],
-      invoke: async ({ profile }) => profile === "reviewer" ? "The review is inconclusive." : "done",
+      invoke: async ({ taskName }) => taskName === "reviewer" ? "The review is inconclusive." : "done",
     });
     assert.equal(state.stage, "blocked");
     assert.equal(state.reviewReport?.decision, "blocked");

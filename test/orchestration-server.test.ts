@@ -6,7 +6,6 @@ import { describe, it } from "node:test";
 import request from "supertest";
 import { makeLlmConfig } from "../src/llm/index.ts";
 import { createAgentServer } from "../src/server.ts";
-import { researcherProfile } from "../src/subagent/index.ts";
 
 const llm = makeLlmConfig({ apiKey: "test", baseUrl: "http://localhost/v1", model: "faux" });
 /** Server jobs may still flush their session store while the test cleans up. */
@@ -159,7 +158,7 @@ describe("orchestration server APIs", () => {
     }
   });
 
-  it("runs the planner-worker-reviewer job kind through real subagent profiles", async () => {
+  it("runs the planner-worker-reviewer job kind through dynamically spawned subagents", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "orchestration-workflow-"));
     try {
       const app = createAgentServer({
@@ -184,7 +183,11 @@ describe("orchestration server APIs", () => {
       });
       assert.equal(started.status, 202);
       const jobId = (started.body as { job: { id: string } }).job.id;
-      let job: { status: string; workOrder?: unknown; reviewReport?: { decision: string } } | undefined;
+      let job: {
+        status: string;
+        workOrder?: { workerTaskName: string; reviewerTaskName: string };
+        reviewReport?: { decision: string };
+      } | undefined;
       // Evidence collection runs a real typecheck. Under the full suite it can
       // exceed the focused-test duration under suite contention. Keep the wait
       // below node:test's 120-second default while allowing a full typecheck.
@@ -197,6 +200,8 @@ describe("orchestration server APIs", () => {
       }
       assert.equal(job?.status, "completed", `planner job did not complete: ${JSON.stringify(job)}`);
       assert.ok(job?.workOrder);
+      assert.equal(job?.workOrder?.workerTaskName, "worker");
+      assert.equal(job?.workOrder?.reviewerTaskName, "reviewer");
       assert.equal(job?.reviewReport?.decision, "pass");
     } finally {
       await rm(dataDir, { recursive: true, force: true });
@@ -214,7 +219,7 @@ describe("orchestration server APIs", () => {
         llm,
         dataDir,
         permissionMode: "bypass",
-        subagentProfiles: [researcherProfile],
+        subagentEnabled: true,
         autoSubagent: { enabled: false },
         tools: [],
         chat: async (_config, messages) => {
@@ -234,7 +239,7 @@ describe("orchestration server APIs", () => {
             toolCalls: [{
               id: "subagent-call-1",
               name: "subagent",
-              arguments: { task: "child task", profile: "researcher" },
+              arguments: { task_name: "child_task", message: "child task" },
             }],
           };
         },

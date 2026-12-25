@@ -185,7 +185,7 @@ short catalog description.
 - [Architecture](docs/architecture.md) — runtime flow, module map, and HTTP routes.
 - [Security model](docs/security-model.md) — permission modes, sandboxing, and network access.
 - [Web run policy](docs/web-run-policy.md) — budgets, checkpoints, and continue behavior.
-- [Build an agent](docs/build-agent-guide.md) — customize tools, profiles, and delegation.
+- [Build an agent](docs/build-agent-guide.md) — customize tools, dynamic subagents, and delegation.
 - [Project analysis](docs/project-analysis.md) — codebase structure and engineering notes.
 
 **In this README:** [Recent Updates](#recent-updates) · [Quick Start](#quick-start) ·
@@ -257,7 +257,6 @@ settings are optional; a live run needs a credential for the selected provider.
 | `MINI_AGENT_WEB_MAX_COMPACTIONS` | no | `8` |
 | `MINI_AGENT_WEB_SAME_ACTION_LIMIT` | no | `3` repetitions |
 | `MINI_AGENT_WEB_NO_PROGRESS_LIMIT` | no | `6` turns |
-| `MINI_AGENT_WEB_EMERGENCY_ITERATION_CAP` | no | `2000` (safety fallback) |
 | `MINI_AGENT_TUI_TOKEN_BUDGET` | no | unlimited per TUI run |
 | `MINI_AGENT_TUI_TOOL_CALL_BUDGET` | no | unlimited per TUI run |
 | `MINI_AGENT_TUI_WRITE_CALL_BUDGET` | no | unlimited per TUI run |
@@ -265,7 +264,6 @@ settings are optional; a live run needs a credential for the selected provider.
 | `MINI_AGENT_TUI_MAX_COMPACTIONS` | no | `8` |
 | `MINI_AGENT_TUI_SAME_ACTION_LIMIT` | no | `3` repetitions |
 | `MINI_AGENT_TUI_NO_PROGRESS_LIMIT` | no | `6` turns |
-| `MINI_AGENT_TUI_EMERGENCY_ITERATION_CAP` | no | `2000` (safety fallback) |
 | `MINI_AGENT_TUI_LAYOUT` | no | `document`; also `inline` or `alternate` |
 | `MINI_AGENT_EXIT_CLEANUP_TIMEOUT_MS` | no | `3000`; force-exit cap for TUI teardown (`0` disables) |
 | `MINI_AGENT_TUI_LOG_CAPTURE` | no | enabled; set `0` to let `console.error`/`console.warn` reach the real stderr instead of in-app notices |
@@ -278,12 +276,11 @@ settings are optional; a live run needs a credential for the selected provider.
 | `MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` | no | unlimited; applies across overlapping batches |
 | `MINI_AGENT_GOAL_WORKER_LIMIT` | no | unlimited; maximum detached persistent-goal workers (`0` disables the cap) |
 | `MINI_AGENT_GLOBAL_SUBAGENT_CALL_BUDGET` | no | unlimited; shared by parent and nested subagents |
-| `MINI_AGENT_AUTO_SUBAGENT` | no | enabled by default; set `0`/`false`/`off` to disable |
-| `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE` | no | `2` |
-| `MINI_AGENT_AUTO_SUBAGENT_PROFILE` | no | auto (`researcher`/`coder`/`reviewer`) |
-| `MINI_AGENT_AUTO_SUBAGENT_MODEL` | no | parent model |
-| `MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS` | no | profile/default |
-| `MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES` | no | disabled; automatic preflight stays read-only |
+| `MINI_AGENT_AUTO_SUBAGENT` | no | disabled (model-driven); set `1`/`true`/`yes`/`on` to opt into the legacy deterministic preflight |
+| `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE` | no | `2` when the legacy preflight is opted in |
+| `MINI_AGENT_AUTO_SUBAGENT_MODEL` | no | parent model when the legacy preflight is opted in |
+| `MINI_AGENT_COORDINATOR_MODE` | no | enabled when the legacy, opted-in preflight delegates; set `0`/`false`/`off` to disable coordinator guidance |
+| `MINI_AGENT_MAX_DIRECT_EXPLORATION` | no | `3` direct exploration calls when legacy coord mode is active (`0` forces delegation) |
 | `MINI_AGENT_SUBAGENT_AWAIT_BUDGET_MS` | no | `600000`; foreground sub-agents continue in background after this wait budget (`0` disables auto-backgrounding) |
 | `MINI_AGENT_GOALS` | no | enabled; set `0`/`false`/`no`/`off` to disable the persistent thread goal (`get_goal` / `create_goal` / `update_goal` tools) |
 | `MINI_AGENT_GOAL_MAX_TOKEN_BUDGET` | no | unlimited ceiling for goal token budgets |
@@ -362,10 +359,9 @@ instructions to the model.
 
 Web tasks use `AgentRunPolicy` by default. Token and time budgets, tool and write
 call budgets, context compactions, and stalled-action detection determine when
-execution pauses. The default `emergencyIterationCap: 2000` is a final safety
-fallback, rather than the normal task budget. Token, time, tool and write budgets
-are unlimited until configured; compactions default to 8, repeated actions to 3
-repetitions, and turns without progress to 6.
+execution pauses; there is no turn-count fallback. Token, time, tool and write
+budgets are unlimited until configured; compactions default to 8, repeated
+actions to 3 repetitions, and turns without progress to 6.
 
 Set `AgentServerOptions.runPolicy` or `MINI_AGENT_WEB_*` environment variables
 to configure limits. Programmatic fields override environment values, which
@@ -373,11 +369,12 @@ override defaults. Values must be positive safe integers; invalid settings fail
 initialization. Budgets are checked at safe turn boundaries, so an in-flight
 request or tool batch can exceed a limit before pausing.
 
-A policy pause saves complete partial history and usage, then emits one
-`run_stopped` event with `budget_exhausted`, `safety_cap_reached`,
-`context_exhausted`, or `stalled`. API clients receive the pause details and
-budget consumption. Refreshing or restarting preserves `runState`, including
-allocation usage and cumulative session usage.
+A pause from a policy limit or an `afterTurn` hook saves complete partial
+history and usage, then emits one `run_stopped` event with
+`budget_exhausted`, `context_exhausted`, `stalled`, or `hook_stopped`. API
+clients receive the pause details and budget consumption. Refreshing or
+restarting preserves `runState`, including allocation usage and cumulative
+session usage.
 
 The Continue request allocates a new default budget from the saved checkpoint.
 `POST /api/sessions/:id/continue` also accepts new limits such as
@@ -386,27 +383,29 @@ The Continue request allocates a new default budget from the saved checkpoint.
 excluded from execution time. Exhausted remaining budgets pause immediately.
 
 The core loop runs until the assistant completes, the caller cancels, or a run
-policy emits a stop event. There is no default 80-turn stop. CLI runs detect
+policy emits a stop event. There is no fixed turn-count stop. CLI runs detect
 repeated actions and sustained no-progress from tool events; the TUI and server
-also apply their configured budgets and emergency safety caps. Explicit `maxTurns`
-or `MINI_AGENT_MAX_TURNS` remains available as a compatibility safety cap.
+also apply their configured token, tool, write, deadline, compaction, and stall
+policies. Runs exit on a final answer, no pending tools/input, a stop hook,
+cancellation/interruption, an error, or budget exhaustion.
 See [Web policy and API events](docs/web-run-policy.md) for Web configuration,
 checkpoint fields and request examples.
 
-### Automatic subagent preflight
+### Legacy automatic subagent preflight (opt-in)
 
-CLI, TUI, and the HTTP server now enable a deterministic code-level preflight by
-default. The loop scores the first user request with explainable signals
-(multi-step language, code/workspace context, write/review intent, deep scope,
-web research, and explicit “delegate/subagent” wording). When the score reaches
+Subagent delegation is model-driven by default: the parent calls `subagent` or
+`subagent_batch` itself with a model-chosen `task_name` and `message`. No
+host-side preflight runs when `MINI_AGENT_AUTO_SUBAGENT` is unset.
+
+Set `MINI_AGENT_AUTO_SUBAGENT=1` (`true`, `yes`, or `on`) to opt into the legacy
+deterministic code-level preflight. In that mode, the loop scores the first
+user request with explainable signals (multi-step language, code/workspace
+context, write/review intent, deep scope, web research, and explicit
+“delegate/subagent” wording). When the score reaches
 `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE` (default `2`), it runs **one** subagent
-before the parent model call and injects the result into parent context.
-
-Profile selection is automatic unless you override it:
-
-- write/implement/refactor → `researcher` by default; `coder` requires `MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES=1`
-- pure review/audit → `reviewer`
-- otherwise → `researcher`
+before the parent model call and injects the result into parent context. The
+legacy preflight uses a generic `preflight` child identity rather than choosing
+a pre-defined specialist role.
 
 Simple single-step prompts (for example “读一下 package.json”) are intentionally
 not delegated. When a request is delegated, the parent also enters **coordinator
@@ -414,7 +413,7 @@ mode**: it gets a stronger orchestrator prompt and may only make a small number
 of direct exploration tool calls (`read`/`grep`/`find`/`ls`/`codebase_*`) before
 further deep work must go through `subagent` / `subagent_batch`. The preflight
 uses a focused child task (not the raw user prompt blob) and returns recoverable
-partial progress when `maxTurns` is hit or no clean final summary is produced,
+partial progress when a budget/policy stop is hit or no clean final summary is produced,
 instead of hard-failing the whole delegation. The preflight option is not
 propagated into nested subagents, so it does not recurse.
 
@@ -424,21 +423,17 @@ Each child receives its parent's result, waves run sequentially, and the DAG
 is truncated by `maxTotalChildren`. `growthFactor` is limited to 2–10,
 `maxWaves` to 1–5, and `maxTotalChildren` to 1–10; invalid requests are
 rejected without launching a subagent. This is opt-in and separate from the
-one-shot automatic preflight. Use token/call/concurrency budgets and
+legacy opt-in preflight. Use token/call/concurrency budgets and
 `isolation: "worktree"` for write-capable growth work.
 
-The built-in `researcher` and `reviewer` profiles are read-only and cannot use
-workspace writes, process execution, network access, or external MCP data.
-
-`web-researcher` is a separate profile for questions that need the web. It is
-granted `web_search`, `fetch_content`, `get_search_content`, `source_check`
-plus the read-only workspace tools, and nothing else. It is deliberately *not*
-marked `readOnly`, because the subagent read-only gate also blocks network
-access and would strip the web tools it exists to use; the tool allowlist is
-the boundary instead.
+Child agents are spawned dynamically by the parent model with `task_name` and
+`message`, following Codex CLI semantics: children inherit the parent's tools
+and configuration by default, with no fixed specialist profiles. Host-side
+orchestrations such as search and SpecDev apply their own explicit tool and
+permission boundaries when launching children.
 
 Set `MINI_AGENT_SEARCH_ORCHESTRATION=1` to add the `search_orchestrate` tool.
-It searches the web, asks a `web-researcher` planner to split the question into
+It searches the web, asks a read-only child agent to split the question into
 a dependency-ordered task list, runs those tasks as subagents, then synthesizes
 one answer. Each task may pin its own model — any catalog id or a model from a
 provider saved through the model-provider API — so different subagents can run on
@@ -464,28 +459,30 @@ waves inherit savings from earlier ones. Provider rate-limit failures (429 /
 "rate limit") surface as `rate_limit` subagent errors instead of generic
 `api` errors.
 
-When the inner loop stops at a bounded stop (safety cap or run budget), the
+When the inner loop stops through a hook, cancellation, error, or run budget, the
 subagent recovers its partial tool progress and returns it to the parent with a
 `[Partial]` marker instead of discarding the work.
 
 #### Per-role model bindings
 
-![Subagent model isolation and resolution order](docs/images/subagent-model-isolation.svg)
+![Dynamic subagents and optional model bindings](docs/images/subagent-model-isolation.svg)
 
-A conversation can pin a different model for each subagent role. In the TUI,
-`/model-role <role> <profile>` binds a saved model profile to a role such as
-`researcher` or `coder` for this session only; `/model-role <role> clear` removes
-the binding. The effective model is resolved in this order: explicit `model`
-argument → conversation role binding → profile model → global role config →
-parent model. Bindings and full model connections are saved in session
+A conversation can pin a different model for each optional `agent_type`
+configuration layer. In the TUI, `/model-role <agent_type> <profile>` binds a
+saved model profile to a layer such as `explorer` or `worker` for this session
+only; `/model-role <agent_type> clear` removes the binding. `agent_type` selects
+host configuration and does not define a fixed subagent role. The effective
+model is resolved in this order: explicit `model` argument → conversation
+`agent_type` binding → global `agent_type` config → parent model. Bindings and
+full model connections are saved in session
 snapshots, so they survive resume; an unavailable model falls back to the
 current one with a notice instead of breaking the session.
 
-Set `MINI_AGENT_AUTO_SUBAGENT=0` to skip preflight and leave delegation to the
-model:
+Leave `MINI_AGENT_AUTO_SUBAGENT` unset (or set it to `0`) to keep delegation
+model-driven. To opt into the legacy preflight:
 
 ```bash
-export MINI_AGENT_AUTO_SUBAGENT=0
+export MINI_AGENT_AUTO_SUBAGENT=1
 ```
 
 ### Providers and models
@@ -1058,6 +1055,50 @@ shell filesystem confinement or reliable network isolation. Permission checks
 remain in effect; use local execution only for trusted commands. Native Windows
 ACL sandboxing and interactive PTY sessions are not implemented by this change.
 
+### Web search
+
+The default tool set includes `web_search`, `fetch_content`,
+`get_search_content`, and `source_check` (disable with `webAccess: false`).
+`web_search` and `source_check` share one provider router:
+
+- `auto` (default) tries connected MCP search tools through the normal MCP
+  authorization gate, then delegates to `pi-web-access` auto routing.
+- A concrete built-in provider (`openai`, `brave`, `tavily`, `exa`, `gemini`,
+  `searxng`, and others), an array of built-in provider names, or `all` is
+  forwarded unchanged to `pi-web-access`.
+- `mcp` explicitly uses the connected MCP search tool and is denied in `plan`
+  mode.
+- `duckduckgo` explicitly probes public SearXNG instances. Public SearXNG is
+  never probed for automatic searches, so it does not add startup latency to
+  the default path.
+
+Persisted search settings live in `~/.mini-agent/search.json` (override with
+`MINI_AGENT_SEARCH_CONFIG`):
+
+```json
+{
+  "version": 1,
+  "provider": "tavily",
+  "apiKey": "..."
+}
+```
+
+Use `"provider": "searxng"` with `"baseUrl": "https://search.example.com"` for
+a self-hosted SearXNG. A single `apiKey` applies to the configured keyed
+provider; provider arrays and `auto` should use environment variables or
+`pi-web-access`'s `~/.pi/web-search.json` for multi-provider credentials. The
+underlying `pi-web-access` environment variables (`OPENAI_API_KEY`,
+`BRAVE_API_KEY`, `TAVILY_API_KEY`, `EXA_API_KEY`, `GEMINI_API_KEY`,
+`SEARXNG_BASE_URL`, etc.) are also honored.
+
+`fetch_content` extracts readable or raw pages, GitHub repositories, PDFs,
+images, YouTube and local videos; remote fetches use `pi-web-access`'s SSRF
+protection. Local paths remain confined to the workspace.
+`get_search_content` reads the in-memory result cache by `responseId` and
+supports `offset`/`limit` or `findText`. Web tools are allowed in both `plan`
+and `bypass`; `domainFilter` is per-call and advisory, and deployments handling
+untrusted prompts should enforce egress at the network layer.
+
 ### MCP tools
 
 The agent can load tools from explicitly configured MCP servers over `stdio`
@@ -1277,8 +1318,7 @@ context compaction, repeated-action detection, and no-progress detection can
 pause a run while preserving its partial history. The task summary reports the
 pause reason and usage; `/continue` resumes the saved task with a fresh policy
 allocation without adding a synthetic user message. Set the `MINI_AGENT_TUI_*`
-variables to configure the defaults. `MINI_AGENT_MAX_TURNS` or an explicit
-`maxTurns` opts a caller into the legacy hard-stop path for compatibility.
+variables to configure the defaults.
 TUI supports plan workflow slash commands: `/plan`, `/plan-show`, `/plan-approve`,
 `/plan-reject`, `/plan-run`, `/plan-retry`, `/plan-history`, `/plan-archive`.
 `/specdev [<requirement>]` extends the same saved-plan store with a requirement
@@ -1377,7 +1417,7 @@ text after `/specdev` is treated as the requirement. The old `/spec`,
    for the Base URL, API key and thinking level, binds the result to the `coder`
    role without switching the planning model, and resumes the same run. Direct
    mode uses the current session model for the coder phase and a read-only direct
-   reviewer phase without calling the `subagent` tool. Subagent mode refuses to
+   reviewer phase without calling `subagent`. Subagent mode refuses to
    execute without a coder model and never falls back to the planning model. The
    previous permission mode is restored in a `finally`, on success, failure and
    cancellation alike. With default `maxRounds = 2`, a failing round retries with
@@ -1463,12 +1503,12 @@ mini-agent-loop/
 1. Validate tool args before execute
 2. Tool failure is a **message** (`isError`), not a loop crash
 3. Every tool call gets a tool result before the next LLM call
-4. Loop stops when assistant has zero tool calls
-5. Runs finish on the assistant's terminal response, cancellation, or a policy stop event
+4. A turn ends on a final assistant answer, no pending tools/input, or a lifecycle hook stop
+5. Runs finish on a terminal response, cancellation/interruption, hook stop, error, or a policy/budget stop
 
-`maxTurns` and `MINI_AGENT_MAX_TURNS` are optional compatibility safety caps.
 Policy stops emit `run_stopped` with the stop reason and preserve partial
-history; normal completion is driven by the assistant returning no tool calls.
+history; normal completion is emitted only after `afterTurn` hooks finish
+without stopping and pending input is absent.
 
 ### Deployment notes
 

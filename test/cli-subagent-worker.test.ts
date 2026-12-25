@@ -12,6 +12,11 @@ import {
 import type { CliSubagentWorkerOptions, CliSubagentWorkerRuntimeOptions } from "../src/cli/subagent-worker.ts";
 import type { SubagentTaskRecord } from "../src/subagent/task-registry.ts";
 import { launchDetachedSubagentBatchWorker } from "../src/subagent/worker-host.ts";
+import {
+  restoreSubagentParentRuntime,
+  withSubagentParentRuntime,
+  withWorkerRecordAgentPath,
+} from "../src/subagent/runtime-context.ts";
 
 function workerOptionsEnv(value: unknown): NodeJS.ProcessEnv {
   return { [SUBAGENT_WORKER_OPTIONS_ENV]: JSON.stringify(value) };
@@ -168,5 +173,85 @@ describe("CLI detached sub-agent worker helpers", () => {
     assert.match(prompt, /\[Output truncated\]/);
     assert.match(prompt, /&lt;unsafe &amp; text&gt;/);
     assert.doesNotMatch(prompt, /<unsafe/);
+  });
+
+  it("round-trips safe parent runtime fields through detached worker options", () => {
+    const options = {
+      tools: ["read"],
+      allowMcpTools: false,
+      mcpAllowlist: [],
+      mode: "bypass",
+      sandboxConfig: null,
+      parentRuntime: {
+        agentPath: "/root/lead",
+        skillNames: ["repo-review"],
+        thinkingMode: "adaptive",
+        maxThinkingEscalations: 3,
+        context: { reserveTokens: 1200, keepRecentMessages: 4 },
+        executionContext: {
+          sessionId: "session-a",
+          workspaceId: "/work",
+          cwd: "/work",
+          sandboxMode: "preferred",
+          network: "none",
+        },
+      },
+    };
+    const read = readCliSubagentWorkerOptions(workerOptionsEnv(options));
+    assert.deepEqual(restoreSubagentParentRuntime(read), options.parentRuntime);
+
+    const injected = withSubagentParentRuntime({
+      mode: "bypass",
+      parentRuntime: options.parentRuntime,
+    }, { agentPath: "/root/other", thinkingMode: "fixed" });
+    assert.deepEqual(injected.parentRuntime, options.parentRuntime, "an existing snapshot must not be overwritten");
+
+    const created = withSubagentParentRuntime(
+      { mode: "bypass" },
+      {
+        agentPath: "/root/lead",
+        skillNames: ["skill-a"],
+        thinkingMode: "fixed",
+        history: [{ role: "user", content: "not persisted" }],
+        llm: { provider: "x", model: "y" } as never,
+      },
+    );
+    assert.deepEqual(created.parentRuntime, {
+      agentPath: "/root/lead",
+      skillNames: ["skill-a"],
+      thinkingMode: "fixed",
+    });
+  });
+
+  it("rejects invalid parent runtime snapshots and restores workerRecord agentPath", () => {
+    for (const [parentRuntime, pattern] of [
+      [{ agentPath: "/tmp/evil" }, /agentPath/],
+      [{ agentPath: "/root/../evil" }, /agentPath/],
+      [{ thinkingMode: "creative" }, /thinkingMode/],
+      [{ maxThinkingEscalations: -1 }, /maxThinkingEscalations/],
+      [{ context: { reserveTokens: -5 } }, /reserveTokens/],
+      [{ executionContext: { sandboxMode: "unsafe" } }, /sandboxMode/],
+    ] as const) {
+      assert.throws(
+        () => restoreSubagentParentRuntime({ parentRuntime }),
+        pattern,
+        `should reject ${JSON.stringify(parentRuntime)}`,
+      );
+    }
+    assert.throws(
+      () => withWorkerRecordAgentPath(undefined, "/root/../evil"),
+      /agentPath/,
+    );
+
+    const restored = restoreSubagentParentRuntime({
+      parentRuntime: { skillNames: ["review"], thinkingMode: "adaptive" },
+    });
+    const runtime = withWorkerRecordAgentPath(restored, "/root/lead/scan_api");
+    assert.deepEqual(runtime, {
+      skillNames: ["review"],
+      thinkingMode: "adaptive",
+      agentPath: "/root/lead/scan_api",
+    });
+    assert.equal(withWorkerRecordAgentPath(restored, undefined), restored);
   });
 });

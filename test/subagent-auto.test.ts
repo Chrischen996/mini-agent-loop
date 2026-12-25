@@ -15,17 +15,17 @@ const llm = makeLlmConfig({
   model: "faux",
 });
 
-function fakeSubagentTool(execute: Tool["execute"], includeProfile = true): Tool {
+function fakeSubagentTool(execute: Tool["execute"]): Tool {
   return {
     name: "subagent",
     description: "test subagent",
     parameters: {
       type: "object",
       properties: {
-        task: { type: "string" },
-        ...(includeProfile ? { profile: { type: "string" } } : {}),
+        task_name: { type: "string" },
+        message: { type: "string" },
       },
-      required: ["task"],
+      required: ["task_name", "message"],
     },
     execute,
   };
@@ -50,7 +50,7 @@ describe("automatic subagent preflight", () => {
   it("uses explainable signals and respects the score threshold", () => {
     const decision = decideAutoSubagent(
       "Please analyze the repository code and compare the relevant modules in multiple steps.",
-      { minScore: 3, profile: "researcher" },
+      { minScore: 3 },
     );
     assert.equal(decision.shouldDelegate, true);
     assert.equal(decision.coordinatorMode, true);
@@ -60,23 +60,19 @@ describe("automatic subagent preflight", () => {
     assert.equal(decideAutoSubagent("请委托给 subagent", { minScore: 3 }).shouldDelegate, true);
   });
 
-  it("infers coder/reviewer/researcher profiles from the prompt", () => {
-    assert.equal(
-      decideAutoSubagent("请修改项目代码并实现一个新模块", { minScore: 3 }).profile,
-      "researcher",
-    );
-    assert.equal(
-      decideAutoSubagent("请修改项目代码并实现一个新模块", { minScore: 3, allowWrites: true }).profile,
-      "coder",
-    );
-    assert.equal(
-      decideAutoSubagent("请审查这个项目的主模块并给出代码审查意见", { minScore: 3 }).profile,
-      "reviewer",
-    );
-    assert.equal(
-      decideAutoSubagent("请分析这个仓库的架构结构", { minScore: 3 }).profile,
-      "researcher",
-    );
+  it("uses one generic preflight task_name regardless of task wording", () => {
+    for (const prompt of [
+      "请修改项目代码并实现一个新模块",
+      "请审查这个项目的主模块并给出代码审查意见",
+      "请分析这个仓库的架构结构",
+    ]) {
+      const decision = decideAutoSubagent(prompt, { minScore: 3 });
+      assert.equal(decision.taskName, "preflight");
+      assert.match(decision.task, /preflight child agent/i);
+      assert.equal("profile" in decision, false);
+      assert.equal("maxTurns" in decision, false);
+      assert.doesNotMatch(decision.task, /researcher subagent|coder subagent|reviewer subagent/i);
+    }
   });
 
   it("does not delegate simple single-step tasks", () => {
@@ -85,10 +81,11 @@ describe("automatic subagent preflight", () => {
     assert.equal(decision.coordinatorMode, false);
   });
 
-  it("loads enabled-by-default options from env and supports opt-out", () => {
+  it("keeps deterministic preflight off by default and requires explicit opt-in", () => {
     const previous = {
       auto: process.env.MINI_AGENT_AUTO_SUBAGENT,
       profile: process.env.MINI_AGENT_AUTO_SUBAGENT_PROFILE,
+      maxTurns: process.env.MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS,
       minScore: process.env.MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE,
       coordinator: process.env.MINI_AGENT_COORDINATOR_MODE,
       explore: process.env.MINI_AGENT_MAX_DIRECT_EXPLORATION,
@@ -97,11 +94,12 @@ describe("automatic subagent preflight", () => {
     try {
       delete process.env.MINI_AGENT_AUTO_SUBAGENT;
       delete process.env.MINI_AGENT_AUTO_SUBAGENT_PROFILE;
+      delete process.env.MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS;
       delete process.env.MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE;
       delete process.env.MINI_AGENT_COORDINATOR_MODE;
       delete process.env.MINI_AGENT_MAX_DIRECT_EXPLORATION;
       delete process.env.MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES;
-      assert.deepEqual(loadAutoSubagentOptionsFromEnv(), { enabled: true });
+      assert.equal(loadAutoSubagentOptionsFromEnv(), undefined);
 
       process.env.MINI_AGENT_AUTO_SUBAGENT = "0";
       assert.equal(loadAutoSubagentOptionsFromEnv(), undefined);
@@ -109,24 +107,30 @@ describe("automatic subagent preflight", () => {
       process.env.MINI_AGENT_AUTO_SUBAGENT = "false";
       assert.equal(loadAutoSubagentOptionsFromEnv(), undefined);
 
+      process.env.MINI_AGENT_AUTO_SUBAGENT = "off";
+      assert.equal(loadAutoSubagentOptionsFromEnv(), undefined);
+
+      process.env.MINI_AGENT_AUTO_SUBAGENT = "unexpected";
+      assert.equal(loadAutoSubagentOptionsFromEnv(), undefined);
+
       process.env.MINI_AGENT_AUTO_SUBAGENT = "1";
       process.env.MINI_AGENT_AUTO_SUBAGENT_PROFILE = "coder";
+      process.env.MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS = "3";
       process.env.MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE = "4";
       process.env.MINI_AGENT_COORDINATOR_MODE = "0";
       process.env.MINI_AGENT_MAX_DIRECT_EXPLORATION = "1";
       process.env.MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES = "1";
       assert.deepEqual(loadAutoSubagentOptionsFromEnv(), {
         enabled: true,
-        profile: "coder",
         minScore: 4,
         coordinatorMode: false,
         maxDirectExploration: 1,
-        allowWrites: true,
       });
     } finally {
       for (const [key, value] of Object.entries({
         MINI_AGENT_AUTO_SUBAGENT: previous.auto,
         MINI_AGENT_AUTO_SUBAGENT_PROFILE: previous.profile,
+        MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS: previous.maxTurns,
         MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE: previous.minScore,
         MINI_AGENT_COORDINATOR_MODE: previous.coordinator,
         MINI_AGENT_MAX_DIRECT_EXPLORATION: previous.explore,
@@ -181,11 +185,13 @@ describe("automatic subagent preflight", () => {
     assert.equal(parentCalls, 1);
     assert.equal(calls.length, 1);
     // Preflight should pass a focused task, not the raw user prompt alone.
-    assert.notEqual(calls[0]?.task, prompt);
-    assert.match(String(calls[0]?.task), /researcher subagent/i);
-    assert.match(String(calls[0]?.task), /User request:/);
-    assert.match(String(calls[0]?.task), /compare the relevant modules/);
-    assert.equal(calls[0]?.profile, "researcher");
+    assert.notEqual(calls[0]?.message, prompt);
+    assert.equal(calls[0]?.task_name, "preflight");
+    assert.match(String(calls[0]?.message), /preflight child agent/i);
+    assert.match(String(calls[0]?.message), /User request:/);
+    assert.match(String(calls[0]?.message), /compare the relevant modules/);
+    assert.equal(calls[0]?.profile, undefined);
+    assert.equal(calls[0]?.maxTurns, undefined);
     assert.equal(calls[0]?.runInBackground, false);
     assert.deepEqual(messages.map((message) => message.role), ["system", "user", "assistant", "tool", "assistant"]);
     assert.ok(events.some((event) => event.type === "tool_start" && event.call.name === "subagent"));
@@ -196,15 +202,16 @@ describe("automatic subagent preflight", () => {
     assert.equal(autoEvents[0]?.executed, false);
     assert.equal(autoEvents[0]?.coordinatorMode, true);
     assert.equal(autoEvents.at(-1)?.executed, true);
-    assert.equal(autoEvents.at(-1)?.profile, "researcher");
+    assert.equal(autoEvents.at(-1)?.taskName, "preflight");
+    assert.equal("profile" in (autoEvents.at(-1) ?? {}), false);
     assert.ok(events.some((event) => event.type === "coordinator_mode" && event.active));
   });
 
-  it("downgrades automatic implementation preflight to the read-only researcher", async () => {
+  it("uses dynamic task_name and message for implementation preflight", async () => {
     let receivedArgs: Record<string, unknown> | undefined;
     const tool = fakeSubagentTool(async (args) => {
       receivedArgs = args as Record<string, unknown>;
-      return { content: "coder result" };
+      return { content: "preflight result" };
     });
     await runAgentLoop("请修改项目代码并实现一个新模块，然后补充测试", {
       llm,
@@ -213,23 +220,11 @@ describe("automatic subagent preflight", () => {
       chat: async () => ({ role: "assistant", content: "parent answer" }),
     });
 
-    assert.equal(receivedArgs?.profile, "researcher");
-  });
-
-  it("selects the coder profile only with explicit write opt-in", async () => {
-    let receivedArgs: Record<string, unknown> | undefined;
-    const tool = fakeSubagentTool(async (args) => {
-      receivedArgs = args as Record<string, unknown>;
-      return { content: "coder result" };
-    });
-    await runAgentLoop("请修改项目代码并实现一个新模块，然后补充测试", {
-      llm,
-      tools: [tool],
-      autoSubagent: { enabled: true, minScore: 3, allowWrites: true },
-      chat: async () => ({ role: "assistant", content: "parent answer" }),
-    });
-
-    assert.equal(receivedArgs?.profile, "coder");
+    assert.equal(receivedArgs?.task_name, "preflight");
+    assert.match(String(receivedArgs?.message), /^You are a preflight child agent/);
+    assert.match(String(receivedArgs?.message), /请修改项目代码并实现一个新模块/);
+    assert.equal(receivedArgs?.profile, undefined);
+    assert.equal(receivedArgs?.maxTurns, undefined);
   });
 
   it("blocks excess direct exploration while coordinator mode is active", async () => {
@@ -285,12 +280,12 @@ describe("automatic subagent preflight", () => {
     );
   });
 
-  it("does not pass a profile to a custom profile-less subagent tool", async () => {
+  it("only passes dynamic spawn fields to a custom subagent tool", async () => {
     let receivedArgs: Record<string, unknown> | undefined;
     const tool = fakeSubagentTool(async (args) => {
       receivedArgs = args;
-      return { content: "profile-less result" };
-    }, false);
+      return { content: "dynamic result" };
+    });
     await runAgentLoop(
       "Please analyze the repository code and compare the relevant modules in multiple steps.",
       {
@@ -301,9 +296,12 @@ describe("automatic subagent preflight", () => {
       },
     );
 
+    assert.equal(receivedArgs?.task_name, "preflight");
     assert.equal(receivedArgs?.profile, undefined);
-    assert.match(String(receivedArgs?.task), /User request:/);
-    assert.match(String(receivedArgs?.task), /compare the relevant modules/);
+    assert.equal(receivedArgs?.maxTurns, undefined);
+    assert.match(String(receivedArgs?.message), /preflight child agent/i);
+    assert.match(String(receivedArgs?.message), /User request:/);
+    assert.match(String(receivedArgs?.message), /compare the relevant modules/);
   });
 
   it("does not call the parent model after the automatic call is aborted", async () => {

@@ -27,31 +27,34 @@ import { createAndSavePlan, loadPlanDocument } from "../src/plan/index.ts";
 import { PermissionManager } from "../src/permissions.ts";
 import { makeLlmConfig, type ChatFn, type LlmConfig } from "../src/llm/index.ts";
 import type { AgentMessage, AssistantMessage } from "../src/types.ts";
-import { runSpecCommand, type SpecRunDeps } from "../src/tui/requirement-commands.ts";
+import {
+  runSpecCommand,
+  SPECDEV_CODER_TOOLS,
+  SPECDEV_REVIEWER_TOOLS,
+  type SpecAgentTaskRequest,
+  type SpecRunDeps,
+} from "../src/tui/requirement-commands.ts";
 import { runSpecContinueCommand } from "../src/tui/requirement-continue.ts";
 import type { TuiAction } from "../src/tui/state.ts";
 import { runDirectTool } from "../src/tui/direct-tool-runner.ts";
-import { createSubagentTool, defaultProfiles } from "../src/subagent/index.ts";
+import { resolveSpecAgentAllowedTools } from "../src/tui/session/agent-execution.ts";
+import { createSubagentTool } from "../src/subagent/index.ts";
 import type { Tool, ToolProvider } from "../src/tools/types.ts";
 
 // ── Faux LLM config ────────────────────────────────────────────────────────────
 const coderLlm = (): LlmConfig =>
   makeLlmConfig({ apiKey: "k", baseUrl: "http://localhost/v1", model: "coder-faux" });
 
-// ── Faux chat: routes by profile (system-prompt detection) ───────────────────
-type RespondFn = (profile: "coder" | "reviewer", task: string) => string;
+// ── Faux chat: routes by the dynamic task prompt ──────────────────────────────
+type RespondFn = (agentType: "coder" | "reviewer", task: string) => string;
 
 function makeFauxChat(respondRef: { current: RespondFn }): ChatFn {
   return async (_config, messages) => {
-    const sysMsg = messages.find((m) => m.role === "system");
-    const sysText = typeof sysMsg?.content === "string" ? sysMsg.content : "";
-    const profile: "coder" | "reviewer" =
-      sysText.includes("coding sub-agent") ? "coder"
-      : sysText.includes("code review sub-agent") ? "reviewer"
-      : "coder";
     const userMsg = messages.find((m) => m.role === "user");
     const task = typeof userMsg?.content === "string" ? userMsg.content : "";
-    const text = respondRef.current(profile, task);
+    const agentType: "coder" | "reviewer" =
+      task.includes("逐条判定下列验收标准") ? "reviewer" : "coder";
+    const text = respondRef.current(agentType, task);
     return { role: "assistant", content: text } as AssistantMessage;
   };
 }
@@ -166,7 +169,12 @@ function noticeTexts(actions: TuiAction[]): string[] {
 }
 
 // ── P0-1: build deps that resolve subagent through the real tool-runner ──────
-type SubagentCall = { profile?: string; task: string };
+type SubagentCall = {
+  taskName?: string;
+  agentType?: string;
+  message: string;
+  tools: string[];
+};
 
 function buildDeps(input: {
   cwd: string;
@@ -195,8 +203,14 @@ function buildDeps(input: {
     // "Unknown tool: subagent" instead of executing the subagent.
     runDirectToolRef: async (toolName, args) => {
       const call: SubagentCall = {
-        profile: typeof args.profile === "string" ? args.profile : undefined,
-        task: typeof args.task === "string" ? args.task : "",
+        taskName: typeof args.task_name === "string" ? args.task_name : undefined,
+        agentType: typeof args.agent_type === "string" ? args.agent_type : undefined,
+        message: typeof args.message === "string"
+          ? args.message
+          : typeof args.task === "string" ? args.task : "",
+        tools: Array.isArray(args.tools)
+          ? args.tools.filter((tool): tool is string => typeof tool === "string")
+          : [],
       };
       input.calls.push(call);
       const result = await runDirectTool(toolName, args, {
@@ -236,7 +250,6 @@ async function main(): Promise<void> {
   const subagentTool = createSubagentTool({
     parentLlm: coderLlm(),
     parentTools: [] as ToolProvider,
-    profiles: defaultProfiles,
     chat: makeFauxChat(respondRef),
     permissionMode: "bypass",
     maxDepth: 1,
@@ -308,8 +321,8 @@ async function main(): Promise<void> {
     // ── STEP 1: fresh run, 2 rounds, gap report ───────────────────────────────
     heading("STEP 1 · 首次运行 /specdev（2 轮后 1 条未通过 → gap report）");
     calls.length = 0;
-    respondRef.current = (profile) => {
-      if (profile === "reviewer") {
+    respondRef.current = (agentType) => {
+      if (agentType === "reviewer") {
         // Both rounds: the third criterion still fails (test missing).
         return partialVerdict(criteria, criteria.slice(0, 2));
       }
@@ -319,7 +332,7 @@ async function main(): Promise<void> {
       buildDeps({ cwd, actions, calls, manager, historyRef, respondRef, subagentTool }),
     );
     report(actions, manager);
-    console.log("  subagent 调用:", calls.map((c) => c.profile).join(" → "));
+    console.log("  subagent 调用:", calls.map((c) => c.agentType).join(" → "));
     printPlanState("运行后：", (await loadPlanDocument(cwd))?.requirement);
 
     const step1 = (await loadPlanDocument(cwd))?.requirement;
@@ -345,18 +358,23 @@ async function main(): Promise<void> {
     // ── STEP 2: P1-2 natural continuation (repair round) ─────────────────────
     calls.length = 0;
     heading("STEP 2 · P1-2 续跑 /specdev（gap-report, round=2/2 → 授予 1 轮修复 → done）");
-    respondRef.current = (profile) => {
-      if (profile === "reviewer") return verdict(criteria, true, "all verified after repair round");
+    respondRef.current = (agentType) => {
+      if (agentType === "reviewer") return verdict(criteria, true, "all verified after repair round");
       return "补上了缺失的测试";
     };
     await runSpecContinueCommand(
       buildDeps({ cwd, actions, calls, manager, historyRef, respondRef, subagentTool }),
     );
     report(actions, manager);
-    console.log("  subagent 调用:", calls.map((c) => c.profile).join(" → "));
+    console.log("  subagent 调用:", calls.map((c) => c.agentType).join(" → "));
     const continued = (await loadPlanDocument(cwd))?.requirement;
     printPlanState("续跑后：", continued);
-    assert.deepEqual(calls.map((c) => c.profile), ["coder", "reviewer"], "one repair coder + one review");
+    assert.deepEqual(calls.map((c) => c.agentType), ["coder", "reviewer"], "one repair coder + one review");
+    assert.deepEqual(calls.map((c) => c.taskName), ["specdev_coder", "specdev_reviewer"]);
+    assert.ok(calls.every((c) => c.message.trim().length > 0), "dynamic message is populated");
+    assert.deepEqual(calls[0]!.tools, [...SPECDEV_CODER_TOOLS], "coder receives the explicit write allowlist");
+    assert.deepEqual(calls[1]!.tools, [...SPECDEV_REVIEWER_TOOLS], "reviewer receives the explicit read-only allowlist");
+    assert.ok(!calls[1]!.tools.includes("write"), "reviewer allowlist cannot write");
     assert.equal(continued?.phase, "done", "the repair round completed the spec");
     assert.equal(continued?.repairUsed, true, "the repair round was consumed");
     assert.equal(continued?.round, 3, "the repair round is round 3 (maxRounds + 1)");
@@ -388,8 +406,8 @@ async function main(): Promise<void> {
       { autoApprove: true, approvedBy: "sim" },
     );
     calls.length = 0;
-    respondRef.current = (profile) => {
-      if (profile === "reviewer") return verdict(criteria, true, "verified in fresh run");
+    respondRef.current = (agentType) => {
+      if (agentType === "reviewer") return verdict(criteria, true, "verified in fresh run");
       return "implemented and verified";
     };
     await runSpecCommand(
@@ -420,8 +438,8 @@ async function main(): Promise<void> {
       ].join("\n"),
       { autoApprove: true, approvedBy: "sim" },
     );
-    respondRef.current = (profile) => {
-      if (profile === "reviewer") return verdict(criteria, true, "reviewer says all passed");
+    respondRef.current = (agentType) => {
+      if (agentType === "reviewer") return verdict(criteria, true, "reviewer says all passed");
       return "implemented";
     };
     await runSpecCommand(
@@ -456,16 +474,16 @@ async function main(): Promise<void> {
     heading("STEP 3b · P1-2 修复轮预算（授予修复轮 → 拒绝二次续跑）");
 
     calls.length = 0;
-    respondRef.current = (profile) =>
-      profile === "reviewer" ? verdict(criteria, true, "reviewer still says all passed") : "implemented";
+    respondRef.current = (agentType) =>
+      agentType === "reviewer" ? verdict(criteria, true, "reviewer still says all passed") : "implemented";
     await runSpecContinueCommand(
       buildDeps({ cwd, actions, calls, manager, historyRef, respondRef, subagentTool, runHostVerification: failingHostVerification() }),
     );
     report(actions, manager);
-    console.log("  3b.1 修复轮（round 3）subagent 调用:", calls.map((c) => c.profile).join(" → "));
+    console.log("  3b.1 修复轮（round 3）subagent 调用:", calls.map((c) => c.agentType).join(" → "));
     const s3b1 = (await loadPlanDocument(cwd))?.requirement;
     printPlanState("修复轮后：", s3b1);
-    assert.deepEqual(calls.map((c) => c.profile), ["coder", "reviewer"], "exactly one repair coder + one review");
+    assert.deepEqual(calls.map((c) => c.agentType), ["coder", "reviewer"], "exactly one repair coder + one review");
     assert.equal(s3b1?.phase, "gap-report", "the gate keeps demoting while a command fails");
     assert.equal(s3b1?.round, 2, "the in-budget retry round is round 2");
     assert.equal(s3b1?.repairUsed, undefined, "still inside the original budget — no reservation yet");
@@ -475,10 +493,10 @@ async function main(): Promise<void> {
       buildDeps({ cwd, actions, calls, manager, historyRef, respondRef, subagentTool, runHostVerification: failingHostVerification() }),
     );
     report(actions, manager);
-    console.log("  3b.2 修复轮（round 3，授予并预留）subagent 调用:", calls.map((c) => c.profile).join(" → "));
+    console.log("  3b.2 修复轮（round 3，授予并预留）subagent 调用:", calls.map((c) => c.agentType).join(" → "));
     const s3b2 = (await loadPlanDocument(cwd))?.requirement;
     printPlanState("修复轮后：", s3b2);
-    assert.deepEqual(calls.map((c) => c.profile), ["coder", "reviewer"], "exactly one repair coder + one review");
+    assert.deepEqual(calls.map((c) => c.agentType), ["coder", "reviewer"], "exactly one repair coder + one review");
     assert.equal(s3b2?.phase, "gap-report", "the gate keeps demoting while a command fails");
     assert.equal(s3b2?.round, 3, "the repair round is round 3 (maxRounds + 1)");
     assert.equal(s3b2?.repairUsed, true, "the atomic repair reservation was consumed");
@@ -528,6 +546,56 @@ async function main(): Promise<void> {
     assert.equal(failed?.judgements, undefined, "a crash must not carry stale judgements");
     assert.equal(manager.getMode(), "plan", "permission mode must be restored after a crash");
 
+    // ── STEP 4a: direct mode uses the same role allowlists ─────────────────
+    heading("STEP 4a · direct /specdev 使用同一 coder/reviewer 工具白名单");
+    manager.setMode("plan");
+    await createAndSavePlan(
+      cwd,
+      "给 a.ts 加一个 greet 函数（direct 版）",
+      [
+        "## 需求",
+        "- 给 src/a.ts 加一个 greet(name) 函数",
+        "",
+        "## 验收标准",
+        ...criteria.map((criterion) => `- [ ] ${criterion}`),
+      ].join("\n"),
+      { autoApprove: true, approvedBy: "sim" },
+    );
+    const directRequests: SpecAgentTaskRequest[] = [];
+    const directActions: TuiAction[] = [];
+    const directDeps = buildDeps({
+      cwd,
+      actions: directActions,
+      calls: [],
+      manager,
+      historyRef,
+      respondRef,
+      subagentTool,
+      localRoleLlmConfigsRef: { current: {} },
+      runHostVerification: passingHostVerification(),
+    });
+    directDeps.runAgentTask = async (request) => {
+      directRequests.push(request);
+      return request.agentType === "reviewer"
+        ? verdict(criteria, true, "direct reviewer verified")
+        : "direct coder implemented";
+    };
+    await runSpecCommand(directDeps, { useSubagents: false });
+    const direct = (await loadPlanDocument(cwd))?.requirement;
+    assert.equal(direct?.phase, "done", "direct spec execution completes");
+    assert.deepEqual(directRequests.map((request) => request.agentType), ["coder", "reviewer"]);
+    assert.deepEqual(directRequests[0]?.tools, [...SPECDEV_CODER_TOOLS]);
+    assert.deepEqual(directRequests[1]?.tools, [...SPECDEV_REVIEWER_TOOLS]);
+    assert.equal(directRequests[0]?.permissionMode, "bypass");
+    assert.equal(directRequests[1]?.permissionMode, "plan");
+    const attemptedReviewerWidening = resolveSpecAgentAllowedTools({
+      agentType: "reviewer",
+      tools: [...SPECDEV_REVIEWER_TOOLS, "bash", "web_search"],
+    });
+    assert.equal(attemptedReviewerWidening.has("bash"), false, "direct reviewer cannot add bash");
+    assert.equal(attemptedReviewerWidening.has("web_search"), false, "direct reviewer cannot add network tools");
+    report(directActions, manager);
+
     // ── STEP 5: session history ────────────────────────────────────────────────
     heading("STEP 5 · 会话历史里的 verdict 事件");
     historyRef.current.forEach((message, index) => {
@@ -544,6 +612,7 @@ async function main(): Promise<void> {
     console.log(`  P1-2: repair-budget lifecycle (3b.1 in-budget → 3b.2 repair grant → 3b.3 rejected) ✓`);
     console.log(`  P1-4: gate forced gap-report when host command failed ✓`);
     console.log(`  Error path: cancelled, mode restored ✓`);
+    console.log(`  Direct mode: coder/reviewer allowlists enforced ✓`);
   } finally {
     if (previousStore === undefined) delete process.env.MINI_AGENT_MODEL_CONFIG;
     else process.env.MINI_AGENT_MODEL_CONFIG = previousStore;

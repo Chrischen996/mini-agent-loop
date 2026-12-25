@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createMcpSearchProvider, searchWithFallback } from "../src/web-access/search-providers.ts";
+import {
+  clearSearchProviderCache,
+  createMcpSearchProvider,
+  searchWithFallback,
+  setBuiltinSearchProvider,
+} from "../src/web-access/search-providers.ts";
 import type { Tool } from "../src/tools/types.ts";
+import { createRecordingFetch, jsonResponse, withMockFetch } from "./helpers/mock-fetch.ts";
 
 function mcpSearchTool(onExecute: () => void): Tool {
   return {
@@ -71,5 +77,66 @@ describe("MCP search provider", () => {
     await assert.rejects(provider.search("private data", {}), /denied in plan mode/);
     assert.equal(authorized, false);
     assert.equal(executed, false);
+  });
+});
+
+describe("provider routing", () => {
+  it("does not probe public SearXNG during automatic search", async () => {
+    let builtinCalls = 0;
+    setBuiltinSearchProvider(async () => {
+      builtinCalls += 1;
+      return { answer: "built-in", results: [], provider: "builtin" };
+    });
+    try {
+      await withMockFetch(async () => {
+        throw new Error("unexpected public SearXNG probe");
+      }, async () => {
+        const response = await searchWithFallback("automatic search");
+        assert.equal(response.provider, "builtin");
+      });
+      assert.equal(builtinCalls, 1);
+    } finally {
+      setBuiltinSearchProvider(undefined);
+      clearSearchProviderCache();
+    }
+  });
+
+  it("forwards built-in provider arrays and all to the built-in provider", async () => {
+    const seen: unknown[] = [];
+    setBuiltinSearchProvider(async (_query, options) => {
+      seen.push(options.provider);
+      return { answer: "built-in", results: [], provider: "builtin" };
+    });
+    try {
+      await searchWithFallback("array search", { provider: ["brave", "exa"] });
+      await searchWithFallback("all search", { provider: "all" });
+      assert.deepEqual(seen, [["brave", "exa"], "all"]);
+    } finally {
+      setBuiltinSearchProvider(undefined);
+    }
+  });
+
+  it("rejects unknown providers", async () => {
+    await assert.rejects(
+      searchWithFallback("bad provider", { provider: "bogus" as never }),
+      /Unsupported search provider/,
+    );
+  });
+
+  it("only probes public SearXNG when duckduckgo is explicitly selected", async () => {
+    clearSearchProviderCache();
+    const recording = createRecordingFetch(() => jsonResponse({
+      results: [{ title: "Example", url: "https://example.test", content: "Snippet" }],
+    }));
+    try {
+      await withMockFetch(recording.fetch, async () => {
+        const response = await searchWithFallback("explicit search", { provider: "duckduckgo" });
+        assert.equal(response.provider, "duckduckgo");
+        assert.equal(response.results[0]?.url, "https://example.test");
+      });
+      assert.equal(recording.requests.length, 2);
+    } finally {
+      clearSearchProviderCache();
+    }
   });
 });

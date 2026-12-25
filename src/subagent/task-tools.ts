@@ -50,7 +50,7 @@ export function createSubagentTaskTools(registry: SubagentTaskRegistry): Tool[] 
       execute: async (_args, signal, execution) => {
         if (signal?.aborted) return { content: "Operation aborted.", isError: true };
         const tasks = await registry.list(execution?.sessionId);
-        return { content: JSON.stringify(tasks.map(({ taskId, task, profile, status, createdAt, endedAt, result, error, isolation, worktreePath, worktreeBranch }) => ({ taskId, task, profile, status, createdAt, endedAt, result, error, ...(isolation ? { isolation } : {}), ...(worktreePath ? { worktreePath, worktreeBranch } : {}) })), null, 2) };
+        return { content: JSON.stringify(tasks.map(({ taskId, task, taskName, agentPath, agentType, status, createdAt, endedAt, result, error, isolation, worktreePath, worktreeBranch }) => ({ taskId, task, taskName, agentPath, agentType, status, createdAt, endedAt, result, error, ...(isolation ? { isolation } : {}), ...(worktreePath ? { worktreePath, worktreeBranch } : {}) })), null, 2) };
       },
     },
     {

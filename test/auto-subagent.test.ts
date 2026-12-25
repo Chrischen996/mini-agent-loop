@@ -43,14 +43,22 @@ describe("decideAutoSubagent", () => {
     assert.equal(result.shouldDelegate, false);
   });
 
-  it("returns profile recommendation", () => {
+  it("uses a generic dynamic preflight identity", () => {
     const result = decideAutoSubagent("Implement a new API endpoint");
-    assert.equal(result.profile, "researcher");
+    assert.equal(result.taskName, "preflight");
+    assert.equal("profile" in result, false);
+    assert.equal("maxTurns" in result, false);
+    assert.match(result.task, /preflight child agent/i);
+    assert.match(result.task, /User request:/);
+    assert.doesNotMatch(result.task, /researcher|coder|reviewer/i);
   });
 
-  it("uses custom profile when provided", () => {
-    const result = decideAutoSubagent("implement feature", { profile: "coder", allowWrites: true });
-    assert.equal(result.profile, "coder");
+  it("keeps implementation preflight generic instead of choosing a write profile", () => {
+    const result = decideAutoSubagent("请修改项目代码并实现一个新模块");
+    assert.equal(result.taskName, "preflight");
+    assert.equal("profile" in result, false);
+    assert.match(result.task, /preflight child agent/i);
+    assert.doesNotMatch(result.task, /coder subagent|researcher subagent|reviewer subagent/i);
   });
 
   it("scores complex parallel tasks highly", () => {

@@ -4,6 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import type { SubagentBatchTask } from "./types.ts";
 import type { ToolResult } from "../tools/types.ts";
+import type { AgentMessage } from "../types.ts";
+import {
+  normalizeSubagentBatchTask,
+  normalizeSubagentBatchTasks,
+  sanitizeForkHistory,
+  validateBatchTasks,
+} from "./tool-helpers.ts";
 
 type TaskState = "pending" | "running" | "done" | "error" | "blocked";
 type AsyncTaskRecord = { label: string; state: TaskState; subagentTaskId: string; result?: ToolResult; error?: string };
@@ -17,6 +24,7 @@ type AsyncJob = {
   ownerSessionId?: string;
   workerPid?: number;
   workerOptions?: Record<string, unknown>;
+  parentHistory?: AgentMessage[];
   running?: boolean;
   completion: Promise<void>;
 };
@@ -53,7 +61,7 @@ async function persist(job: AsyncJob): Promise<void> {
       ...definition,
       ...job.tasks[index],
     }));
-    await writeFile(temporary, JSON.stringify({ id: job.id, createdAt: job.createdAt, maxConcurrency: job.maxConcurrency, ownerSessionId: job.ownerSessionId, workerPid: job.workerPid, workerOptions: job.workerOptions, tasks }, null, 2), { encoding: "utf8", mode: 0o600 });
+    await writeFile(temporary, JSON.stringify({ id: job.id, createdAt: job.createdAt, maxConcurrency: job.maxConcurrency, ownerSessionId: job.ownerSessionId, workerPid: job.workerPid, workerOptions: job.workerOptions, parentHistory: job.parentHistory, tasks }, null, 2), { encoding: "utf8", mode: 0o600 });
     await rename(temporary, target);
   });
   writeQueues.set(job.id, write);
@@ -66,9 +74,24 @@ async function recoverJobs(): Promise<void> {
       const files = (await readdir(persistenceRoot)).filter((name) => /^saj_[a-f0-9-]+\.json$/i.test(name));
       for (const file of files.slice(-MAX_JOBS)) {
         try {
-          const saved = JSON.parse(await readFile(path.join(persistenceRoot, file), "utf8")) as { id: string; createdAt: string; maxConcurrency?: number; ownerSessionId?: string; workerPid?: number; workerOptions?: Record<string, unknown>; tasks: PersistedTask[] };
+          const saved = JSON.parse(await readFile(path.join(persistenceRoot, file), "utf8")) as {
+            id: string;
+            createdAt: string;
+            maxConcurrency?: number;
+            ownerSessionId?: string;
+            workerPid?: number;
+            workerOptions?: Record<string, unknown>;
+            parentHistory?: AgentMessage[];
+            tasks: Array<PersistedTask & { profile?: string }>;
+          };
           if (!saved.id?.startsWith("saj_") || !Array.isArray(saved.tasks)) continue;
-          const definitions = saved.tasks.map(({ state: _state, result: _result, error: _error, subagentTaskId: _subagentTaskId, ...definition }) => definition);
+          const definitions = saved.tasks.map(({
+            state: _state,
+            result: _result,
+            error: _error,
+            subagentTaskId: _subagentTaskId,
+            ...definition
+          }) => normalizeSubagentBatchTask(definition));
           const workerAlive = isProcessAlive(saved.workerPid);
           const tasks = saved.tasks.map(({ label, state, subagentTaskId, result, error }) => ({
             label,
@@ -77,7 +100,18 @@ async function recoverJobs(): Promise<void> {
             ...(result ? { result } : {}),
             ...(error && (state !== "running" || workerAlive) ? { error } : {}),
           }));
-          const job: AsyncJob = { id: saved.id, createdAt: saved.createdAt, tasks, definitions, maxConcurrency: saved.maxConcurrency, ownerSessionId: saved.ownerSessionId, ...(workerAlive ? { workerPid: saved.workerPid } : {}), workerOptions: saved.workerOptions, completion: Promise.resolve() };
+          const job: AsyncJob = {
+            id: saved.id,
+            createdAt: saved.createdAt,
+            tasks,
+            definitions,
+            maxConcurrency: saved.maxConcurrency,
+            ownerSessionId: saved.ownerSessionId,
+            ...(workerAlive ? { workerPid: saved.workerPid } : {}),
+            workerOptions: saved.workerOptions,
+            ...(saved.parentHistory ? { parentHistory: sanitizeForkHistory(saved.parentHistory) } : {}),
+            completion: Promise.resolve(),
+          };
           jobs.set(job.id, job);
         } catch { /* Ignore corrupt or partially replaced records. */ }
       }
@@ -117,7 +151,7 @@ export function validateAsyncDag(tasks: SubagentBatchTask[]): string | undefined
   return [...graph.keys()].every(visit) ? undefined : "Task dependencies contain a cycle.";
 }
 
-function startJob(job: AsyncJob, execute: (task: SubagentBatchTask, dependencyResults: string, subagentTaskId: string) => Promise<ToolResult>): void {
+function startJob(job: AsyncJob, execute: (task: SubagentBatchTask, dependencyResults: string, subagentTaskId: string, parentHistory?: AgentMessage[]) => Promise<ToolResult>): void {
   job.running = true;
   const definitions = job.definitions ?? [];
   const limit = job.maxConcurrency && job.maxConcurrency > 0 ? job.maxConcurrency : definitions.length;
@@ -147,7 +181,7 @@ function startJob(job: AsyncJob, execute: (task: SubagentBatchTask, dependencyRe
           progressed = true;
           void persist(job);
           const dependencyContext = dependencies.map((name) => `Dependency ${name} result:\n${results.get(name) ?? ""}`).join("\n\n");
-          void execute(definition, dependencyContext, record.subagentTaskId).then((result) => {
+          void execute(definition, dependencyContext, record.subagentTaskId, job.parentHistory).then((result) => {
             record.result = result;
             if (result.isError || result.partial) {
               record.state = "error";
@@ -173,6 +207,7 @@ function startJob(job: AsyncJob, execute: (task: SubagentBatchTask, dependencyRe
     job.running = false;
     if (isTerminal(job)) {
       job.workerPid = undefined;
+      delete job.parentHistory;
       await persist(job);
     }
   });
@@ -180,7 +215,7 @@ function startJob(job: AsyncJob, execute: (task: SubagentBatchTask, dependencyRe
 
 export async function submitAsyncBatch(
   tasks: SubagentBatchTask[],
-  execute: (task: SubagentBatchTask, dependencyResults: string, subagentTaskId: string) => Promise<ToolResult>,
+  execute: (task: SubagentBatchTask, dependencyResults: string, subagentTaskId: string, parentHistory?: AgentMessage[]) => Promise<ToolResult>,
   maxConcurrency = 0,
   /**
    * Pre-launch panel check (Grok Build agent_budget style): given the total
@@ -188,22 +223,26 @@ export async function submitAsyncBatch(
    * to reject the whole panel before any task starts, or undefined to accept.
    */
   precheckCalls?: (taskCount: number) => string | undefined,
-  options: { deferExecution?: boolean; ownerSessionId?: string; workerOptions?: Record<string, unknown> } = {},
+  options: { deferExecution?: boolean; ownerSessionId?: string; workerOptions?: Record<string, unknown>; parentHistory?: AgentMessage[] } = {},
 ): Promise<string> {
   await recoverJobs();
-  const validationError = validateAsyncDag(tasks);
+  const normalizedTasks = normalizeSubagentBatchTasks(tasks);
+  const taskValidationError = validateBatchTasks(normalizedTasks);
+  if (taskValidationError) throw new Error(taskValidationError);
+  const validationError = validateAsyncDag(normalizedTasks);
   if (validationError) throw new Error(validationError);
-  const precheckError = precheckCalls?.(tasks.length);
+  const precheckError = precheckCalls?.(normalizedTasks.length);
   if (precheckError) throw new Error(precheckError);
   while (jobs.size >= MAX_JOBS) jobs.delete(jobs.keys().next().value!);
   const job: AsyncJob = {
     id: `saj_${randomUUID()}`,
     createdAt: new Date().toISOString(),
-    tasks: tasks.map(({ label }) => ({ label, state: "pending", subagentTaskId: `sub_${randomUUID()}` })),
-    definitions: tasks.map((task) => ({ ...task })),
+    tasks: normalizedTasks.map(({ label }) => ({ label, state: "pending", subagentTaskId: `sub_${randomUUID()}` })),
+    definitions: normalizedTasks.map((task) => ({ ...task })),
     maxConcurrency,
     ...(options.ownerSessionId ? { ownerSessionId: options.ownerSessionId } : {}),
     ...(options.workerOptions ? { workerOptions: structuredClone(options.workerOptions) } : {}),
+    ...(options.parentHistory ? { parentHistory: sanitizeForkHistory(structuredClone(options.parentHistory)) } : {}),
     completion: Promise.resolve(),
   };
   jobs.set(job.id, job);
@@ -220,7 +259,7 @@ export async function submitAsyncBatch(
 }
 
 export async function resumeAsyncBatches(
-  execute: (task: SubagentBatchTask, dependencyResults: string, subagentTaskId: string) => Promise<ToolResult>,
+  execute: (task: SubagentBatchTask, dependencyResults: string, subagentTaskId: string, parentHistory?: AgentMessage[]) => Promise<ToolResult>,
   jobId?: string,
 ): Promise<void> {
   await recoverJobs();
@@ -239,12 +278,14 @@ export async function resumeAsyncBatches(
 
 async function refreshPersistedJob(job: AsyncJob): Promise<void> {
   const saved = await readFile(persistencePath(job.id), "utf8")
-    .then((value) => JSON.parse(value) as { workerPid?: number; ownerSessionId?: string; workerOptions?: Record<string, unknown>; tasks?: PersistedTask[] })
+    .then((value) => JSON.parse(value) as { workerPid?: number; ownerSessionId?: string; workerOptions?: Record<string, unknown>; parentHistory?: AgentMessage[]; tasks?: PersistedTask[] })
     .catch(() => undefined);
   if (!saved?.tasks || saved.tasks.length !== job.tasks.length) return;
   job.workerPid = saved.workerPid;
   job.ownerSessionId = saved.ownerSessionId;
   job.workerOptions = saved.workerOptions;
+  if (saved.parentHistory) job.parentHistory = sanitizeForkHistory(saved.parentHistory);
+  else delete job.parentHistory;
   for (let index = 0; index < saved.tasks.length; index++) {
     const next = saved.tasks[index]!;
     Object.assign(job.tasks[index]!, {
@@ -333,6 +374,7 @@ export async function failAsyncBatchWorker(jobId: string, message: string, owner
     }
   }
   job.workerPid = undefined;
+  delete job.parentHistory;
   await persist(job);
 }
 

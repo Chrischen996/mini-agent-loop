@@ -16,8 +16,8 @@ export type WorkOrder = {
   goal: string;
   plan: string[];
   acceptanceCriteria: string[];
-  workerProfile: string;
-  reviewerProfile: string;
+  workerTaskName: string;
+  reviewerTaskName: string;
   workspace: string;
   constraints: string[];
   createdAt: number;

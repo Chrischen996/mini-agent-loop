@@ -77,7 +77,7 @@ function searchableFields(message: ChatMessage): string[] {
     case "tool_call":
       return isAskUserToolName(message.name) ? [] : [message.name, message.args, message.result ?? ""];
     case "subagent_call":
-      return [message.task, message.profile ?? "", message.result ?? ""];
+      return [message.taskName ?? message.agentPath ?? "", message.task, message.result ?? ""];
   }
 }
 

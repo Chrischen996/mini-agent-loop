@@ -14,8 +14,11 @@
 // Invariants (do not weaken):
 //   - the coder never runs on the planning model by accident: without
 //     `/model-role coder <profile>` the command stops and explains how to set it;
-//   - the reviewer runs with plan (read-only) permissions and the `reviewer`
-//     sub-agent profile, so it cannot modify the workspace;
+//   - both executors carry explicit tool allowlists: the coder can edit within
+//     its workspace-tool allowlist (host verification runs separately), while
+//     the reviewer stays read-only and cannot modify the workspace;
+//   - the reviewer runs with plan (read-only) permissions and an explicit
+//     read-only tools allowlist, so it cannot modify the workspace;
 //   - the previous permission mode is restored in a `finally`, on success,
 //     failure and cancellation alike;
 //   - the acceptance verdict is appended to the main session history, so the
@@ -47,6 +50,56 @@ export type PlanCapture = { prompt: string; kind?: "plan" | "spec" };
 export type RequirementCommand =
   | { kind: "spec"; task: string; prompt: string }
   | { kind: "execute" };
+
+export type SpecAgentRole = "coder" | "reviewer";
+
+export type SpecAgentSubagentRequest = {
+  taskName: string;
+  message: string;
+  agentType?: SpecAgentRole;
+  tools?: string[];
+};
+
+export type SpecAgentTaskRequest = SpecAgentSubagentRequest & {
+  permissionMode: PermissionMode;
+};
+
+export const SPECDEV_CODER_TOOLS = [
+  "read",
+  "write",
+  "edit",
+  "grep",
+  "find",
+  "ls",
+  "batch_search",
+  "quick_outline",
+] as const;
+
+export const SPECDEV_REVIEWER_TOOLS = [
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "batch_search",
+  "quick_outline",
+  "codebase_read",
+  "codebase_explain",
+] as const;
+
+/** Build the dynamic subagent identity for one SpecDev role. */
+export function buildSpecAgentRequest(
+  agentType: SpecAgentRole,
+  message: string,
+): SpecAgentSubagentRequest {
+  return {
+    taskName: `specdev_${agentType}`,
+    message,
+    agentType,
+    tools: [
+      ...(agentType === "coder" ? SPECDEV_CODER_TOOLS : SPECDEV_REVIEWER_TOOLS),
+    ],
+  };
+}
 
 export const SPEC_USAGE =
   "Usage: /specdev <requirement> — clarify a spec, then a bare /specdev executes it\n" +
@@ -163,7 +216,7 @@ export type SpecRunDeps = {
   localRoleLlmConfigsRef: MutableRefObject<Record<string, LlmConfig>>;
   getPermissionManager: () => PermissionManager;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
-  runAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: PermissionMode) => Promise<string>;
+  runAgentTask?: (request: SpecAgentTaskRequest) => Promise<string>;
   currentModel?: LlmConfig;
   persistSessionSnapshot: (messages: AgentMessage[], config?: LlmConfig) => Promise<void>;
   /**
@@ -375,9 +428,9 @@ export type SpecRunContext = {
   /** Switch the session permission mode, keeping the UI in sync. */
   useMode: (mode: PermissionMode) => void;
   /** Run one sub-agent turn and return its report, throwing on error. */
-  callSubagent: (profile: "coder" | "reviewer", task: string) => Promise<string>;
+  callSubagent: (request: SpecAgentSubagentRequest) => Promise<string>;
   /** Run a coder/reviewer turn directly in the host session without delegation. */
-  runAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: PermissionMode) => Promise<string>;
+  runAgentTask?: (request: SpecAgentTaskRequest) => Promise<string>;
   /**
    * P1-4: run the host's whitelisted verification commands for this round and
    * return their structured report. The deterministic gate in the loop only
@@ -560,14 +613,16 @@ export async function runSpecExecution(
     dispatch({ type: "SET_PERMISSION_MODE", mode });
   };
 
-  const callSubagent = async (profile: "coder" | "reviewer", task: string): Promise<string> => {
+  const callSubagent = async (request: SpecAgentSubagentRequest): Promise<string> => {
     const raw = await deps.runDirectToolRef("subagent", {
-      profile,
-      task,
+      task_name: request.taskName,
+      message: request.message,
+      ...(request.agentType ? { agent_type: request.agentType } : {}),
+      ...(request.tools ? { tools: [...request.tools] } : {}),
       runInBackground: false,
     });
     const { text, isError } = readSubagentResult(raw);
-    if (isError) throw new Error(text || `${profile} sub-agent failed`);
+    if (isError) throw new Error(text || `${request.agentType ?? request.taskName} sub-agent failed`);
     return text;
   };
 
@@ -717,20 +772,22 @@ export async function runSpecCommand(
           const coderPrompt = coderRound === 1
             ? buildSpecExecutionPrompt(document.rawMarkdown, criteria, requirement)
             : prompt;
+          const coderRequest = buildSpecAgentRequest("coder", coderPrompt);
           return useSubagents
-            ? callSubagent("coder", coderPrompt)
+            ? callSubagent(coderRequest)
             : runAgentTask
-              ? runAgentTask("coder", coderPrompt, "bypass")
+              ? runAgentTask({ ...coderRequest, permissionMode: "bypass" })
               : Promise.reject(new Error("Direct SpecDev execution is unavailable."));
         },
         runReview: async (prompt) => {
           // The reviewer must never be able to modify the workspace, even
-          // though its profile is already read-only.
+          // though its explicit tool list is already read-only.
           useMode("plan");
+          const reviewerRequest = buildSpecAgentRequest("reviewer", prompt);
           return useSubagents
-            ? callSubagent("reviewer", prompt)
+            ? callSubagent(reviewerRequest)
             : runAgentTask
-              ? runAgentTask("reviewer", prompt, "plan")
+              ? runAgentTask({ ...reviewerRequest, permissionMode: "plan" })
               : Promise.reject(new Error("Direct SpecDev review is unavailable."));
         },
       });

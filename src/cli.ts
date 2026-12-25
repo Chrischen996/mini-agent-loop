@@ -9,7 +9,7 @@ import { imagePart, textPart } from "./content.ts";
 import type { ImageMimeType } from "./types.ts";
 import { expandAtRefsText } from "./at-refs.ts";
 import { loadLlmConfigFromEnv, switchLlmModel } from "./llm/index.ts";
-import { MaxTurnsExceededError, RunStoppedError, previewContent, runAgentLoop, type AgentRuntimeRef, type LoopEvent } from "./loop.ts";
+import { RunStoppedError, previewContent, runAgentLoop, type AgentRuntimeRef, type LoopEvent } from "./loop.ts";
 import { loadInstructionBundle } from "./agents-md.ts";
 import { initAgentMd } from "./init-agent-md.ts";
 import { getDataRoot, type PersistedSession } from "./session-store.ts";
@@ -54,7 +54,6 @@ import { createCodebaseRuntimeFromEnv } from "./codebase/runtime.ts";
 import {
   createSubagentTool,
   createSubagentBatchTool,
-  defaultProfiles,
   loadAutoSubagentOptionsFromEnv,
   createSubagentTaskTools,
   SubagentTaskRegistry,
@@ -64,6 +63,9 @@ import {
   pendingAsyncBatchJobs,
   setAsyncBatchWorkerPid,
   gcSubagentWorktrees,
+  restoreSubagentParentRuntime,
+  withSubagentParentRuntime,
+  withWorkerRecordAgentPath,
 } from "./subagent/index.ts";
 import type { SubagentTaskRecord } from "./subagent/task-registry.ts";
 import { launchDetachedSubagentBatchWorker, launchDetachedSubagentWorker, reportDetachedWorkerReady, reportDetachedWorkerStartupError } from "./subagent/worker-host.ts";
@@ -146,18 +148,16 @@ function logEvent(event: LoopEvent): void {
     }
     case "auto_subagent":
       console.error(
-        `[auto_subagent] shouldDelegate=${event.shouldDelegate} executed=${event.executed} coordinator=${event.coordinatorMode} score=${event.score} profile=${event.profile} reasons=${event.reasons.join(",")}`,
+        `[auto_subagent] shouldDelegate=${event.shouldDelegate} executed=${event.executed} coordinator=${event.coordinatorMode} score=${event.score} taskName=${event.taskName} reasons=${event.reasons.join(",")}`,
       );
       break;
     case "coordinator_mode":
       console.error(
-        `[coordinator] active=${event.active} profile=${event.profile} preflight=${event.preflightExecuted} explore=${event.directExplorationUsed}/${event.maxDirectExploration} reasons=${event.reasons.join(",")}`,
+        `[coordinator] active=${event.active} taskName=${event.taskName} preflight=${event.preflightExecuted} explore=${event.directExplorationUsed}/${event.maxDirectExploration} reasons=${event.reasons.join(",")}`,
       );
       break;
     case "thinking_policy":
       console.error(`[thinking] mode=adaptive phase=${event.phase} level=${event.level} reasons=${event.reasons.join(",")}`);
-      break;
-    case "max_turns":
       break;
     case "goal_updated":
       console.error(
@@ -171,7 +171,7 @@ function logEvent(event: LoopEvent): void {
       console.error(`[done] messages=${event.messages.length}`);
       break;
     case "subagent_start":
-      console.error(`[subagent_start] id=${event.id} depth=${event.depth} model=${event.runtime.model} provider=${event.runtime.provider} thinking=${event.runtime.thinkingMode} task=${event.task.slice(0, 80)}${event.profile ? ` profile=${event.profile}` : ""}`);
+      console.error(`[subagent_start] id=${event.id} depth=${event.depth} model=${event.runtime.model} provider=${event.runtime.provider} thinking=${event.runtime.thinkingMode} task=${event.task.slice(0, 80)}${event.taskName ? ` taskName=${event.taskName}` : ""}${event.agentPath ? ` agentPath=${event.agentPath}` : ""}${event.agentType ? ` agentType=${event.agentType}` : ""}`);
       break;
     case "subagent_event":
       // Show inner events with indentation based on depth
@@ -299,6 +299,10 @@ async function main(): Promise<void> {
   const { workerTaskId, batchWorkerJobId, workerOwnerSessionId, workerRecord } = worker;
   let taskRegistry = worker.taskRegistry;
   const workerOptions = workerTaskId || batchWorkerJobId ? readCliSubagentWorkerOptions() : undefined;
+  const restoredParentRuntime = withWorkerRecordAgentPath(
+    restoreSubagentParentRuntime(workerOptions),
+    workerRecord?.agentPath,
+  );
   let parsed: ReturnType<typeof parseCliArgs>;
   try {
     parsed = parseCliWorkerArgs(process.argv.slice(2), {
@@ -541,9 +545,9 @@ async function main(): Promise<void> {
     requestLlm = withThinkingLevel(requestLlm, restoredSession.thinkingLevel);
   }
   if (thinking.intensity) requestLlm = buildIntenseLlm(requestLlm, thinking.intensity);
-  const thinkingMode = thinking.intensity
+  const thinkingMode = restoredParentRuntime?.thinkingMode ?? (thinking.intensity
     ? "fixed"
-    : parseThinkingCommandMode(rawPrompt) ?? restoredSession?.thinkingMode ?? loadThinkingModeFromEnv();
+    : parseThinkingCommandMode(rawPrompt) ?? restoredSession?.thinkingMode ?? loadThinkingModeFromEnv());
   const vision = loadVisionConfigFromEnv();
   console.error(
     `[config] model=${requestLlm.model} thinking=${requestLlm.thinkingLevel ?? "off"} vision=${requestLlm.capabilities.input.includes("image")} policy=${requestLlm.imagePolicy} preprocessor=${vision?.model ?? "disabled"}`,
@@ -570,8 +574,9 @@ async function main(): Promise<void> {
   let tools;
   let sandboxCleanup: (() => Promise<void>) | undefined;
   let bgTaskDispose: (() => void) | undefined;
-  const parentRuntime: AgentRuntimeRef = {};
+  const parentRuntime: AgentRuntimeRef = { ...(restoredParentRuntime ?? {}) };
   const runtimeContext: RuntimeExecutionContext = {
+    ...(restoredParentRuntime?.executionContext ?? {}),
     sessionId: resumedSessionId ?? sessionManager.sessionId,
     workspaceId: cwd,
     cwd,
@@ -803,16 +808,10 @@ async function main(): Promise<void> {
       ? async ({ taskId, ownerSessionId }: { taskId: string; ownerSessionId?: string }) => {
           if (!ownerSessionId) throw new Error("Detached sub-agent task has no owning session.");
           const task = await taskRegistry!.get(taskId, ownerSessionId);
-          const detachedOptions: InternalCliSubagentWorkerOptions = task?.workerOptions
-            ? task.workerOptions as unknown as InternalCliSubagentWorkerOptions
-            : {
-                tools: selectedTools,
-                excludeTools,
-                allowMcpTools,
-                mcpAllowlist,
-                mode: effectiveMode,
-                sandboxConfig: sandboxConfig ?? null,
-              };
+          const detachedOptions = withSubagentParentRuntime(
+            (task?.workerOptions ?? { tools: selectedTools, excludeTools, allowMcpTools, mcpAllowlist, mode: effectiveMode, sandboxConfig: sandboxConfig ?? null }) as Record<string, unknown>,
+            parentRuntime,
+          ) as unknown as InternalCliSubagentWorkerOptions;
           if (!task?.workerOptions) await taskRegistry!.setWorkerOptions(taskId, detachedOptions as unknown as Record<string, unknown>);
           await launchDetachedSubagentWorker({
             entryPoint: fileURLToPath(import.meta.url),
@@ -833,16 +832,10 @@ async function main(): Promise<void> {
     const launchAsyncBatch = taskRegistry
       ? async ({ jobId, ownerSessionId, workerOptions }: { jobId: string; ownerSessionId?: string; workerOptions?: Record<string, unknown> }) => {
           if (!ownerSessionId) throw new Error("Detached batch job has no owning session.");
-          const detachedOptions: InternalCliSubagentWorkerOptions = workerOptions
-            ? workerOptions as unknown as InternalCliSubagentWorkerOptions
-            : {
-                tools: selectedTools,
-                excludeTools,
-                allowMcpTools,
-                mcpAllowlist,
-                mode: effectiveMode,
-                sandboxConfig: sandboxConfig ?? null,
-              };
+          const detachedOptions = withSubagentParentRuntime(
+            (workerOptions ?? { tools: selectedTools, excludeTools, allowMcpTools, mcpAllowlist, mode: effectiveMode, sandboxConfig: sandboxConfig ?? null }) as Record<string, unknown>,
+            parentRuntime,
+          ) as unknown as InternalCliSubagentWorkerOptions;
           await launchDetachedSubagentBatchWorker({
             entryPoint: fileURLToPath(import.meta.url),
             cwd,
@@ -899,7 +892,6 @@ async function main(): Promise<void> {
       taskRegistry,
       launchBackgroundTask,
       ...(workerRecord ? { workerTaskId: workerRecord.taskId, subagentAwaitBudgetMs: 0 } : {}),
-      profiles: defaultProfiles,
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
       onSubagentEvent: (subEvent) => logEvent(subEvent),
       getPermissionTurn: () => permissionTurn,
@@ -924,7 +916,6 @@ async function main(): Promise<void> {
         mode: effectiveMode,
         sandboxConfig: sandboxConfig ?? null,
       },
-      profiles: defaultProfiles,
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
       onSubagentEvent: (subEvent) => logEvent(subEvent),
       getPermissionTurn: () => permissionTurn,
@@ -940,6 +931,9 @@ async function main(): Promise<void> {
 
   sessionManager.setSessionId(persistenceSessionId);
   runtimeContext.sessionId = persistenceSessionId;
+  if (restoredParentRuntime?.skillNames?.length) {
+    activeSkillNames = [...new Set([...restoredParentRuntime.skillNames, ...activeSkillNames])];
+  }
   parentRuntime.skillNames = activeSkillNames;
   const baseTurnPrompt = prompt + planSuffix || (restoredSession ? "继续完成之前的工作" : "Please analyze the attached image(s).");
   const completionWakeRecords: SubagentTaskRecord[] = [];
@@ -1106,6 +1100,8 @@ async function main(): Promise<void> {
       validationWorkspace: process.cwd(),
       autoCheckpoint: process.env.MINI_AGENT_AUTO_CHECKPOINT === "1",
       thinkingMode,
+      ...(restoredParentRuntime?.context ? { context: restoredParentRuntime.context } : {}),
+      ...(restoredParentRuntime?.maxThinkingEscalations !== undefined ? { maxThinkingEscalations: restoredParentRuntime.maxThinkingEscalations } : {}),
       runPolicy: { stallPolicy: { sameActionLimit: 3, noProgressLimit: 6 } },
       runtimeRef: parentRuntime,
       runtimeContext,
@@ -1172,15 +1168,8 @@ async function main(): Promise<void> {
     if (error instanceof RunStoppedError) {
       messages = error.messages;
       console.error(`[run_stopped] ${error.stopReason}; partial history preserved`);
-    } else if (error instanceof MaxTurnsExceededError) {
-      messages = error.messages;
-      console.error(`[max_turns] reached limit ${error.maxTurns}; returning partial history`);
     } else {
       throw error;
-    }
-    if (trackingExecution) {
-      // MaxTurns is partial success for history, but treat as failed execution
-      // already marked above only if we rethrow path; MaxTurns is caught so mark failed already
     }
   } finally {
     activePermissionTurn.close();

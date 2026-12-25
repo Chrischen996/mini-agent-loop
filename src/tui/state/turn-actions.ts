@@ -1,8 +1,8 @@
 // Turn-lifecycle projections for the Ink session state.
 //
-// Split out of `state.ts`: starting a user turn, continuing it, auto-
-// continuing it and cancelling it all reshuffle the same streaming/task
-// fields in near-identical shapes, so they live together here. The main
+// Split out of `state.ts`: starting a user turn, continuing it, steering it
+// and cancelling it all reshuffle the same streaming/task fields in
+// near-identical shapes, so they live together here. The main
 // reducer delegates via the `reduce*` functions below, mirroring the
 // `loop-events.ts` / `subagent-events.ts` splits.
 
@@ -16,7 +16,6 @@ import {
 
 type UserMessageAction = Extract<TuiAction, { type: "USER_MESSAGE" }>;
 type SteerMessageAction = Extract<TuiAction, { type: "STEER_MESSAGE" }>;
-type AutoContinueAction = Extract<TuiAction, { type: "AUTO_CONTINUE" }>;
 
 export function reduceUserMessage(state: TuiState, action: UserMessageAction): TuiState {
   const appendedMsg: ChatMessage = {
@@ -45,7 +44,6 @@ export function reduceUserMessage(state: TuiState, action: UserMessageAction): T
     turnStartedAt: Date.now(),
     lastStreamAt: undefined,
     spinnerMessage: undefined,
-    autoContinueCount: 0,
     // A real user turn is the answer to any pending free-form question. The
     // option-card path clears explicitly before submitting; this covers text
     // entered through PromptInput and keeps the old card from lingering.
@@ -96,27 +94,9 @@ export function reduceContinueTurn(state: TuiState): TuiState {
     lastStreamAt: undefined,
     pendingPermission: undefined,
     spinnerMessage: undefined,
-    autoContinueCount: 0,
     status: "Continuing…",
     scrollOffset: 0,
   };
-}
-
-export function reduceAutoContinue(state: TuiState, action: AutoContinueAction): TuiState {
-  const baseNext: TuiState = {
-    ...state,
-    busy: true,
-    streamingText: "",
-    streamingReasoning: "",
-    streamingTextParts: [],
-    streamingReasoningParts: [],
-    streamRetryCommittedText: undefined,
-    streamSealPending: undefined,
-    lastStreamAt: undefined,
-    autoContinueCount: action.count,
-    status: `Continuing… (${action.count}/${action.max})`,
-  };
-  return pruneTranscriptAndDictionaries(baseNext);
 }
 
 export function reduceCancelGeneration(state: TuiState): TuiState {

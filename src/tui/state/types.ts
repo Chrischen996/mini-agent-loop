@@ -102,7 +102,7 @@ export type ChatMessage =
   | { kind: "assistant"; text: string; reasoning?: string }
   | { kind: "notice"; title?: string; text: string }
   | { kind: "tool_call"; id: string; name: string; args: string; rawArgs: Record<string, unknown>; status: ToolState; result?: string; durationMs?: number; startedAt: number }
-  | { kind: "subagent_call"; id: string; task: string; profile?: string; depth: number; status: ToolState; result?: string; turns?: number; totalTokens?: number; tokenBreakdown?: import("../../subagent/types.ts").SubagentTokenBreakdown; estimatedCost?: import("../../subagent/types.ts").SubagentCost; lastToolInfo?: string; innerEvents: SubagentInnerEvent[]; toolCallCount: number; startedAt: number; durationMs?: number; expanded: boolean }
+  | { kind: "subagent_call"; id: string; task: string; taskName?: string; agentPath?: string; depth: number; status: ToolState; result?: string; turns?: number; totalTokens?: number; tokenBreakdown?: import("../../subagent/types.ts").SubagentTokenBreakdown; estimatedCost?: import("../../subagent/types.ts").SubagentCost; lastToolInfo?: string; innerEvents: SubagentInnerEvent[]; toolCallCount: number; startedAt: number; durationMs?: number; expanded: boolean }
   | { kind: "error"; text: string };
 
 // Pending todo run plan for user confirmation before execution.
@@ -253,8 +253,6 @@ export type TuiState = {
   explicitScrollIntent?: boolean;
   /** Maximum scroll offset allowed by the viewport height and content size. */
   maxScrollOffset?: number;
-  /** Auto-continue state for max_tokens truncation handling */
-  autoContinueCount: number;
 };
 
 export type TuiAction =
@@ -281,7 +279,6 @@ export type TuiAction =
     }
   | { type: "LOOP_EVENT"; event: import("../../loop.ts").LoopEvent }
   | { type: "PLAN_ACT_EVENT"; event: import("../../plan/types.ts").PlanActEvent }
-  | { type: "AUTO_CONTINUE"; count: number; max: number }
   | { type: "CONTINUE_TURN" }
   | { type: "MODEL_CHANGED"; modelName: string }
   | { type: "SET_STATUS"; status: string }

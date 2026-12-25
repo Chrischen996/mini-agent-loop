@@ -60,13 +60,13 @@ describe("subagent call budget (single)", () => {
       chat,
     });
 
-    const r1 = await tool.execute({ task: "one" });
-    const r2 = await tool.execute({ task: "two" });
+    const r1 = await tool.execute({ task_name: "budget_one", message: "one" });
+    const r2 = await tool.execute({ task_name: "budget_two", message: "two" });
     assert.equal(r1.isError, undefined);
     assert.equal(r2.isError, undefined);
     assert.equal(state.callsUsed, 2);
 
-    const r3 = await tool.execute({ task: "three" });
+    const r3 = await tool.execute({ task_name: "budget_three", message: "three" });
     assert.equal(r3.isError, true);
     assert.match(contentAsString(r3.content), /call budget exhausted/i);
     assert.equal(launches(), 2, "exhausted budget must not launch a subagent");
@@ -81,9 +81,9 @@ describe("subagent call budget (single)", () => {
       chat,
     });
 
-    const r1 = await tool.execute({ task: "a" });
+    const r1 = await tool.execute({ task_name: "limited_one", message: "a" });
     assert.equal(r1.isError, undefined);
-    const r2 = await tool.execute({ task: "b" });
+    const r2 = await tool.execute({ task_name: "limited_two", message: "b" });
     assert.equal(r2.isError, true);
     assert.match(contentAsString(r2.content), /call budget exhausted/i);
   });
@@ -469,7 +469,7 @@ describe("rate_limit error classification", () => {
       },
     });
 
-    const result = await tool.execute({ task: "x" });
+    const result = await tool.execute({ task_name: "rate_limit_task", message: "x" });
     assert.equal(result.isError, true);
     assert.match(contentAsString(result.content), /rate_limit/);
     const end = events.find((event) => event.type === "subagent_end");
@@ -495,7 +495,7 @@ describe("rate_limit error classification", () => {
       }),
     });
 
-    const result = await tool.execute({ task: "x", tokenBudget: 100 });
+    const result = await tool.execute({ task_name: "token_budget_task", message: "x", tokenBudget: 100 });
     assert.equal(result.isError, true);
     assert.match(contentAsString(result.content), /token budget exceeded/i);
     assert.doesNotMatch(contentAsString(result.content), /rate_limit/);

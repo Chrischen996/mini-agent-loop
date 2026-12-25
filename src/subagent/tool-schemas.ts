@@ -1,43 +1,34 @@
 /**
- * JSON parameter schemas for the `subagent` and `subagent_batch` tools, split
- * out of `src/subagent/tool.ts` (whose `createSubagentTool` /
- * `createSubagentBatchTool` factories inlined two ~90-line schema objects).
- *
- * These are pure data builders: the only inputs are the profile-derived enum
- * and description plus the loop's default-turns constant, so they carry no
- * closure over the runtime and can be read/changed in isolation. `tool.ts`
- * calls them to keep the factory bodies focused on execution logic.
+ * JSON parameter schemas for the dynamic `spawn_agent` and `subagent_batch` tools.
+ * The parent model supplies `task_name` + `message` in one call; there are no
+ * pre-defined specialist profiles or turn-count caps.
  */
 
 import type { JsonSchema } from "../tools/types.ts";
 
-/** The small set of values the parameter schemas render into the tool docs. */
-export type SubagentSchemaContext = {
-  /** Profile names, or `undefined` when no profiles are configured. */
-  profileEnum?: string[];
-  /**
-   * Human-readable summary of the available profiles. Only the single-tool
-   * schema surfaces it (in the `profile` field description); the batch tool
-   * does not need it, so it is optional.
-   */
-  profileDescription?: string;
-  /**
-   * The loop default `maxTurns`, surfaced in the `maxTurns` description.
-   * Only the single-tool schema uses it; optional for the batch tool.
-   */
-  defaultMaxTurns?: number;
-};
-
-/** Parameter schema for the single `subagent` tool. */
-export function buildSubagentParameters(ctx: SubagentSchemaContext): JsonSchema {
-  const { profileEnum, profileDescription, defaultMaxTurns } = ctx;
-  const defaultTurns = defaultMaxTurns ?? 8;
+/** Parameter schema for the single `spawn_agent` tool. */
+export function buildSubagentParameters(): JsonSchema {
   return {
     type: "object",
     properties: {
-      task: {
+      task_name: {
         type: "string",
-        description: "The task description / prompt for the sub-agent.",
+        pattern: "^[a-z0-9_]+$",
+        description:
+          "Dynamic name for this child agent (lowercase letters, digits, underscores only; 'root' is reserved). The child's canonical path is derived from the parent path plus /task_name.",
+      },
+      message: {
+        type: "string",
+        description: "The task prompt / message for the child agent.",
+      },
+      agent_type: {
+        type: "string",
+        description: "Optional agent type config layer. Omit unless explicitly asked.",
+      },
+      fork_turns: {
+        type: "string",
+        enum: ["all", "none"],
+        description: "Whether the child inherits the parent turn history. Defaults to 'all'.",
       },
       runInBackground: {
         type: "boolean",
@@ -47,19 +38,10 @@ export function buildSubagentParameters(ctx: SubagentSchemaContext): JsonSchema 
         type: "string",
         description: "Continue a completed sub-agent transcript. The task prompt is appended to its prior conversation and the same task ID is retained.",
       },
-      ...(profileEnum
-        ? {
-            profile: {
-              type: "string",
-              description: `Name of a pre-defined sub-agent profile. ${profileDescription ?? ""}`,
-              enum: profileEnum,
-            },
-          }
-        : {}),
       systemPrompt: {
         type: "string",
         description:
-          "Custom system prompt for the sub-agent (ignored when a profile is used).",
+          "Optional system prompt override for the sub-agent.",
       },
       tools: {
         type: "array",
@@ -67,15 +49,10 @@ export function buildSubagentParameters(ctx: SubagentSchemaContext): JsonSchema 
         description:
           "List of tool names the sub-agent may use. Omit to inherit all parent tools (except subagent itself).",
       },
-      maxTurns: {
-        type: "integer",
-        minimum: 1,
-        description: `Maximum turns for the sub-agent loop. Default: ${defaultTurns}.`,
-      },
       model: {
         type: "string",
         description:
-          "Model identifier for this sub-agent (e.g. 'openai/gpt-4o-mini'). Overrides profile and parent model.",
+          "Model identifier for this sub-agent (e.g. 'openai/gpt-4o-mini'). Overrides parent model.",
       },
       sharedContext: {
         type: "string",
@@ -107,7 +84,7 @@ export function buildSubagentParameters(ctx: SubagentSchemaContext): JsonSchema 
       },
       inheritContextHistory: {
         type: "boolean",
-        description: "Whether to include the parent agent's current message history.",
+        description: "Compatibility alias for fork_turns. Parent history is inherited by default (fork_turns defaults to 'all').",
       },
       tokenBudget: {
         type: "integer",
@@ -121,14 +98,13 @@ export function buildSubagentParameters(ctx: SubagentSchemaContext): JsonSchema 
           "Filesystem isolation for this sub-agent. \"none\" (default) shares the parent workspace; \"worktree\" runs the sub-agent in a dedicated git worktree so its edits do not touch the parent workspace until the branch is merged. Ignored when resuming a task that had no worktree; creation failures fall back to the shared workspace.",
       },
     },
-    required: ["task"],
+    required: ["task_name", "message"],
     additionalProperties: false,
   };
 }
 
 /** Parameter schema for the `subagent_batch` tool. */
-export function buildSubagentBatchParameters(ctx: SubagentSchemaContext): JsonSchema {
-  const { profileEnum } = ctx;
+export function buildSubagentBatchParameters(): JsonSchema {
   return {
     type: "object",
     properties: {
@@ -155,13 +131,12 @@ export function buildSubagentBatchParameters(ctx: SubagentSchemaContext): JsonSc
           type: "object",
           properties: {
             label: { type: "string", description: "Unique label for this task." },
+            task_name: { type: "string", pattern: "^[a-z0-9_]+$", description: "Dynamic child agent name (lowercase letters, digits, underscores only; 'root' is reserved). Defaults to label." },
+            agent_type: { type: "string", description: "Optional agent type config layer." },
+            fork_turns: { type: "string", enum: ["all", "none"], description: "Whether the child inherits parent turn history. Defaults to 'all'." },
             dependsOn: { type: "array", items: { type: "string" }, description: "Task labels that must succeed before this task starts." },
             task: { type: "string", description: "Task prompt for the sub-agent." },
-            ...(profileEnum
-              ? { profile: { type: "string", enum: profileEnum, description: "Profile to use." } }
-              : {}),
             model: { type: "string", description: "Optional model override." },
-            maxTurns: { type: "integer", minimum: 1, description: "Max turns override." },
             sharedContext: { type: "string", description: "Shared context for this task." },
             thinkingMode: {
               type: "string",
@@ -184,7 +159,7 @@ export function buildSubagentBatchParameters(ctx: SubagentSchemaContext): JsonSc
             },
             inheritContextHistory: {
               type: "boolean",
-              description: "Whether to include the parent's current message history.",
+              description: "Compatibility alias for fork_turns. Parent history is inherited by default (fork_turns defaults to 'all').",
             },
             isolation: {
               type: "string",

@@ -81,11 +81,7 @@ export type TurnRunnerOptions = {
    */
   systemPromptContext?: TuiSystemPromptContext;
   runPolicy?: import("../../loop.ts").AgentRunPolicy;
-  /** Explicit legacy hard stop; reaching it pauses until the user continues. */
-  maxTurns?: number;
   onCheckpoint?: import("../../loop.ts").AgentTurnOptions["onCheckpoint"];
-  /** @deprecated Runs now pause at limits; kept for source compatibility. */
-  maxContinues?: number;
 
   onLlmChange?: (llm: LlmConfig) => void;
   onPermissionTurnChange?: (turn: PermissionTurnContext | undefined) => void;
@@ -406,7 +402,6 @@ export class TurnRunner {
             userContent,
             isContinuation,
             runPolicy: this.options.runPolicy,
-            maxTurns: this.options.maxTurns,
             permissionTurn,
             runtimeRef: this.options.runtimeRef,
             runtimeContext: this.options.runtimeContext,

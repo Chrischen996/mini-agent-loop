@@ -209,6 +209,7 @@ import {
 import type { BgTaskManager } from "../../bg-tasks/manager.js";
 import type { SubagentToolsFactoryDeps } from "../subagent-tools-factory.ts";
 import { parseSubagentReceipt, type SubagentTaskCommand, type BgTaskCommand } from "../../todos/execute.ts";
+import { sanitizeTaskName } from "../../subagent/tool-helpers.ts";
 
 export type TodosRunExecutors = {
   subagent: (plan: SubagentTaskCommand, signal?: AbortSignal) => Promise<{ ok: boolean; summary?: string; error?: string }>;
@@ -252,8 +253,9 @@ export function todosRunExecutors(options: {
     if (!subagentTool) throw new Error("subagent tool is not available");
     const result = await subagentTool.execute({
       runInBackground: false,
-      task: plan.task,
-      profile: plan.profile ?? "coder",
+      task_name: plan.taskName ?? sanitizeTaskName(plan.label, "todo_task"),
+      message: plan.task,
+      ...(plan.agentType ? { agent_type: plan.agentType } : {}),
       ...(plan.model ? { model: plan.model } : {}),
     } as never, signal);
     const content = typeof result.content === "string"

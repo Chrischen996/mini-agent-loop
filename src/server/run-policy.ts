@@ -7,7 +7,6 @@ const ENV_FIELDS = {
   writeCallBudget: "MINI_AGENT_WEB_WRITE_CALL_BUDGET",
   deadlineMs: "MINI_AGENT_WEB_DEADLINE_MS",
   maxCompactions: "MINI_AGENT_WEB_MAX_COMPACTIONS",
-  emergencyIterationCap: "MINI_AGENT_WEB_EMERGENCY_ITERATION_CAP",
 } as const;
 const BUDGET_FIELDS = ["tokenBudget", "toolCallBudget", "writeCallBudget", "deadlineMs"] as const;
 
@@ -21,7 +20,6 @@ function positiveInteger(value: unknown, name: string): number {
 export function loadDefaultWebRunPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): AgentRunPolicy {
   const result: AgentRunPolicy = {
     maxCompactions: 8,
-    emergencyIterationCap: 2000,
     stallPolicy: { sameActionLimit: 3, noProgressLimit: 6 },
   };
   const read = (name: string): number | undefined => {
@@ -87,7 +85,7 @@ export function resolveContinueRun(
     if (!previousState?.budgetPolicy || !previousState.budgetUsage) throw new Error("No saved policy budget to resume");
     return { budgetMode, runPolicy: previousState.budgetPolicy };
   }
-  // An explicit budget opts a legacy maxTurns session into policy execution for this run.
+  // An explicit budget or configured default enables policy execution for this run.
   const usePolicy = defaultPolicy !== undefined || Object.keys(overrides).length > 0;
   return { budgetMode, runPolicy: usePolicy ? { ...(defaultPolicy ?? resolveWebRunPolicy()), ...overrides } : undefined };
 }

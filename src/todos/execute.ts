@@ -15,7 +15,8 @@ export type SubagentTaskCommand = {
   kind: "subagent";
   label: string;
   task: string;
-  profile?: string;
+  taskName?: string;
+  agentType?: string;
   model?: string;
   cwd?: string;
 };
@@ -47,7 +48,7 @@ export function planRunnerTask(
     kind: "subagent",
     label: task.label,
     task: subagentPromptFor(task),
-    profile: "coder",
+    agentType: "coder",
     ...(task.model ? { model: task.model } : {}),
     ...(task.cwd ? { cwd: task.cwd } : {}),
   };

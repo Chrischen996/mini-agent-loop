@@ -31,11 +31,11 @@ describe("Web policy configuration", () => {
     assert.deepEqual(loadDefaultWebRunPolicyFromEnv({
       MINI_AGENT_WEB_TOKEN_BUDGET: "50000", MINI_AGENT_WEB_TOOL_CALL_BUDGET: "100",
       MINI_AGENT_WEB_WRITE_CALL_BUDGET: "20", MINI_AGENT_WEB_DEADLINE_MS: "300000",
-      MINI_AGENT_WEB_MAX_COMPACTIONS: "4", MINI_AGENT_WEB_EMERGENCY_ITERATION_CAP: "500",
+      MINI_AGENT_WEB_MAX_COMPACTIONS: "4",
       MINI_AGENT_WEB_SAME_ACTION_LIMIT: "5", MINI_AGENT_WEB_NO_PROGRESS_LIMIT: "9",
     }), {
       tokenBudget: 50000, toolCallBudget: 100, writeCallBudget: 20, deadlineMs: 300000,
-      maxCompactions: 4, emergencyIterationCap: 500, stallPolicy: { sameActionLimit: 5, noProgressLimit: 9 },
+      maxCompactions: 4, stallPolicy: { sameActionLimit: 5, noProgressLimit: 9 },
     });
   });
 
@@ -43,7 +43,7 @@ describe("Web policy configuration", () => {
     for (const value of ["0", "-1", "3oops", "1.5", "Infinity", "", "9007199254740992"]) {
       assert.throws(() => loadDefaultWebRunPolicyFromEnv({ MINI_AGENT_WEB_TOKEN_BUDGET: value }), /TOKEN_BUDGET/);
     }
-    assert.throws(() => resolveWebRunPolicy({ emergencyIterationCap: 0 }), /emergencyIterationCap/);
+    assert.throws(() => resolveWebRunPolicy({ maxCompactions: 0 }), /maxCompactions/);
     assert.throws(() => resolveWebRunPolicy({ stallPolicy: { noProgressLimit: 1.5 } }), /noProgressLimit/);
     assert.deepEqual(resolveWebRunPolicy({ stallPolicy: { sameActionLimit: 7 } }).stallPolicy, {
       sameActionLimit: 7, noProgressLimit: 6,
@@ -62,14 +62,14 @@ describe("Web policy configuration", () => {
   });
 
   it("validates Continue limits and distinguishes new and remaining allocations", () => {
-    const defaults = { tokenBudget: 100, emergencyIterationCap: 10 };
+    const defaults = { tokenBudget: 100, maxCompactions: 4 };
     assert.equal(resolveContinueRun({ tokenBudget: 50, deadlineMs: 300000 }, defaults).runPolicy?.tokenBudget, 50);
     for (const input of [{ tokenBudget: 0 }, { deadlineMs: "3000" }, { typo: 1 }, [], "bad", { budgetMode: "old" }]) {
       assert.throws(() => resolveContinueRun(input, defaults));
     }
     assert.throws(() => resolveContinueRun({ budgetMode: "remaining" }, defaults), /No saved/);
     const saved: WebRunState = {
-      runId: "previous", status: "interrupted", stepsUsed: 1, maxSteps: 10, checkpointRevision: 1,
+      runId: "previous", status: "interrupted", stepsUsed: 1, checkpointRevision: 1,
       budgetPolicy: defaults, budgetUsage: { tokensUsed: 50 },
     };
     assert.equal(resolveContinueRun({ budgetMode: "remaining" }, defaults, saved).runPolicy, defaults);
@@ -80,14 +80,13 @@ describe("Web policy configuration", () => {
 describe("durable Web policy stops", () => {
   for (const [name, policy] of Object.entries<AgentRunPolicy>({
     tokens: { tokenBudget: 12 }, tools: { toolCallBudget: 1 }, writes: { writeCallBudget: 1 },
-    deadline: { deadlineMs: 1 }, safety: { emergencyIterationCap: 1 },
-    stalled: { stallPolicy: { sameActionLimit: 1 } },
+    deadline: { deadlineMs: 1 }, stalled: { stallPolicy: { sameActionLimit: 1 } },
   })) {
     it(`saves ${name} stops once with usage before emitting the stop event`, async () => {
       let calls = 0;
       const states: WebRunState[] = [];
       const events: LoopEvent[] = [];
-      const reason = name === "safety" ? "safety_cap_reached" : name === "stalled" ? "stalled" : "budget_exhausted";
+      const reason = name === "stalled" ? "stalled" : "budget_exhausted";
       await assert.rejects(runServerAgentTurn([], "write", {
         loop: {
           llm, tools: [write],
@@ -105,7 +104,7 @@ describe("durable Web policy stops", () => {
         // A pre-consumed deadline makes the time test deterministic.
         budgetMode: name === "deadline" ? "remaining" : "new",
         previousRunState: name === "deadline" ? {
-          runId: "prior", status: "interrupted", stepsUsed: 0, maxSteps: 2000, checkpointRevision: 1,
+          runId: "prior", status: "interrupted", stepsUsed: 0, checkpointRevision: 1,
           budgetUsage: { elapsedMs: 1 },
         } : undefined,
         persistCheckpoint: async (_messages, state) => { states.push(structuredClone(state)); },
@@ -113,12 +112,10 @@ describe("durable Web policy stops", () => {
       assert.equal(states.filter((s) => s.status === "paused").length, 1);
       assert.equal(states.some((s) =>
         s.status === "failed" ||
-        s.reason === "model_error" ||
-        s.reason === "iteration_limit_reached" ||
-        s.reason === "step_limit"
+        s.reason === "model_error"
       ), false);
       assert.equal(events.filter((e) => e.type === "run_stopped").length, 1);
-      assert.equal(events.some((e) => e.type === "done" || e.type === "error" || e.type === "max_turns"), false);
+      assert.equal(events.some((e) => e.type === "done" || e.type === "error"), false);
       const final = states.at(-1)!;
       assert.equal(final.budgetUsage?.tokensUsed, calls * 12);
       assert.equal(final.budgetUsage?.toolCallsUsed, calls);

@@ -67,13 +67,6 @@ export function safeEvent(event: LoopEvent): Record<string, unknown> {
       };
     case "error":
       return { type: "error", message: event.message };
-    case "max_turns":
-      return {
-        type: "max_turns",
-        maxTurns: event.maxTurns,
-        message: (event as { message?: string }).message,
-        messageCount: event.messages.length,
-      };
     case "run_stopped":
       return {
         type: "run_stopped",
@@ -107,14 +100,14 @@ export function safeEvent(event: LoopEvent): Record<string, unknown> {
         executed: event.executed,
         coordinatorMode: event.coordinatorMode,
         score: event.score,
-        profile: event.profile,
+        taskName: event.taskName,
         reasons: event.reasons.slice(0, 12),
       };
     case "coordinator_mode":
       return {
         type: "coordinator_mode",
         active: event.active,
-        profile: event.profile,
+        taskName: event.taskName,
         preflightExecuted: event.preflightExecuted,
         maxDirectExploration: event.maxDirectExploration,
         directExplorationUsed: event.directExplorationUsed,
@@ -187,7 +180,9 @@ export function safeEvent(event: LoopEvent): Record<string, unknown> {
         type: "subagent_start",
         id: event.id,
         task: event.task.slice(0, 500),
-        profile: event.profile,
+        taskName: event.taskName,
+        agentPath: event.agentPath,
+        agentType: event.agentType,
         depth: event.depth,
         runtime: event.runtime,
       };

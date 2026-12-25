@@ -38,7 +38,7 @@ export function isSubagentProtocolText(text: string): boolean {
   // out of the transcript too. The strict call-shaped prefix prevents normal
   // prose such as "Please explain subagent(...)" from being hidden.
   return /^(?:(?:[a-z0-9_-]+[.:/])*)(?:subagent|subagent_batch)\s*\(/i.test(value)
-    && /\btask\s*[:=]/i.test(value);
+    && /\b(?:task|task_name|message)\s*[:=]/i.test(value);
 }
 
 /** Hide the auto-preflight scaffold and keep the actual user task as the title. */
@@ -165,7 +165,7 @@ export function subagentRenderLines(
   const isRunning = message.status === "running";
   const isError = message.status === "error";
   const maxProgress = Math.max(1, options.maxProgress ?? DEFAULT_MAX_PROGRESS);
-  const agentName = message.profile ?? "Agent";
+  const agentName = message.taskName ?? message.agentPath ?? "Agent";
   const task = fitTaskToWidth(displaySubagentTask(message.task), options.width);
   const title = `${agentName}${task ? ` (${task})` : ""}`;
   const marker = isError ? "✗ " : "⏺ ";
@@ -270,7 +270,7 @@ export function subagentRenderLines(
 
 function fitTaskToWidth(task: string, width?: number): string {
   if (!task || width === undefined) return task;
-  // Leave room for the marker, profile name, stats and a small gutter. This
+  // Leave room for the marker, task name, stats and a small gutter. This
   // keeps the progress row stable while the worker's events update below it.
   const budget = Math.max(16, width - 34);
   if (terminalStringWidth(task) <= budget) return task;

@@ -29,7 +29,12 @@ export function createWorkOrder(input: Omit<WorkOrder, "id" | "createdAt">): Wor
   return { ...input, id: `work_${randomUUID()}`, createdAt: Date.now() };
 }
 
-export type WorkflowInvoker = (input: { profile: string; task: string; sharedContext: string }) => Promise<string>;
+export type WorkflowInvoker = (input: {
+  taskName: string;
+  agentType?: string;
+  message: string;
+  sharedContext: string;
+}) => Promise<string>;
 
 export async function runPlannerWorkerReviewer(input: {
   goal: string;
@@ -45,8 +50,8 @@ export async function runPlannerWorkerReviewer(input: {
     goal: input.goal,
     plan: [],
     acceptanceCriteria: input.acceptanceCriteria,
-    workerProfile: "coder",
-    reviewerProfile: "reviewer",
+    workerTaskName: "worker",
+    reviewerTaskName: "reviewer",
     workspace: input.workspace,
     constraints: input.constraints ?? [],
   });
@@ -56,8 +61,9 @@ export async function runPlannerWorkerReviewer(input: {
   };
   await notify();
   const plan = await input.invoke({
-    profile: "researcher",
-    task: `Create a concise implementation plan for: ${input.goal}`,
+    taskName: "planner",
+    agentType: "researcher",
+    message: `Create a concise implementation plan for: ${input.goal}`,
     sharedContext: JSON.stringify(workOrder),
   });
   workOrder.plan = plan.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 20);
@@ -67,8 +73,9 @@ export async function runPlannerWorkerReviewer(input: {
     state.stage = "executing";
     await notify();
     const workerText = await input.invoke({
-      profile: workOrder.workerProfile,
-      task: input.goal,
+      taskName: workOrder.workerTaskName,
+      agentType: "coder",
+      message: input.goal,
       sharedContext: JSON.stringify({ workOrder, review: state.reviewReport }),
     });
     const workerReport: WorkerReport = {
@@ -90,8 +97,9 @@ export async function runPlannerWorkerReviewer(input: {
     state.stage = "reviewing";
     await notify();
     const reviewText = await input.invoke({
-      profile: workOrder.reviewerProfile,
-      task: "Review the worker result against the acceptance criteria. Return PASS, REWORK, or BLOCKED followed by findings.",
+      taskName: workOrder.reviewerTaskName,
+      agentType: "reviewer",
+      message: "Review the worker result against the acceptance criteria. Return PASS, REWORK, or BLOCKED followed by findings.",
       sharedContext: JSON.stringify({ workOrder, workerReport: state.workerReport }),
     });
     const decision = parseReviewDecision(reviewText);

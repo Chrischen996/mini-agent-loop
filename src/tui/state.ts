@@ -20,7 +20,6 @@ import { reduceLoopEvent } from "./state/loop-events.ts";
 import { reduceSubagentEvent, toggleSubagentExpand } from "./state/subagent-events.ts";
 import { reducePlanActEvent } from "./state/plan-events.ts";
 import {
-  reduceAutoContinue,
   reduceCancelGeneration,
   reduceContinueTurn,
   reduceSteerMessage,
@@ -259,9 +258,6 @@ function tuiReducerCore(state: TuiState, action: TuiAction): TuiState {
 
     case "CONTINUE_TURN":
       return reduceContinueTurn(state);
-
-    case "AUTO_CONTINUE":
-      return reduceAutoContinue(state, action);
 
     case "CLEAR_PENDING_PERMISSION":
       return {

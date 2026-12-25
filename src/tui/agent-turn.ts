@@ -1,6 +1,5 @@
 import { contentAsString } from "../content.ts";
 import {
-  MaxTurnsExceededError,
   RunStoppedError,
   runAgentTurn,
   type AgentBudgetUsage,
@@ -16,7 +15,6 @@ const POLICY_FIELDS = {
   writeCallBudget: "WRITE_CALL_BUDGET",
   deadlineMs: "DEADLINE_MS",
   maxCompactions: "MAX_COMPACTIONS",
-  emergencyIterationCap: "EMERGENCY_ITERATION_CAP",
 } as const;
 
 function integer(value: number, name: string, minimum = 1): number {
@@ -26,16 +24,11 @@ function integer(value: number, name: string, minimum = 1): number {
   return value;
 }
 
-/** TUI defaults to policy execution; an explicit legacy limit opts into a hard stop. */
+/** TUI runs with policy budgets only; there is no turn-count hard stop. */
 export function resolveTuiRunOptions(
-  options: Pick<AgentTurnOptions, "maxTurns" | "runPolicy"> = {},
+  options: Pick<AgentTurnOptions, "runPolicy"> = {},
   env: NodeJS.ProcessEnv = process.env,
-): Pick<AgentTurnOptions, "maxTurns" | "runPolicy"> {
-  const envTurns = env.MINI_AGENT_MAX_TURNS;
-  const legacyTurns = options.maxTurns ?? (envTurns?.trim() ? Number(envTurns) : undefined);
-  if (!options.runPolicy && legacyTurns !== undefined) {
-    return { maxTurns: integer(legacyTurns, "maxTurns / MINI_AGENT_MAX_TURNS", 0) };
-  }
+): Pick<AgentTurnOptions, "runPolicy"> {
   const read = (suffix: string, fallback?: number): number | undefined => {
     const name = `MINI_AGENT_TUI_${suffix}`;
     const value = env[name];
@@ -45,7 +38,7 @@ export function resolveTuiRunOptions(
   };
   const policy: AgentRunPolicy = {};
   for (const [field, suffix] of Object.entries(POLICY_FIELDS) as [keyof typeof POLICY_FIELDS, string][]) {
-    const fallback = field === "maxCompactions" ? 8 : field === "emergencyIterationCap" ? 2000 : undefined;
+    const fallback = field === "maxCompactions" ? 8 : undefined;
     const value = options.runPolicy?.[field] ?? read(suffix, fallback);
     if (value !== undefined) policy[field] = integer(value, `runPolicy.${field}`);
   }
@@ -57,7 +50,7 @@ export function resolveTuiRunOptions(
 }
 
 export type TuiTurnStop = {
-  reason: StopReason | "iteration_limit_reached";
+  reason: StopReason;
   details: string;
   budgetUsage?: AgentBudgetUsage;
 };
@@ -76,9 +69,6 @@ export async function runTuiAgentTurn(
   } catch (error) {
     if (error instanceof RunStoppedError) {
       return { history: error.messages, stop: { reason: error.stopReason, details: error.message, budgetUsage: error.budgetUsage } };
-    }
-    if (error instanceof MaxTurnsExceededError) {
-      return { history: error.messages, stop: { reason: "iteration_limit_reached", details: error.message } };
     }
     throw error;
   }

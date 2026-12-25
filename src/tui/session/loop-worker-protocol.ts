@@ -15,7 +15,6 @@ export type LoopWorkerToolSpec = Omit<Tool, "execute">;
 export type LoopWorkerLlmConfig = Omit<LlmConfig, "getApiKey">;
 
 export type LoopWorkerRuntimeOptions = {
-  maxTurns?: number;
   runPolicy?: AgentRunPolicy;
   initialBudgetUsage?: AgentBudgetUsage;
   isContinuation?: boolean;
@@ -34,7 +33,6 @@ export type LoopWorkerRuntimeOptions = {
   workspaceSnapshot?: { generatedAt: number; content: string };
   agentsMd?: string;
   memorySection?: string;
-  blockTurns?: number;
 };
 
 export type LoopWorkerRunRequest = {

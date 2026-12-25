@@ -96,7 +96,7 @@ export function createUnknownToolFauxChat(
   };
 }
 
-/** Always returns a tool call so maxTurns can be exercised. */
+/** Always returns a tool call so no-progress/budget exits can be exercised. */
 export function createInfiniteToolFauxChat(): ChatFn {
   let n = 0;
   return async (): Promise<AssistantMessage> => {

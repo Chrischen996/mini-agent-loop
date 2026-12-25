@@ -1,6 +1,10 @@
 # 多智能体协作开发管道 · 开发文档
 
 > 目标：Claude 作为「架构师/编排者」分析需求并拆解任务，开一个独立窗口交给「开发模型」执行，开发模型完成后自动回调通知 Claude（"大哥我做完了"），Claude 继续验收 / 迭代。
+>
+> **历史设计说明**：下方 `profile="researcher|coder|reviewer"`、`maxTurns` 等字段
+> 记录当时的方案。当前运行时的子代理由模型动态给出 `task_name` + `message`
+> 创建，`agent_type` 仅选择宿主配置层；不再有固定 subagent profile 或轮数上限。
 
 ---
 

@@ -2,7 +2,7 @@ import type { LlmConfig } from "../llm/index.ts";
 import type { Tool } from "../tools/types.ts";
 import type { ToolProvider } from "../tools/types.ts";
 import type { AgentRuntimeRef } from "../loop.ts";
-import { createSubagentTool, createSubagentBatchTool, createSubagentTaskTools, defaultProfiles } from "../subagent/index.ts";
+import { createSubagentTool, createSubagentBatchTool, createSubagentTaskTools } from "../subagent/index.ts";
 import type { SubagentTaskRegistry } from "../subagent/task-registry.ts";
 import type { SubagentEvent } from "../subagent/types.ts";
 import type { SubagentArgs } from "../subagent/types.ts";
@@ -128,7 +128,6 @@ export class SubagentToolsFactory {
         parentLlm: deps.parentLlm,
         parentTools: deps.parentTools,
         taskRegistry: deps.taskRegistry,
-        profiles: defaultProfiles,
         preprocessors: deps.visionPreprocessors,
         onSubagentEvent: deps.onSubagentEvent,
         getPermissionTurn: deps.getPermissionTurn,

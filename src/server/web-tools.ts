@@ -26,7 +26,6 @@ import {
   createSubagentBatchTool,
   createSubagentTaskTools,
   SubagentTaskRegistry,
-  type SubagentProfile,
   type SubagentEvent,
   type SubagentToolOptions,
 } from "../subagent/index.ts";
@@ -69,7 +68,6 @@ export type WebSubagentConfig = {
   sessionId: string;
   parentLlm: LlmConfig;
   parentTools: ToolProvider;
-  profiles?: SubagentProfile[];
   preprocessors?: MessagePreprocessor[];
   signal?: AbortSignal;
   chat?: ChatFn;
@@ -181,7 +179,6 @@ export function createWebSubagentToolSet(input: WebSubagentConfig): {
   const createOptions = (parentTools: ToolProvider): SubagentToolOptions => ({
     parentLlm: input.parentLlm,
     parentTools,
-    profiles: input.profiles,
     preprocessors: input.preprocessors ?? [],
     signal: input.signal,
     chat: input.chat,
@@ -231,7 +228,6 @@ export type WebToolSuiteOptions = {
   mcpTools?: ToolProvider;
   mcpApproval?: (tool: Tool, args: Record<string, unknown>, signal?: AbortSignal) => Promise<void>;
   backgroundTasksEnabled?: boolean;
-  subagentProfiles?: SubagentProfile[];
   subagentEnabled?: boolean;
   preprocessors?: MessagePreprocessor[];
   chat?: ChatFn;
@@ -347,7 +343,6 @@ export class WebToolSuite {
       sessionId: config.session.id,
       parentLlm: config.llm,
       parentTools: baseTools,
-      profiles: this.options.subagentProfiles,
       preprocessors: this.options.preprocessors,
       signal: config.signal,
       chat: this.options.chat,

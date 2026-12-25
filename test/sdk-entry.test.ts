@@ -6,10 +6,10 @@ import {
   JobStore,
   PermissionManager,
   SubagentTaskRegistry,
-  coderProfile,
   createAgentServer,
   createAllTools,
   createDefaultTools,
+  createSubagentBatchTool,
   createSubagentTool,
   createSubagentTaskId,
   createSubagentTaskTools,
@@ -30,7 +30,7 @@ describe("public SDK entry", () => {
     assert.equal(typeof createAgentServer, "function");
     assert.equal(typeof makeLlmConfig, "function");
     assert.equal(typeof createSubagentTool, "function");
-    assert.equal(typeof coderProfile, "object");
+    assert.equal(typeof createSubagentBatchTool, "function");
     assert.equal(typeof JobManager, "function");
     assert.equal(typeof JobStore, "function");
     assert.equal(typeof PermissionManager, "function");

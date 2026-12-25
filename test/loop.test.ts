@@ -7,11 +7,12 @@ import {
   applyPermissionModePrompt,
   createAgentHistory,
   restoreAgentHistory,
-  MaxTurnsExceededError,
   RunStoppedError,
   runAgentLoop,
   runAgentTurn,
   buildSystemPrompt,
+  type CheckpointContext,
+  type LoopEvent,
 } from "../src/loop.ts";
 import { contentAsString } from "../src/content.ts";
 import { makeLlmConfig } from "../src/llm/index.ts";
@@ -22,11 +23,11 @@ import type { Tool } from "../src/tools/types.ts";
 import { PermissionManager } from "../src/permissions.ts";
 import {
   createFauxChat,
-  createInfiniteToolFauxChat,
   createUnknownToolFauxChat,
 } from "./faux-model.ts";
 import { streamChat } from "../src/llm/index.ts";
 import type { AgentMessage } from "../src/types.ts";
+import type { Skill } from "../src/skills/types.ts";
 
 function loopSseResponse(chunks: string[]): Response {
   const payload = chunks.map((chunk) => `data: ${chunk}\n\n`).join("") + "data: [DONE]\n\n";
@@ -97,19 +98,32 @@ describe("runAgentLoop", () => {
 
   it("enforces an exhausted global token budget before the parent model call", async () => {
     let chatCalled = false;
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
     await assert.rejects(
       () => runAgentLoop("budget check", {
         llm: dummyLlm,
         tools: [],
         globalTokenBudget: 0,
+        onEvent: (event) => events.push(event),
+        onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
         chat: async () => {
           chatCalled = true;
           return { role: "assistant", content: "must not run" };
         },
       }),
-      /Global agent token budget exhausted/,
+      (error: unknown) => {
+        assert.ok(error instanceof RunStoppedError);
+        assert.equal(error.stopReason, "budget_exhausted");
+        assert.match(error.message, /Global agent token budget exhausted/);
+        return true;
+      },
     );
     assert.equal(chatCalled, false);
+    assert.equal(events.some((event) => event.type === "done"), false);
+    assert.equal(events.filter((event) => event.type === "run_stopped").length, 1);
+    assert.equal(checkpoints.at(-1)?.reason, "paused");
+    assert.equal(checkpoints.at(-1)?.stopReason, "budget_exhausted");
   });
 
   it("accounts parent assistant usage in the shared runtime budget", async () => {
@@ -460,22 +474,37 @@ describe("runAgentLoop", () => {
     assert.equal(messages.at(-1)?.role, "assistant");
   });
 
-  it("exceeding maxTurns preserves partial history in a typed stop error", async () => {
+  it("stops through an explicit run budget instead of a fixed turn cap", async () => {
     const tools = createDefaultTools(process.cwd());
-    const chat = createInfiniteToolFauxChat();
     const events: import("../src/loop.ts").LoopEvent[] = [];
 
     await assert.rejects(
-      () => runAgentLoop("loop forever", { llm: dummyLlm, tools, chat, maxTurns: 2, onEvent: (event) => events.push(event) }),
+      () => runAgentLoop("loop until budget", {
+        llm: dummyLlm,
+        tools,
+        runPolicy: { toolCallBudget: 2 },
+        onEvent: (event) => events.push(event),
+        chat: async () => {
+          const callNumber = events.filter((event) => event.type === "tool_start").length + 1;
+          return {
+            role: "assistant",
+            content: "",
+            toolCalls: [{
+              id: `budget_${callNumber}`,
+              name: "read",
+              arguments: { path: "package.json" },
+            }],
+          };
+        },
+      }),
       (error: unknown) => {
         assert.ok(error instanceof RunStoppedError);
-        assert.equal(error.stopReason, "safety_cap_reached");
+        assert.equal(error.stopReason, "budget_exhausted");
         assert.equal(error.messages.filter((message) => message.role === "tool").length, 2);
         return true;
       },
     );
-    assert.ok(events.some((event) => event.type === "run_stopped" && event.stopReason === "safety_cap_reached"));
-    assert.equal(events.some((event) => event.type === "max_turns"), false);
+    assert.ok(events.some((event) => event.type === "run_stopped" && event.stopReason === "budget_exhausted"));
   });
 });
 
@@ -1287,6 +1316,296 @@ describe("runAgentTurn", () => {
   });
 });
 
+describe("turn completion semantics", () => {
+  it("does not emit done or completed when an afterTurn hook stops first", async () => {
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
+    let pendingPolls = 0;
+    let hookAssistant = "";
+    const skill: Skill = {
+      name: "stop-after-turn",
+      description: "stop when the final answer meets a policy",
+      hooks: {
+        afterTurn: (ctx) => {
+          hookAssistant = ctx.assistantMessage.content;
+          return { stop: true, reason: "policy requested stop" };
+        },
+      },
+    };
+
+    await assert.rejects(
+      () => runAgentTurn(createAgentHistory(), "finish", {
+        llm: dummyLlm,
+        tools: [],
+        skills: [skill],
+        getPendingUserMessages: async () => {
+          pendingPolls += 1;
+          return pendingPolls === 2 ? ["late follow-up"] : [];
+        },
+        chat: async () => ({ role: "assistant", content: "final answer" }),
+        onEvent: (event) => events.push(event),
+        onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RunStoppedError);
+        assert.equal(error.stopReason, "hook_stopped");
+        assert.equal(error.message, "policy requested stop");
+        return true;
+      },
+    );
+
+    assert.equal(hookAssistant, "final answer");
+    assert.equal(pendingPolls, 1, "pending input is not polled after a hook stop");
+    assert.equal(events.some((event) => event.type === "done"), false);
+    assert.equal(events.filter((event) => event.type === "run_stopped").length, 1);
+    assert.ok(events.some((event) => event.type === "run_stopped" && event.stopReason === "hook_stopped"));
+    assert.equal(checkpoints.some((checkpoint) => checkpoint.reason === "completed"), false);
+    assert.equal(checkpoints.at(-1)?.reason, "paused");
+    assert.equal(checkpoints.at(-1)?.stopReason, "hook_stopped");
+    assert.equal(checkpoints.at(-1)?.details, "policy requested stop");
+    assert.equal(checkpoints.at(-1)?.messages.at(-1)?.role, "assistant");
+  });
+
+  it("waits for pending input before completing and orders persistence before done", async () => {
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
+    const timeline: string[] = [];
+    const afterTurnPolls: number[] = [];
+    const afterTurnMessages: AgentMessage[][] = [];
+    let polls = 0;
+    let modelCalls = 0;
+    const skill: Skill = {
+      name: "observe-after-turn",
+      description: "observe hook ordering",
+      hooks: {
+        afterTurn: (ctx) => {
+          afterTurnPolls.push(polls);
+          afterTurnMessages.push(ctx.messages);
+        },
+      },
+    };
+
+    const messages = await runAgentTurn(createAgentHistory(), "initial request", {
+      llm: dummyLlm,
+      tools: [],
+      skills: [skill],
+      getPendingUserMessages: async () => {
+        polls += 1;
+        return polls === 2 ? ["follow-up request"] : [];
+      },
+      chat: async (_config, context) => {
+        modelCalls += 1;
+        if (modelCalls === 1) return { role: "assistant", content: "first answer" };
+        assert.ok(context.some((message) => message.role === "user" && message.content === "follow-up request"));
+        return { role: "assistant", content: "second answer" };
+      },
+      onEvent: (event) => {
+        events.push(event);
+        timeline.push(`event:${event.type}`);
+      },
+      onCheckpoint: async (checkpoint) => {
+        checkpoints.push(checkpoint);
+        timeline.push(`checkpoint:${checkpoint.reason}`);
+      },
+    });
+
+    assert.equal(modelCalls, 2);
+    assert.deepEqual(afterTurnPolls, [1, 3], "afterTurn runs before pending input is polled");
+    assert.equal(
+      afterTurnMessages[0]?.some((message) => message.role === "user" && message.content === "follow-up request"),
+      false,
+    );
+    assert.equal(
+      afterTurnMessages[1]?.some((message) => message.role === "user" && message.content === "follow-up request"),
+      true,
+    );
+    assert.deepEqual(checkpoints.map((checkpoint) => checkpoint.reason), ["user_input", "completed"]);
+    assert.equal(checkpoints[0]?.turn, 2);
+    assert.equal(checkpoints[1]?.messages.filter((message) => message.role === "assistant").length, 2);
+    assert.equal(events.filter((event) => event.type === "done").length, 1);
+    assert.equal(timeline.indexOf("checkpoint:completed") < timeline.indexOf("event:done"), true);
+    assert.equal(messages.at(-1)?.role, "assistant");
+    assert.equal(messages.at(-1)?.content, "second answer");
+  });
+
+  it("does not emit completed when an afterTurn hook throws", async () => {
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
+    const runtimeRef: import("../src/loop.ts").AgentRuntimeRef = {};
+    const skill: Skill = {
+      name: "broken-after-turn",
+      description: "fail after a turn",
+      hooks: {
+        afterTurn: async () => { throw new Error("hook failed"); },
+      },
+    };
+
+    await assert.rejects(
+      () => runAgentTurn(createAgentHistory(), "finish", {
+        llm: dummyLlm,
+        tools: [],
+        runtimeRef,
+        skills: [skill],
+        chat: async () => ({ role: "assistant", content: "answer before hook" }),
+        onEvent: (event) => events.push(event),
+        onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+      }),
+      /hook failed/,
+    );
+
+    assert.equal(events.some((event) => event.type === "done"), false);
+    assert.equal(checkpoints.some((checkpoint) => checkpoint.reason === "completed"), false);
+    assert.equal(checkpoints.at(-1)?.reason, "failed");
+    assert.equal(checkpoints.at(-1)?.messages.at(-1)?.role, "assistant");
+    assert.equal(checkpoints.at(-1)?.messages.at(-1)?.content, "answer before hook");
+  });
+
+  it("turns an over-budget assistant response into a typed budget stop", async () => {
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
+    const usage = {
+      promptTokens: 1,
+      inputTokens: 1,
+      completionTokens: 2,
+      totalTokens: 3,
+    };
+
+    await assert.rejects(
+      () => runAgentTurn(createAgentHistory(), "spend tokens", {
+        llm: dummyLlm,
+        tools: [],
+        globalTokenBudget: 2,
+        chat: async () => ({
+          role: "assistant",
+          content: "expensive final answer",
+          usage,
+        } as import("../src/types.ts").AssistantMessage & { usage: typeof usage }),
+        onEvent: (event) => events.push(event),
+        onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof RunStoppedError);
+        assert.equal(error.stopReason, "budget_exhausted");
+        assert.match(error.message, /Global agent token budget exceeded \(2\)/);
+        assert.equal(error.messages.at(-1)?.role, "assistant");
+        assert.equal(error.messages.at(-1)?.content, "expensive final answer");
+        return true;
+      },
+    );
+
+    assert.equal(events.filter((event) => event.type === "assistant").length, 1);
+    assert.equal(events.filter((event) => event.type === "run_stopped").length, 1);
+    assert.equal(events.some((event) => event.type === "done"), false);
+    assert.equal(checkpoints.filter((checkpoint) => checkpoint.reason === "paused").length, 1);
+    assert.equal(checkpoints.at(-1)?.stopReason, "budget_exhausted");
+  });
+
+  it("lets cancellation win instead of invoking afterTurn hooks", async () => {
+    const controller = new AbortController();
+    const events: LoopEvent[] = [];
+    let afterTurnCalls = 0;
+    const skill: Skill = {
+      name: "stop-on-abort",
+      description: "must not override cancellation",
+      hooks: {
+        afterTurn: () => {
+          afterTurnCalls += 1;
+          return { stop: true, reason: "hook should not run" };
+        },
+      },
+    };
+    const abortTool: Tool = {
+      name: "abort_tool",
+      description: "abort the run",
+      parameters: { type: "object" },
+      execute: async () => {
+        controller.abort();
+        const error = new Error("cancelled");
+        error.name = "AbortError";
+        throw error;
+      },
+    };
+
+    const messages = await runAgentTurn(createAgentHistory(), "run", {
+      llm: dummyLlm,
+      tools: [abortTool],
+      skills: [skill],
+      signal: controller.signal,
+      chat: async () => ({
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "abort-1", name: "abort_tool", arguments: {} }],
+      }),
+      onEvent: (event) => events.push(event),
+    });
+
+    assert.equal(afterTurnCalls, 0);
+    assert.equal(events.some((event) => event.type === "aborted"), true);
+    assert.equal(events.some((event) => event.type === "done" || event.type === "run_stopped"), false);
+    assert.equal(messages.at(-1)?.role, "tool");
+  });
+
+  it("lets cancellation win when an async afterTurn hook aborts before returning stop", async () => {
+    const controller = new AbortController();
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
+    const skill: Skill = {
+      name: "abort-during-after-turn",
+      description: "abort during the hook",
+      hooks: {
+        afterTurn: async () => {
+          controller.abort();
+          return { stop: true, reason: "hook stop must lose to cancellation" };
+        },
+      },
+    };
+
+    const messages = await runAgentTurn(createAgentHistory(), "answer then cancel", {
+      llm: dummyLlm,
+      tools: [],
+      skills: [skill],
+      signal: controller.signal,
+      chat: async () => ({ role: "assistant", content: "final answer" }),
+      onEvent: (event) => events.push(event),
+      onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+    });
+
+    assert.equal(events.some((event) => event.type === "aborted"), true);
+    assert.equal(events.some((event) => event.type === "run_stopped" || event.type === "done"), false);
+    assert.equal(checkpoints.some((checkpoint) => checkpoint.reason === "completed" || checkpoint.stopReason === "hook_stopped"), false);
+    assert.equal(messages.at(-1)?.role, "assistant");
+    assert.equal(messages.at(-1)?.content, "final answer");
+  });
+
+  it("lets cancellation win when pending-input polling aborts during finalization", async () => {
+    const controller = new AbortController();
+    const events: LoopEvent[] = [];
+    const checkpoints: CheckpointContext[] = [];
+    let polls = 0;
+
+    const messages = await runAgentTurn(createAgentHistory(), "answer then poll input", {
+      llm: dummyLlm,
+      tools: [],
+      signal: controller.signal,
+      getPendingUserMessages: async () => {
+        polls += 1;
+        if (polls === 2) controller.abort();
+        return [];
+      },
+      chat: async () => ({ role: "assistant", content: "final answer" }),
+      onEvent: (event) => events.push(event),
+      onCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+    });
+
+    assert.equal(polls, 2);
+    assert.equal(events.some((event) => event.type === "aborted"), true);
+    assert.equal(events.some((event) => event.type === "run_stopped" || event.type === "done"), false);
+    assert.equal(checkpoints.some((checkpoint) => checkpoint.reason === "completed"), false);
+    assert.equal(messages.at(-1)?.role, "assistant");
+    assert.equal(messages.at(-1)?.content, "final answer");
+  });
+});
+
 describe("createReadTool", () => {
   it("reads package.json content", async () => {
     const tool = createReadTool(process.cwd());
@@ -1373,7 +1692,7 @@ describe("LlmTimeoutError in loop", () => {
     }
   });
 
-  it("does NOT throw MaxTurnsExceededError when stream hits LlmTimeoutError with partial content", async () => {
+  it("preserves partial content when a stream hits LlmTimeoutError", async () => {
     const events: import("../src/loop.ts").LoopEvent[] = [];
     const originalFetch = globalThis.fetch;
     let calls = 0;
@@ -1413,12 +1732,10 @@ describe("LlmTimeoutError in loop", () => {
             onEvent: (event) => events.push(event),
           }),
         (err: unknown) => {
-          // Must be LlmTimeoutError, NOT MaxTurnsExceededError
           assert.ok(
             err instanceof LlmTimeoutError,
             `expected LlmTimeoutError but got ${(err as Error)?.constructor?.name ?? String(err)}`,
           );
-          assert.ok(!(err instanceof MaxTurnsExceededError), "must not throw MaxTurnsExceededError");
           assert.equal(
             (err as LlmTimeoutError).messages?.filter((message) => message.role === "assistant").length,
             1,

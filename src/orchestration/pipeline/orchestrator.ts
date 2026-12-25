@@ -30,7 +30,8 @@ import { extname, join } from "node:path";
 import { contentAsString } from "../../content.ts";
 import type { ChatFn, LlmConfig } from "../../llm/index.ts";
 import type { GlobalBudgetState } from "../../loop.ts";
-import { createSubagentTool, defaultProfiles } from "../../subagent/index.ts";
+import { createSubagentTool } from "../../subagent/index.ts";
+import { REVIEW_SUBAGENT_TOOLS, sanitizeTaskName } from "../../subagent/tool-helpers.ts";
 import type { SubagentArgs } from "../../subagent/types.ts";
 import { resolveToolProvider, type Tool, type ToolProvider } from "../../tools/types.ts";
 import type {
@@ -44,8 +45,6 @@ import type {
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-/** Default max turns for worker subagent dispatches. */
-export const DEFAULT_WORKER_MAX_TURNS = 12;
 /** Default dispatch→review iterations before a task is marked failed. */
 export const DEFAULT_MAX_ITER = 3;
 /** Steps run when the `validate_workspace` tool is auto-discovered. */
@@ -68,19 +67,17 @@ export const REVIEW_VERDICT_MARKER = "REVIEW VERDICT";
 export interface PipelineOrchestratorOptions {
   /** LLM config the worker/reviewer subagents inherit. */
   parentLlm: LlmConfig;
-  /** Parent tool set; subagents pick their profile's tool subset from it. */
+  /** Parent tool set; reviewer calls apply their own read-only allowlist. */
   parentTools: ToolProvider;
   /** Inject a faux chat function for offline tests (shared by worker + reviewer). */
   chat?: ChatFn;
   /** Map model_hint → concrete model id (design doc §4.6). */
   modelMapping?: Partial<Record<ModelHint, string>>;
-  /** Max turns for worker subagent dispatches. Default 12. */
-  workerMaxTurns?: number;
   /**
    * Per-role LLM configs: the researcher (H3 planner), coder (worker) and
    * reviewer (H4) subagents honor /multi-agent role bindings through this map
    * (researcher / coder / reviewer → LlmConfig), falling back to parentLlm when
-   * a role is absent. Priority: args.model > profile.llm > roleLlmConfigs[role] > parentLlm.
+   * a type is absent. Priority: args.model > session binding > global binding > parentLlm.
    */
   roleLlmConfigs?: Record<string, LlmConfig>;
   /**
@@ -532,7 +529,6 @@ export class PipelineOrchestrator {
     this.subagentTool = createSubagentTool({
       parentLlm: options.parentLlm,
       parentTools: options.parentTools,
-      profiles: defaultProfiles,
       ...(options.chat !== undefined ? { chat: options.chat } : {}),
       ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -665,11 +661,11 @@ export class PipelineOrchestrator {
       const toolResult = await this.subagentTool.execute(
         {
           runInBackground: false,
-          task: buildWorkerPrompt(spec),
+          task_name: sanitizeTaskName(spec.id, "worker"),
+          message: buildWorkerPrompt(spec),
           sharedContext: spec.context,
-          profile: "coder",
+          agent_type: "coder",
           ...(model !== undefined ? { model } : {}),
-          maxTurns: this.options.workerMaxTurns ?? DEFAULT_WORKER_MAX_TURNS,
           ...(this.options.workerTokenBudget !== undefined
             ? { tokenBudget: this.options.workerTokenBudget }
             : {}),
@@ -1243,9 +1239,11 @@ export class PipelineOrchestrator {
       const toolResult = await this.subagentTool.execute(
         {
           runInBackground: false,
-          task: buildReviewerPrompt(spec, result),
+          task_name: sanitizeTaskName(`review_${spec.id}`, "reviewer"),
+          message: buildReviewerPrompt(spec, result),
           sharedContext: spec.context,
-          profile: "reviewer",
+          agent_type: "reviewer",
+          tools: [...REVIEW_SUBAGENT_TOOLS],
           ...(this.options.reviewerTokenBudget !== undefined
             ? { tokenBudget: this.options.reviewerTokenBudget }
             : {}),

@@ -58,8 +58,8 @@ describe("TurnEventBuffer", () => {
   });
 
   for (const stop of [
-    { type: "max_turns", maxTurns: 1, messages: [] },
     { type: "run_stopped", stopReason: "stalled", messages: [] },
+    { type: "done", messages: [] },
   ] satisfies LoopEvent[]) {
     it(`closes ${stop.type} runs and ignores late provider events`, () => {
       const events: LoopEvent[] = [];

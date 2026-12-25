@@ -473,19 +473,25 @@ describe("TUI sidebar state", () => {
     assert.equal(state.messages[state.messages.length - 1]?.kind, "error");
   });
 
-  it("pauses at an explicit turn limit until the user continues", () => {
+  it("pauses when a run budget stops the turn until the user continues", () => {
     let state = createInitialState("test-model");
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "Continue the task" });
     state = tuiReducer(state, {
       type: "LOOP_EVENT",
-      event: { type: "max_turns", maxTurns: 30, messages: [] },
+      event: {
+        type: "run_stopped",
+        stopReason: "budget_exhausted",
+        details: "Run budget exhausted (tokens=30, tools=2, writes=1, elapsedMs=1000); progress was saved.",
+        budgetUsage: { tokensUsed: 30, toolCallsUsed: 2, writeCallsUsed: 1, elapsedMs: 1000 },
+        messages: [],
+      },
     });
 
     assert.equal(state.busy, false);
     assert.equal(state.taskStatus, "paused");
     const notice = state.messages.at(-1);
     assert.equal(notice?.kind, "notice");
-    assert.match(notice?.kind === "notice" ? notice.text : "", /Run stopped by its safety cap\..*\n.*\/continue/);
+    assert.match(notice?.kind === "notice" ? notice.text : "", /Run budget exhausted.*Used: 30 tokens.*\/continue/s);
 
     state = tuiReducer(state, { type: "CONTINUE_TURN" });
     assert.equal(state.taskTitle, "Continue the task");
@@ -898,7 +904,7 @@ describe("TUI sidebar state", () => {
     assert.equal(state.streamSealPending, undefined);
   });
 
-  it("clears the pending seal before continuation and automatic continuation", () => {
+  it("clears the pending seal before continuation", () => {
     let state = createInitialState("test-model");
     state = tuiReducer(state, { type: "USER_MESSAGE", text: "Continue this turn" });
     state = tuiReducer(state, {
@@ -907,13 +913,6 @@ describe("TUI sidebar state", () => {
     });
 
     state = tuiReducer(state, { type: "CONTINUE_TURN" });
-    assert.equal(state.streamSealPending, undefined);
-
-    state = tuiReducer(state, {
-      type: "LOOP_EVENT",
-      event: { type: "assistant", message: { role: "assistant", content: "second answer" } },
-    });
-    state = tuiReducer(state, { type: "AUTO_CONTINUE", count: 1, max: 2 });
     assert.equal(state.streamSealPending, undefined);
   });
 
@@ -944,14 +943,14 @@ describe("TUI sidebar state", () => {
     assert.equal(state.streamRetryCommittedText, "frozen first draft\n");
   });
 
-  it("reports automatic continuation without resetting context token usage", () => {
+  it("continues without resetting context token usage", () => {
     let state = { ...createInitialState("test-model"), usedTokens: 42_000, contextTokens: 40_000, busy: true };
-    state = tuiReducer(state, { type: "AUTO_CONTINUE", count: 1, max: 5 });
+    state = tuiReducer(state, { type: "CONTINUE_TURN" });
 
     assert.equal(state.busy, true);
     assert.equal(state.usedTokens, 42_000);
     assert.equal(state.contextTokens, 40_000);
-    assert.equal(state.status, "Continuing… (1/5)");
+    assert.equal(state.status, "Continuing…");
   });
 
   it("scrolls history and re-pins on new user messages", () => {

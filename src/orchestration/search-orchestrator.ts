@@ -20,8 +20,9 @@
 
 import { contentAsString } from "../content.ts";
 import type { Tool, ToolExecutionOptions, ToolProvider } from "../tools/types.ts";
-import { createSubagentTool, defaultProfiles } from "../subagent/index.ts";
-import type { SubagentArgs, SubagentProfile } from "../subagent/types.ts";
+import { createSubagentTool } from "../subagent/index.ts";
+import { sanitizeTaskName, validateTaskName } from "../subagent/tool-helpers.ts";
+import type { SubagentArgs } from "../subagent/types.ts";
 import type { ChatFn, LlmConfig } from "../llm/index.ts";
 import type { ModelHint } from "./pipeline/types.ts";
 import { topologicalBatches } from "./pipeline/orchestrator.ts";
@@ -32,8 +33,8 @@ import { topologicalBatches } from "./pipeline/orchestrator.ts";
 export interface SearchTask {
   /** Unique id, referenced by `dependsOn` of later tasks. */
   id: string;
-  /** Subagent profile to run (must exist in `profiles`). */
-  profile: string;
+  /** Dynamic child name chosen by the planner (Codex-style task_name). */
+  taskName: string;
   /** Instruction for the subagent. */
   instruction: string;
   /** Task ids that must finish before this one starts. */
@@ -67,7 +68,7 @@ export interface SearchOrchestrationOptions {
    * An already-configured `subagent` tool to route every call through.
    *
    * Supply this when the host owns the subagent wiring (TUI, server, CLI): the
-   * workflow then inherits the same profiles, permission turn, token budgets,
+   * workflow then inherits the same permission turn, token budgets,
    * preprocessors and role model bindings as any other subagent call.
    *
    * When omitted, a tool is built from `parentLlm` + `parentTools` with none of
@@ -76,10 +77,8 @@ export interface SearchOrchestrationOptions {
   subagent?: Tool<SubagentArgs>;
   /** LLM config the subagents inherit when no `subagent` tool is supplied. */
   parentLlm?: LlmConfig;
-  /** Parent tool set; subagents pick their profile's subset from it. */
+  /** Parent tool set; the workflow applies a read/search allowlist. */
   parentTools?: ToolProvider;
-  /** Profiles available when building an internal tool. Defaults to the built-in set. */
-  profiles?: SubagentProfile[];
   /**
    * Models this orchestrator may use. Each task is resolved against this list
    * by id, qualified `provider/model`, or fuzzy name.
@@ -98,8 +97,6 @@ export interface SearchOrchestrationOptions {
   maxPlanRounds?: number;
   /** Within-wave parallelism. Default 3. */
   maxConcurrency?: number;
-  /** Max turns per subagent task. Default 20. */
-  maxTurns?: number;
   /** Per-task token budget. Omit for unlimited. */
   tokenBudget?: number;
   /** Hard timeout (ms) per task. Omit for no timeout. */
@@ -120,7 +117,7 @@ export type SearchOrchestrationEvent =
   | {
       type: "dispatch";
       id: string;
-      profile: string;
+      taskName: string;
       model?: string;
       /**
        * Set when the planner named a model that no catalog entry matched; the
@@ -151,7 +148,6 @@ export interface SearchOrchestrationResult {
 export function buildSearchPlanPrompt(
   query: string,
   maxTasks: number,
-  availableProfiles: string[],
   feedback?: string,
 ): string {
   const lines = [
@@ -169,7 +165,7 @@ export function buildSearchPlanPrompt(
     "",
     "## Task rules",
     `1. Emit at most ${maxTasks} tasks.`,
-    `2. Each task's "profile" MUST be one of: ${availableProfiles.join(", ")}.`,
+    "2. Give each task a dynamic `task_name`: lowercase letters, digits, underscores only; `root` is reserved. Names must be unique within the plan.",
     "3. Use dependsOn (task ids) only when a task genuinely needs an earlier task's output.",
     "4. Never create a dependency cycle.",
     "5. Keep instructions self-contained: the subagent does not see the other tasks.",
@@ -179,7 +175,7 @@ export function buildSearchPlanPrompt(
     "",
     "## Output",
     "Reply with ONLY a JSON array. Each element:",
-    '{"id": "t1", "profile": "researcher", "instruction": "...", "dependsOn": [], "modelHint": "standard"}',
+    '{"id": "t1", "task_name": "gather_sources", "instruction": "...", "dependsOn": [], "modelHint": "standard"}',
   ];
   if (feedback) {
     lines.push("", "## Previous round was rejected — fix ALL of these, then re-emit the full array", feedback);
@@ -240,13 +236,12 @@ function extractJsonArray(text: string): unknown {
  * Parse and validate a planner response.
  *
  * Returns the accepted tasks, or a list of problems suitable for feeding back
- * into the next planning round. Validation is what keeps a hallucinated profile
- * or a dependency cycle from reaching the dispatcher.
+ * into the next planning round. Validation keeps invalid task names or a
+ * dependency cycle from reaching the dispatcher.
  */
 export function parseSearchPlan(
   text: string,
   maxTasks: number,
-  knownProfiles: Set<string>,
 ): { tasks: SearchTask[] } | { issues: string[] } {
   const parsed = extractJsonArray(text);
   if (!Array.isArray(parsed)) return { issues: ["output was not a JSON array"] };
@@ -259,23 +254,29 @@ export function parseSearchPlan(
 
   const tasks: SearchTask[] = [];
   const seen = new Set<string>();
+  const seenTaskNames = new Set<string>();
   for (const [index, raw] of parsed.slice(0, maxTasks).entries()) {
     if (!isRecord(raw)) {
       issues.push(`task ${index + 1} is not an object`);
       continue;
     }
     const id = typeof raw.id === "string" ? raw.id.trim() : "";
-    const profile = typeof raw.profile === "string" ? raw.profile.trim() : "";
+    const taskNameRaw =
+      typeof raw.task_name === "string" ? raw.task_name.trim()
+      : typeof raw.taskName === "string" ? raw.taskName.trim()
+      : "";
     const instruction = typeof raw.instruction === "string" ? raw.instruction.trim() : "";
     if (!id) issues.push(`task ${index + 1} has no id`);
     else if (seen.has(id)) issues.push(`duplicate task id "${id}"`);
     if (!instruction) issues.push(`task ${index + 1} ("${id || "?"}") has no instruction`);
-    if (!profile) issues.push(`task ${index + 1} ("${id || "?"}") has no profile`);
-    else if (!knownProfiles.has(profile)) {
-      issues.push(`task "${id || index + 1}" uses unknown profile "${profile}" (available: ${[...knownProfiles].join(", ")})`);
+    const taskNameError = validateTaskName(taskNameRaw);
+    if (taskNameError) issues.push(`task ${index + 1} ("${id || "?"}") ${taskNameError}`);
+    else if (seenTaskNames.has(taskNameRaw)) {
+      issues.push(`duplicate task_name "${taskNameRaw}"`);
     }
-    if (!id || !instruction || !profile) continue;
+    if (!id || !instruction || taskNameError) continue;
     seen.add(id);
+    seenTaskNames.add(taskNameRaw);
 
     const dependsOn = Array.isArray(raw.dependsOn ?? raw.depends_on)
       ? (raw.dependsOn ?? raw.depends_on) as unknown[]
@@ -287,7 +288,7 @@ export function parseSearchPlan(
     const modelHint = raw.modelHint ?? raw.model_hint;
     tasks.push({
       id,
-      profile,
+      taskName: taskNameRaw,
       instruction,
       ...(deps && deps.length > 0 ? { dependsOn: deps } : {}),
       ...(typeof raw.model === "string" && raw.model.trim() ? { model: raw.model.trim() } : {}),
@@ -386,8 +387,18 @@ function requireParentLlm(options: SearchOrchestrationOptions): LlmConfig {
   return options.parentLlm;
 }
 
-/** The profile used for the read-only planning and synthesis steps. */
-const PLANNER_PROFILE = "web-researcher";
+const SEARCH_ORCHESTRATION_TOOLS = [
+  "web_search",
+  "fetch_content",
+  "get_search_content",
+  "source_check",
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "batch_search",
+  "quick_outline",
+];
 
 /**
  * Run the search-then-orchestrate workflow.
@@ -399,20 +410,12 @@ const PLANNER_PROFILE = "web-researcher";
 export async function runSearchOrchestration(
   options: SearchOrchestrationOptions,
 ): Promise<SearchOrchestrationResult> {
-  const profiles = options.profiles ?? defaultProfiles;
-  const knownProfiles = new Set(profiles.map((profile) => profile.name));
-  // Callers may supply their own profile list; fall back to whatever
-  // read-only researcher they do have.
-  const plannerProfile = knownProfiles.has(PLANNER_PROFILE)
-    ? PLANNER_PROFILE
-    : knownProfiles.has("researcher") ? "researcher" : [...knownProfiles][0] ?? "researcher";
   const maxTasks = options.maxTasks ?? 6;
   const maxPlanRounds = options.maxPlanRounds ?? 2;
 
   const tool = options.subagent ?? createSubagentTool({
     parentLlm: requireParentLlm(options),
     parentTools: options.parentTools ?? [],
-    profiles,
     ...(options.chat ? { chat: options.chat } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
@@ -432,11 +435,13 @@ export async function runSearchOrchestration(
   for (let round = 1; round <= maxPlanRounds; round += 1) {
     planRounds = round;
     const text = await invoke({
-      profile: plannerProfile,
-      task: buildSearchPlanPrompt(options.query, maxTasks, [...knownProfiles], feedback),
+      task_name: sanitizeTaskName(`planner_${round}`, "planner"),
+      message: buildSearchPlanPrompt(options.query, maxTasks, feedback),
+      agent_type: "researcher",
+      tools: SEARCH_ORCHESTRATION_TOOLS,
       sharedContext: JSON.stringify({ query: options.query }),
     });
-    const outcome = parseSearchPlan(text, maxTasks, knownProfiles);
+    const outcome = parseSearchPlan(text, maxTasks);
     if ("tasks" in outcome) {
       tasks = outcome.tasks;
       options.onEvent?.({ type: "plan", tasks, round });
@@ -462,7 +467,7 @@ export async function runSearchOrchestration(
     options.onEvent?.({
       type: "dispatch",
       id: task.id,
-      profile: task.profile,
+      taskName: task.taskName,
       ...(requested ? { model: requested } : {}),
       ...(requested ? {} : task.model ? { modelUnresolved: task.model } : {}),
     });
@@ -476,14 +481,15 @@ export async function runSearchOrchestration(
 
     try {
       const output = await invoke({
-        profile: task.profile,
-        task: task.instruction,
+        task_name: task.taskName,
+        message: task.instruction,
+        agent_type: "researcher",
+        tools: SEARCH_ORCHESTRATION_TOOLS,
         sharedContext: JSON.stringify({
           query: options.query,
           ...(dependencies.length > 0 ? { dependencies } : {}),
         }),
         ...(requested !== undefined ? { model: requested } : {}),
-        ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
         ...(options.tokenBudget !== undefined ? { tokenBudget: options.tokenBudget } : {}),
       });
       const result: SearchTaskResult = {
@@ -551,8 +557,8 @@ export async function runSearchOrchestration(
   }
 
   const answer = await invoke({
-    profile: plannerProfile,
-    task: [
+    task_name: "synthesizer",
+    message: [
       "Answer the question by merging the subagent findings below.",
       "",
       "Rules:",
@@ -563,6 +569,8 @@ export async function runSearchOrchestration(
       "",
       `Question: ${options.query}`,
     ].join("\n"),
+    agent_type: "researcher",
+    tools: SEARCH_ORCHESTRATION_TOOLS,
     sharedContext: JSON.stringify({
       query: options.query,
       findings: completed.map((result) => ({ id: result.id, output: result.output })),

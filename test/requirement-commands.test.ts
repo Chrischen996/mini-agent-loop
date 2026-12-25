@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  buildSpecAgentRequest,
   describeResult,
   formatGaps,
   missingCoderModelNotice,
@@ -18,8 +19,12 @@ import {
   specNotSavedNotice,
   specSavedNotice,
   specWithoutCriteriaNotice,
+  SPECDEV_CODER_TOOLS,
+  SPECDEV_REVIEWER_TOOLS,
+  type SpecAgentTaskRequest,
   type SpecRunDeps,
 } from "../src/tui/requirement-commands.ts";
+import { resolveSpecAgentAllowedTools } from "../src/tui/session/agent-execution.ts";
 import { runSpecContinueCommand } from "../src/tui/requirement-continue.ts";
 import { finalizePlanCapture } from "../src/tui/plan-commands.ts";
 import {
@@ -51,9 +56,12 @@ function passingVerdict(criteria: string[]): string {
 
 type SubagentCall = {
   toolName: string;
-  profile: string | undefined;
-  task: string;
+  taskName: string | undefined;
+  agentType: string | undefined;
+  message: string;
+  tools: string[];
   runInBackground: unknown;
+  args: Record<string, unknown>;
 };
 
 /** Record every direct `subagent` call and shape the reply like the real tool. */
@@ -64,9 +72,12 @@ function subagentStub(
   return async (toolName, args) => {
     const call: SubagentCall = {
       toolName,
-      profile: typeof args.profile === "string" ? args.profile : undefined,
-      task: typeof args.task === "string" ? args.task : "",
+      taskName: typeof args.task_name === "string" ? args.task_name : undefined,
+      agentType: typeof args.agent_type === "string" ? args.agent_type : undefined,
+      message: typeof args.message === "string" ? args.message : typeof args.task === "string" ? args.task : "",
+      tools: Array.isArray(args.tools) ? args.tools.filter((tool): tool is string => typeof tool === "string") : [],
       runInBackground: args.runInBackground,
+      args,
     };
     calls.push(call);
     return { result: respond(call) };
@@ -216,6 +227,39 @@ describe("gap verdict formatting", () => {
   });
 });
 
+describe("SpecDev agent tool boundaries", () => {
+  it("attaches the coder and reviewer allowlists to dynamic subagent requests", () => {
+    const coder = buildSpecAgentRequest("coder", "implement the spec");
+    const reviewer = buildSpecAgentRequest("reviewer", "review the result");
+
+    assert.equal(coder.taskName, "specdev_coder");
+    assert.equal(coder.agentType, "coder");
+    assert.deepEqual(coder.tools, [...SPECDEV_CODER_TOOLS]);
+    assert.equal(reviewer.taskName, "specdev_reviewer");
+    assert.equal(reviewer.agentType, "reviewer");
+    assert.deepEqual(reviewer.tools, [...SPECDEV_REVIEWER_TOOLS]);
+  });
+
+  it("uses the role allowlist as both default and ceiling for the direct runner", () => {
+    const coder = resolveSpecAgentAllowedTools({ agentType: "coder" });
+    const reviewer = resolveSpecAgentAllowedTools({ agentType: "reviewer" });
+    const narrowedCoder = resolveSpecAgentAllowedTools({
+      agentType: "coder",
+      tools: ["read", "bash", "write"],
+    });
+    const widenedReviewer = resolveSpecAgentAllowedTools({
+      agentType: "reviewer",
+      tools: ["read", "bash", "web_search"],
+    });
+
+    assert.deepEqual([...coder].sort(), [...SPECDEV_CODER_TOOLS].sort());
+    assert.deepEqual([...reviewer].sort(), [...SPECDEV_REVIEWER_TOOLS].sort());
+    assert.deepEqual([...narrowedCoder].sort(), ["read", "write"]);
+    assert.deepEqual([...widenedReviewer], ["read"]);
+    assert.equal(widenedReviewer.has("web_search"), false);
+  });
+});
+
 describe("runSpecCommand", () => {
   it("stops with a notice when no coder model is bound", async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), "mini-agent-spec-nocoder-"));
@@ -322,7 +366,7 @@ describe("runSpecCommand", () => {
         historyRef,
         getPermissionManager: () => manager,
         runDirectToolRef: subagentStub(calls, (call) =>
-          call.profile === "reviewer"
+          call.agentType === "reviewer"
             ? { content: passingVerdict(criteria), isError: false }
             : { content: "implemented src/a.ts and added a test", isError: false }),
         persistSessionSnapshot: async (messages) => {
@@ -333,25 +377,36 @@ describe("runSpecCommand", () => {
       }));
 
       // Both roles ran through the direct subagent tool, in the foreground.
-      const coderCall = calls.find((call) => call.profile === "coder");
-      const reviewerCall = calls.find((call) => call.profile === "reviewer");
+      const coderCall = calls.find((call) => call.agentType === "coder");
+      const reviewerCall = calls.find((call) => call.agentType === "reviewer");
       assert.ok(coderCall, "coder sub-agent was called");
       assert.ok(reviewerCall, "reviewer sub-agent was called");
       assert.equal(coderCall!.toolName, "subagent");
       assert.equal(coderCall!.runInBackground, false);
       assert.equal(reviewerCall!.runInBackground, false);
+      assert.equal(coderCall!.taskName, "specdev_coder");
+      assert.equal(coderCall!.agentType, "coder");
+      assert.equal(reviewerCall!.taskName, "specdev_reviewer");
+      assert.equal(reviewerCall!.agentType, "reviewer");
+      assert.deepEqual(coderCall!.tools, [...SPECDEV_CODER_TOOLS]);
+      assert.equal("profile" in coderCall!.args, false);
+      assert.equal("maxTurns" in coderCall!.args, false);
+      assert.ok(reviewerCall!.tools.includes("read"));
+      for (const forbidden of ["bash", "write", "edit", "patch", "delete"]) {
+        assert.ok(!reviewerCall!.tools.includes(forbidden), `reviewer tools must not include ${forbidden}`);
+      }
       // The coder receives the saved requirement; the reviewer receives the
       // criteria plus the coder report and must answer with a JSON verdict.
-      assert.match(coderCall!.task, /ship it/);
+      assert.match(coderCall!.message, /ship it/);
       // P1-3: the round-1 coder prompt carries the full rawMarkdown spec —
       // the 排除项 boundary text — not just the one-line document.prompt.
-      assert.match(coderCall!.task, /排除项/);
-      assert.match(reviewerCall!.task, /```json/);
+      assert.match(coderCall!.message, /排除项/);
+      assert.match(reviewerCall!.message, /```json/);
       for (const criterion of criteria) {
-        assert.ok(reviewerCall!.task.includes(criterion), `review prompt lists ${criterion}`);
+        assert.ok(reviewerCall!.message.includes(criterion), `review prompt lists ${criterion}`);
       }
       // P1-3: the reviewer's verify prompt also carries the full spec markdown.
-      assert.match(reviewerCall!.task, /排除项/, "reviewer prompt carries the full spec markdown");
+      assert.match(reviewerCall!.message, /排除项/, "reviewer prompt carries the full spec markdown");
 
       // Permission modes: elevated once for the coder, read-only for the review,
       // and back to the original mode at the end.
@@ -405,14 +460,16 @@ describe("runSpecCommand", () => {
       const historyRef: { current: AgentMessage[] } = { current: [] };
       const actions: TuiAction[] = [];
       let persisted = 0;
+      const requests: SpecAgentTaskRequest[] = [];
 
       const run = runSpecCommand(specRunDeps({
         cwd,
         actions,
         historyRef,
         isCurrentSession: () => isCurrent,
-        runAgentTask: async (profile) => {
-          if (profile === "coder") return "implemented the criterion";
+        runAgentTask: async (request) => {
+          requests.push(request);
+          if (request.agentType === "coder") return "implemented the criterion";
           beginReview();
           return reviewResult;
         },
@@ -428,6 +485,10 @@ describe("runSpecCommand", () => {
       assert.deepEqual(historyRef.current, [newSessionPrompt], "the completed verdict is not appended to the new session");
       assert.equal(persisted, 0, "the stale run does not persist a snapshot under the new session ID");
       assert.doesNotMatch(noticeDump(actions), /Spec complete/);
+      const coderRequest = requests.find((request) => request.agentType === "coder");
+      const reviewerRequest = requests.find((request) => request.agentType === "reviewer");
+      assert.deepEqual(coderRequest?.tools, [...SPECDEV_CODER_TOOLS]);
+      assert.deepEqual(reviewerRequest?.tools, [...SPECDEV_REVIEWER_TOOLS]);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -797,7 +858,7 @@ describe("runSpecCommand plan persistence", () => {
         cwd,
         actions: [],
         runDirectToolRef: subagentStub(calls, (call) =>
-          call.profile === "reviewer"
+          call.agentType === "reviewer"
             ? { content: passingVerdict(criteria), isError: false }
             : { content: "implemented", isError: false }),
       }));
@@ -837,7 +898,7 @@ describe("runSpecCommand plan persistence", () => {
         actions,
         getPermissionManager: () => permissionManager,
         runDirectToolRef: subagentStub([], (call) =>
-          call.profile === "reviewer"
+          call.agentType === "reviewer"
             ? { content: passingVerdict(criteria), isError: false }
             : { content: "implemented", isError: false }),
         runHostVerification: async (options) => {
@@ -1052,7 +1113,7 @@ describe("runSpecCommand P1 state-machine adversarial", () => {
         cwd,
         actions: [],
         runDirectToolRef: async (toolName, args) => {
-          if (args.profile === "coder") {
+          if (args.task_name === "specdev_coder") {
             // The edit bumps the spec revision WHILE the run is in flight;
             // the run must detect the revision mismatch and discard its
             // outcome instead of writing it back onto the new document.
@@ -1123,7 +1184,7 @@ describe("runSpecContinueCommand guards", () => {
     verdict: string,
   ): (toolName: string, args: Record<string, unknown>) => Promise<unknown> {
     return subagentStub(calls, (call) =>
-      call.profile === "reviewer"
+      call.agentType === "reviewer"
         ? { content: verdict, isError: false }
         : { content: "repair done", isError: false });
   }
@@ -1144,16 +1205,16 @@ describe("runSpecContinueCommand guards", () => {
       }));
 
       // Both sub-agents ran in the repair round.
-      assert.equal(calls.filter((call) => call.profile === "coder").length, 1);
-      assert.equal(calls.filter((call) => call.profile === "reviewer").length, 1);
+      assert.equal(calls.filter((call) => call.agentType === "coder").length, 1);
+      assert.equal(calls.filter((call) => call.agentType === "reviewer").length, 1);
 
       // P1-3: the repair coder prompt carries the full spec markdown — the
       // 排除项 boundary text from rawMarkdown, not just the one-line prompt.
-      const coderCall = calls.find((call) => call.profile === "coder")!;
-      assert.match(coderCall.task, /排除项/);
-      assert.match(coderCall.task, /writes src\/a\.ts/);
-      const reviewerCall = calls.find((call) => call.profile === "reviewer")!;
-      assert.match(reviewerCall.task, /排除项/);
+      const coderCall = calls.find((call) => call.agentType === "coder")!;
+      assert.match(coderCall.message, /排除项/);
+      assert.match(coderCall.message, /writes src\/a\.ts/);
+      const reviewerCall = calls.find((call) => call.agentType === "reviewer")!;
+      assert.match(reviewerCall.message, /排除项/);
 
       // The reservation was persisted before the coder launched: the post-run
       // state records round 3 with repairUsed=true.
@@ -1315,7 +1376,7 @@ describe("runSpecContinueCommand guards", () => {
         actions: [],
         runDirectToolRef: verdictStub(calls, passingVerdict(["writes src/b.ts"])),
       }));
-      assert.equal(calls.filter((call) => call.profile === "coder").length, 1);
+      assert.equal(calls.filter((call) => call.agentType === "coder").length, 1);
       const state = (await loadPlanDocument(cwd))?.requirement;
       assert.equal(state?.phase, "done");
       assert.equal(state?.round, 1, "a fresh lifecycle starts at round 1");
@@ -1324,11 +1385,11 @@ describe("runSpecContinueCommand guards", () => {
       // P1-3 fresh-path assertion: the round-1 coder prompt carries the
       // EDITED full spec markdown (实现 ship it v2), not just document.prompt
       // ("ship it").
-      const freshCoderCall = calls.find((call) => call.profile === "coder")!;
-      assert.match(freshCoderCall.task, /实现 ship it v2/);
-      assert.match(freshCoderCall.task, /writes src\/b\.ts/);
-      const freshReviewerCall = calls.find((call) => call.profile === "reviewer")!;
-      assert.match(freshReviewerCall.task, /实现 ship it v2/, "the reviewer verify prompt also carries the full spec");
+      const freshCoderCall = calls.find((call) => call.agentType === "coder")!;
+      assert.match(freshCoderCall.message, /实现 ship it v2/);
+      assert.match(freshCoderCall.message, /writes src\/b\.ts/);
+      const freshReviewerCall = calls.find((call) => call.agentType === "reviewer")!;
+      assert.match(freshReviewerCall.message, /实现 ship it v2/, "the reviewer verify prompt also carries the full spec");
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -1380,7 +1441,7 @@ describe("runSpecContinueCommand guards", () => {
         cwd,
         actions: actions1,
         runDirectToolRef: async (_toolName: string, args: Record<string, unknown>) => {
-          if (args.profile === "coder") throw new Error("repair crashed");
+          if (args.task_name === "specdev_coder") throw new Error("repair crashed");
           throw new Error("reviewer must not run");
         },
       }));
@@ -1447,7 +1508,7 @@ describe("runSpecContinueCommand guards", () => {
         cwd,
         actions,
         runDirectToolRef: subagentStub(calls, (call) =>
-          call.profile === "reviewer"
+          call.agentType === "reviewer"
             ? { content: passingVerdict(["writes src/a.ts"]), isError: false }
             : { content: "should not run", isError: false }),
       }));

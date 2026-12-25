@@ -85,7 +85,6 @@ async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promis
       skillRegistry,
       autoSubagent: request.options.autoSubagent,
       globalTokenBudget: request.options.globalTokenBudget,
-      maxTurns: request.options.maxTurns,
       runPolicy: request.options.runPolicy,
       initialBudgetUsage: request.options.initialBudgetUsage,
       isContinuation: request.options.isContinuation,
@@ -93,7 +92,6 @@ async function run(request: Extract<LoopWorkerRequest, { type: "run" }>): Promis
       workspaceSnapshot: request.options.workspaceSnapshot,
       agentsMd: request.options.agentsMd,
       memorySection: request.options.memorySection,
-      blockTurns: request.options.blockTurns,
       onEvent: (event: LoopEvent) => post({ type: "event", event }),
       getPendingUserMessages: async () => {
         const id = `pending-${++nextRequestId}`;

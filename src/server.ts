@@ -26,7 +26,6 @@ import { isAbortError, loadLlmConfigFromEnv, switchLlmModel, type ChatFn, type L
 import { customProviderModels, resolveModel, setPersistedCustomProviderModels, type ModelRef } from "./models.ts";
 import { loadProfileStore, loadProfileStoreSync, type CustomProviderProfile } from "./profile-store.ts";
 import {
-  MaxTurnsExceededError,
   RunStoppedError,
   type AgentLoopOptions,
   type AgentRunPolicy,
@@ -62,11 +61,9 @@ import {
   createSubagentBatchTool,
   createSubagentTaskTools,
   SubagentTaskRegistry,
-  defaultProfiles,
   loadAutoSubagentOptionsFromEnv,
   type AutoSubagentOptions,
   type SubagentEvent,
-  type SubagentProfile,
   type SubagentToolOptions,
 } from "./subagent/index.ts";
 import {
@@ -114,7 +111,6 @@ import type { TriggerEvent } from "./triggers/types.ts";
 import { registerGitRoutes } from "./server/routes/git.ts";
 import { registerModelRoutes } from "./server/routes/models.ts";
 import { registerModelProviderRoutes } from "./server/routes/model-providers.ts";
-import { registerSubagentProfileRoutes } from "./server/routes/subagent-profiles.ts";
 import { registerPlanActRoutes } from "./server/routes/plan-act.ts";
 import { registerPermissionRoutes } from "./server/routes/permissions.ts";
 import { registerSkillRoutes } from "./server/routes/skills.ts";
@@ -124,11 +120,7 @@ import { registerSessionRoutes } from "./server/routes/sessions.ts";
 import { registerBackgroundTaskRoutes } from "./server/routes/background-tasks.ts";
 import { safeEvent, isRetryableError } from "./server/serialization.ts";
 import { WorkspaceRegistry } from "./workspaces.ts";
-import {
-  DEFAULT_MAX_AUTO_CONTINUES,
-  runServerAgentTurn,
-  type AutoContinueEvent,
-} from "./server/turn-runner.ts";
+import { runServerAgentTurn } from "./server/turn-runner.ts";
 
 import { resolveContinueRun, resolveWebRunPolicy, type ContinueBudgetMode } from "./server/run-policy.ts";
 export { loadDefaultWebRunPolicyFromEnv } from "./server/run-policy.ts";
@@ -252,10 +244,6 @@ export type AgentServerOptions = {
   triggers?: boolean;
   preprocessors?: MessagePreprocessor[];
   chat?: ChatFn;
-  /** Explicit legacy mode: hard limit per block (with bounded automatic continuation). */
-  maxTurns?: number;
-  /** Additional blocks in legacy maxTurns mode. Default: 4. */
-  maxAutoContinues?: number;
   /** Web policy overrides. Precedence: these fields, environment variables, defaults. */
   runPolicy?: AgentRunPolicy;
   workspace?: string;
@@ -283,9 +271,7 @@ export type AgentServerOptions = {
   deepWikiEnabled?: boolean;
   mcpTools?: ToolProvider;
   mcpStatuses?: McpServerStatus[] | (() => McpServerStatus[]);
-  /** Pre-defined subagent profiles. When non-empty the `subagent` tool is registered. */
-  subagentProfiles?: SubagentProfile[];
-  /** Enable the subagent tool even without explicit profiles. Default: false. */
+  /** Enable the dynamic subagent tools. Default: false. */
   subagentEnabled?: boolean;
   /** Optional code-level preflight delegation. Disabled unless enabled. */
   autoSubagent?: AutoSubagentOptions;
@@ -460,8 +446,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
   const globalTokenBudget = options.globalTokenBudget ?? loadGlobalTokenBudgetFromEnv();
   const globalConcurrencyLimit = options.globalConcurrencyLimit ?? loadGlobalConcurrencyLimitFromEnv();
   const sessionConcurrencyLimit = options.sessionConcurrencyLimit ?? loadSessionSubagentConcurrencyLimitFromEnv();
-  const subagentProfiles = options.subagentProfiles ?? defaultProfiles;
-  const subagentEnabled = Boolean(options.subagentEnabled || options.subagentProfiles?.length);
+  const subagentEnabled = Boolean(options.subagentEnabled);
   const createSessionSubagentToolSet = (input: {
     sessionId: string;
     parentLlm: LlmConfig;
@@ -478,7 +463,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
       parentLlm: input.parentLlm,
       parentTools,
       taskRegistry,
-      profiles: subagentProfiles,
       preprocessors: options.preprocessors ?? [],
       signal: input.signal,
       chat: options.chat,
@@ -754,11 +738,9 @@ export function createAgentServer(options: AgentServerOptions): Express {
     session: Session,
     prompt: string,
     loop: AgentLoopOptions,
-    onAutoContinue?: (event: AutoContinueEvent) => void,
     turnOptions?: { runId?: string; isResume?: boolean; runPolicy?: AgentRunPolicy; budgetMode?: ContinueBudgetMode },
   ): Promise<AgentMessage[]> => runServerAgentTurn(session.messages, prompt, {
-    loop: { ...loop, maxTurns: options.maxTurns },
-    maxAutoContinues: options.maxAutoContinues,
+    loop,
     runPolicy: turnOptions?.runPolicy ?? effectiveRunPolicy,
     previousRunState: session.runState,
     budgetMode: turnOptions?.budgetMode,
@@ -770,7 +752,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
       session.runState = runState;
       await saveSession(session);
     },
-    onAutoContinue,
   });
   const updateSessionTodos = async (session: Session, snapshot: unknown): Promise<void> => {
     const todos = validateTodoSnapshot(snapshot);
@@ -971,9 +952,15 @@ export function createAgentServer(options: AgentServerOptions): Express {
                 ],
               };
             },
-            invoke: async ({ profile, task, sharedContext }) => {
+            invoke: async ({ taskName, agentType, message, sharedContext }) => {
               await context.pauseGate.wait(context.signal);
-              const result = await subagentTool.execute({ profile, task, sharedContext, runInBackground: false }, context.signal);
+              const result = await subagentTool.execute({
+                task_name: taskName,
+                ...(agentType ? { agent_type: agentType } : {}),
+                message,
+                sharedContext,
+                runInBackground: false,
+              }, context.signal);
               const text = contentAsString(result.content);
               if (result.isError) throw new Error(text);
               return text;
@@ -1003,7 +990,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
               void context.emit(event.type, undefined, { event });
             },
           }),
-          (event) => { void context.emit(event.type, undefined, { event }); },
         );
         context.job.messages = session.messages;
         await context.emit("session_snapshot", "background job updated session history", {
@@ -1338,13 +1324,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
     storePath: options.modelConfigPath,
   });
 
-  // ── Subagent profile hot-update API ────────────────────────────────────────
-
-  registerSubagentProfileRoutes(app, {
-    getProfiles: () => options.subagentProfiles ?? defaultProfiles,
-    setProfiles: (profiles) => { options.subagentProfiles = profiles; },
-  });
-
   registerSessionPresentationRoutes(app, { hasSession: (id) => sessions.has(id), store: sessionPresentation });
 
 
@@ -1583,7 +1562,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
             }
           },
         }),
-        (event) => send(event),
       );
 
       const lastAssistant = [...session.messages].reverse().find((message) => message.role === "assistant");
@@ -1631,7 +1609,7 @@ export function createAgentServer(options: AgentServerOptions): Express {
       }
       if (isAbortError(err)) {
         send({ type: "aborted", message: "已停止生成" });
-      } else if (!(err instanceof RunStoppedError) && !(err instanceof MaxTurnsExceededError)) {
+      } else if (!(err instanceof RunStoppedError)) {
         send({ type: "error", message, retryable: isRetryableError(message) });
       }
       await saveSession(session);
@@ -1805,7 +1783,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
               }
             },
           }),
-          (event) => send(event),
         );
       } catch (err) {
         const currentUserContent: ContentPart[] | string = userContent ?? input.modelPrompt;
@@ -1817,10 +1794,10 @@ export function createAgentServer(options: AgentServerOptions): Express {
             { role: "user", content: currentUserContent },
           ];
         }
-        if (!(err instanceof RunStoppedError) && !(err instanceof MaxTurnsExceededError)) await saveSession(session);
+        if (!(err instanceof RunStoppedError)) await saveSession(session);
         if (isAbortError(err)) {
           send({ type: "aborted", message: "已停止生成" });
-        } else if (!(err instanceof RunStoppedError) && !(err instanceof MaxTurnsExceededError)) {
+        } else if (!(err instanceof RunStoppedError)) {
           const message = err instanceof Error ? err.message : String(err);
           send({ type: "error", message, retryable: isRetryableError(message) });
         }
@@ -1913,13 +1890,6 @@ export function createAgentServer(options: AgentServerOptions): Express {
         onSubagentEvent: (subEvent) => send(safeEvent(subEvent)),
       });
 
-      send({
-        type: "auto_continue",
-        attempt: 1,
-        maxAutoContinues: options.maxAutoContinues ?? DEFAULT_MAX_AUTO_CONTINUES,
-        messageCount: session.messages.length,
-      });
-
       try {
         session.messages = await runSessionTurn(
           session,
@@ -1947,14 +1917,13 @@ export function createAgentServer(options: AgentServerOptions): Express {
               }
             },
           }),
-          (event) => send(event),
           { isResume: true, ...continuation },
         );
       } catch (err) {
-        if (!(err instanceof RunStoppedError) && !(err instanceof MaxTurnsExceededError)) await saveSession(session);
+        if (!(err instanceof RunStoppedError)) await saveSession(session);
         if (isAbortError(err)) {
           send({ type: "aborted", message: "已停止生成" });
-        } else if (!(err instanceof RunStoppedError) && !(err instanceof MaxTurnsExceededError)) {
+        } else if (!(err instanceof RunStoppedError)) {
           const message = err instanceof Error ? err.message : String(err);
           send({ type: "error", message, retryable: isRetryableError(message) });
         }
@@ -2032,7 +2001,6 @@ async function startServer(): Promise<void> {
       mcpStatuses: () => mcpRuntime.statuses(),
       preprocessors: vision ? [createVisionPreprocessor(vision)] : [],
       subagentEnabled: process.env.MINI_AGENT_SUBAGENT !== "0",
-      subagentProfiles: defaultProfiles,
       autoSubagent: loadAutoSubagentOptionsFromEnv(),
       sandbox: sandboxConfig,
       sandboxRunner,

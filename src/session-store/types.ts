@@ -19,10 +19,13 @@ export type PersistedTodoItem = {
 
 export type WebRunStatus = "running" | "completed" | "paused" | "interrupted" | "failed";
 export type WebRunReason =
+  /** @deprecated Legacy persisted reason; new runs have no turn-count limit. */
   | "iteration_limit_reached"
   /** @deprecated Use `iteration_limit_reached`; retained while old sessions are still read. */
   | "step_limit"
   | "budget_exhausted"
+  | "hook_stopped"
+  /** @deprecated Legacy persisted reason; new runs have no turn-count limit. */
   | "safety_cap_reached"
   | "context_exhausted"
   | "stalled"
@@ -46,7 +49,6 @@ export type WebRunState = {
   reason?: WebRunReason;
   details?: string;
   stepsUsed: number;
-  maxSteps: number;
   budgetUsage?: WebRunBudgetUsage;
   /** Usage across all allocations in this session, including the current allocation. */
   cumulativeBudgetUsage?: WebRunBudgetUsage;

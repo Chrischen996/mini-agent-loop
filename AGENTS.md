@@ -34,7 +34,7 @@ There is no configured lint script. Tests do not require an API key; live CLI/TU
 ## Editing rules and invariants
 
 - TypeScript is strict and uses NodeNext resolution. Preserve explicit local `.ts` import extensions and `async`/streaming behavior.
-- Validate tool arguments before execution. Tool failures must become `isError` tool-result messages, not crash the loop; every tool call gets a result before the next LLM call; `maxTurns` remains a hard stop.
+- Validate tool arguments before execution. Tool failures must become `isError` tool-result messages, not crash the loop; every tool call gets a result before the next LLM call. There is no `maxTurns` hard stop: runs finish on a final answer, no pending tool work/input, a hook stop, cancellation/interruption, error, or budget exhaustion. Subagents are spawned dynamically with model-chosen `task_name` and `message` rather than fixed specialist profiles.
 - Treat workspace boundaries and symlink protection as security constraints. Do not weaken permission checks, sandboxing, MCP opt-in, or path validation to make a test pass.
 - Permission modes are `plan` (default, analysis/read-only) and `bypass`; keep behavior consistent across CLI, server, and TUI.
 - The sole terminal UI is the Claude Code-style Ink/React client (`npm run tui`, `src/tui/ink-main.tsx`, `dist/tui.js`). Do not reintroduce a pi-tui, raw-ANSI, or legacy TUI entrypoint. The incremental stdout adapter must not emit full-screen `ESC[2J` clears while streaming.

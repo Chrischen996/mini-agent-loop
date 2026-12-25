@@ -10,7 +10,16 @@ export type SubagentTaskRecord = {
   taskId: string;
   ownerSessionId?: string;
   task: string;
+  /** Dynamic child name chosen by the parent model. */
+  taskName?: string;
+  /** Canonical agent path derived from the parent path and taskName. */
+  agentPath?: string;
+  /** Optional agent type config layer. */
+  agentType?: string;
+  /** @deprecated Legacy persisted profile name from older task records. */
   profile?: string;
+  /** Parent-history snapshot retained until a detached worker finishes its first run. */
+  forkedHistory?: AgentMessage[];
   args: Omit<SubagentArgs, "action" | "taskIds" | "taskId" | "waitTimeoutMs" | "waitMode">;
   status: SubagentTaskStatus;
   runInBackground: boolean;
@@ -343,6 +352,7 @@ export class SubagentTaskRegistry {
     record.messages = update.messages;
     record.runtime = update.runtime;
     record.endedAt = new Date().toISOString();
+    delete record.forkedHistory;
     await this.persist(taskId);
     this.active.delete(taskId);
     this.notify();

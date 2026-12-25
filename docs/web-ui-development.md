@@ -26,7 +26,7 @@
 ### 核实过的后端协议（feature/claude-code-terminal，src/server.ts + src/server/routes/）
 
 - 消息提交：`POST /api/sessions/:id/messages`，JSON body `{ prompt }`（另支持 multipart images/documents）；响应 `application/x-ndjson`
-- 流事件（safeEvent 实测形状）：首事件 `user`（回显）；`assistant_delta {text, kind: reasoning|answer}`；`assistant_deltas {reasoning?, answer?}`（合并帧）；`assistant`（消息边界，content + tools 摘要）；`tool_start {id,name,arguments}`；`tool_end {id,name,isError,preview}`；`permission_required {requestId,tool,arguments,risk,source}`；`error {message,retryable?}`；`aborted {message}`；`done {messageCount}`；`context_compacted`、`max_turns`、`retry_attempt`、`model_switched`、`attempt_reset`、`subagent_start`、`budget_warning` 等；**plan-act 事件无 `type` 字段**，形状为 `{ eventType, ... }`
+- 流事件（safeEvent 实测形状）：首事件 `user`（回显）；`assistant_delta {text, kind: reasoning|answer}`；`assistant_deltas {reasoning?, answer?}`（合并帧）；`assistant`（消息边界，content + tools 摘要）；`tool_start {id,name,arguments}`；`tool_end {id,name,isError,preview}`；`permission_required {requestId,tool,arguments,risk,source}`；`error {message,retryable?}`；`aborted {message}`；`done {messageCount}`；`run_stopped`、`context_compacted`、`retry_attempt`、`model_switched`、`attempt_reset`、`subagent_start`、`budget_warning` 等；**plan-act 事件无 `type` 字段**，形状为 `{ eventType, ... }`
 - 取消语义：客户端 abort fetch → 服务端 `request.on("aborted")` / `response.on("close")` → 内部 AbortController → 任务真实停止（**无需新增 cancel API**，1.md §6.2 前提不成立）
 - 409 = session busy；404 = session 不存在；`DELETE /api/sessions/:id` 返回 204 无 body
 - `GET /api/sessions/:id` 返回 `messages`（safeMessage 形状：user content 归一为 string；assistant 可带 `toolCalls[{id,name,arguments}]`；tool 带 `toolCallId/isError`）

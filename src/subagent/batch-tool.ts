@@ -13,6 +13,14 @@ import {
 } from "./async-batch.ts";
 import { buildSubagentBatchParameters } from "./tool-schemas.ts";
 import { resolveSharedGlobalBudgetState } from "./tool-runtime.ts";
+import {
+  normalizeSubagentBatchTasks,
+  resolveBatchTaskName,
+  sanitizeForkHistory,
+  validateBatchTasks,
+} from "./tool-helpers.ts";
+import { withSubagentParentRuntime } from "./runtime-context.ts";
+import type { AgentMessage } from "../types.ts";
 
 const DEFAULT_MAX_CONCURRENCY_BATCH = 0; // 0 = unlimited (all concurrent)
 const SUBAGENT_BATCH_TOOL_NAME = "subagent_batch";
@@ -227,12 +235,7 @@ export function createSubagentBatchToolImpl(
     ? { ...options, globalBudgetState: configuredGlobalBudgetState }
     : options;
   const singleTool = createSingleTool(normalizedOptions);
-  const { profiles = [], launchAsyncBatch, batchWorkerJobId } = normalizedOptions;
-
-  const profileEnum =
-    profiles.length > 0
-      ? profiles.map((p) => p.name)
-      : undefined;
+  const { launchAsyncBatch, batchWorkerJobId } = normalizedOptions;
 
   return {
     name: SUBAGENT_BATCH_TOOL_NAME,
@@ -252,7 +255,7 @@ export function createSubagentBatchToolImpl(
       idempotentHint: false,
       openWorldHint: false,
     },
-    parameters: buildSubagentBatchParameters({ profileEnum }),
+    parameters: buildSubagentBatchParameters(),
 
     execute: async (args: SubagentBatchArgs, execSignal?: AbortSignal, execution?: ToolExecutionOptions): Promise<import("../tools/types.ts").ToolResult> => {
       let growth: ReturnType<typeof planGrowthWaves> | undefined;
@@ -265,8 +268,27 @@ export function createSubagentBatchToolImpl(
         growth = planGrowthWaves(args.growth);
         args = { ...args, tasks: growth.tasks };
       }
+      if (args.tasks?.length) {
+        const normalizedTasks = normalizeSubagentBatchTasks(args.tasks);
+        const taskValidationError = validateBatchTasks(normalizedTasks);
+        if (taskValidationError) return { content: taskValidationError, isError: true };
+        args = { ...args, tasks: normalizedTasks };
+      }
       const ownerSessionId = execution?.sessionId ?? normalizedOptions.parentRuntime?.executionContext?.sessionId;
-      const executeAsyncTask = async (task: SubagentBatchTask, dependencyContext: string, taskId: string) => {
+      const shouldForkParentHistory = (args.tasks ?? []).some((task) =>
+        (task.fork_turns ?? (task.inheritContextHistory === false ? "none" : "all")) === "all");
+      const rawParentHistory = shouldForkParentHistory
+        ? normalizedOptions.parentRuntime?.history ?? normalizedOptions.getParentHistory?.()
+        : undefined;
+      const parentHistory = rawParentHistory
+        ? sanitizeForkHistory(structuredClone(rawParentHistory))
+        : undefined;
+      const executeAsyncTask = async (
+        task: SubagentBatchTask,
+        dependencyContext: string,
+        taskId: string,
+        forkedHistory?: AgentMessage[],
+      ) => {
         const existing = await normalizedOptions.taskRegistry?.get(taskId, ownerSessionId);
         if (existing?.status === "completed") return { content: existing.result ?? "", isError: existing.isError, partial: existing.partial };
         if (existing?.status === "failed" || existing?.status === "cancelled") {
@@ -277,16 +299,19 @@ export function createSubagentBatchToolImpl(
           ...(existing?.status === "interrupted" ? { resumeFrom: taskId } : {}),
           ...(task._callBudgetReserved ? { _callBudgetReserved: true } : {}),
           runInBackground: false,
+          task_name: resolveBatchTaskName(task),
+          message: task.task,
           task: task.task,
-          profile: task.profile,
+          ...(task.agent_type ? { agent_type: task.agent_type } : {}),
+          ...(task.fork_turns ? { fork_turns: task.fork_turns } : {}),
           model: task.model,
-          maxTurns: task.maxTurns,
           sharedContext: [task.sharedContext, dependencyContext].filter(Boolean).join("\\n\\n"),
           thinkingMode: task.thinkingMode,
           maxThinkingEscalations: task.maxThinkingEscalations,
           contextPolicy: task.contextPolicy,
           skillNames: task.skillNames,
           inheritContextHistory: task.inheritContextHistory,
+          ...(forkedHistory ? { _parentHistory: sanitizeForkHistory(forkedHistory) } : {}),
           ...(task.isolation ? { isolation: task.isolation } : {}),
           tokenBudget: task.tokenBudget,
         }, execSignal, execution);
@@ -379,6 +404,10 @@ export function createSubagentBatchToolImpl(
               }),
             };
           });
+          const batchWorkerOptions = withSubagentParentRuntime(
+            normalizedOptions.batchWorkerOptions ?? {},
+            normalizedOptions.parentRuntime,
+          );
           submittedJobId = await submitBatch(
             preparedTasks,
             executeAsyncTask,
@@ -387,7 +416,8 @@ export function createSubagentBatchToolImpl(
             {
               deferExecution: deferred,
               ownerSessionId,
-              ...(normalizedOptions.batchWorkerOptions ? { workerOptions: normalizedOptions.batchWorkerOptions } : {}),
+              ...(parentHistory ? { parentHistory } : {}),
+              ...(Object.keys(batchWorkerOptions).length > 0 ? { workerOptions: batchWorkerOptions } : {}),
             },
           );
           if (deferred) await runBatchJob(submittedJobId);
@@ -484,16 +514,19 @@ export function createSubagentBatchToolImpl(
             {
               runInBackground: false,
               ...(callBudgetReserved ? { _callBudgetReserved: true } : {}),
+              task_name: resolveBatchTaskName(task),
+              message: task.task,
               task: task.task,
-              profile: task.profile,
+              ...(task.agent_type ? { agent_type: task.agent_type } : {}),
+              ...(task.fork_turns ? { fork_turns: task.fork_turns } : {}),
               model: task.model,
-              maxTurns: task.maxTurns,
               sharedContext: task.sharedContext,
               thinkingMode: task.thinkingMode,
               maxThinkingEscalations: task.maxThinkingEscalations,
               contextPolicy: task.contextPolicy,
               skillNames: task.skillNames,
               inheritContextHistory: task.inheritContextHistory,
+              ...(parentHistory ? { _parentHistory: parentHistory } : {}),
               ...(task.isolation ? { isolation: task.isolation } : {}),
               tokenBudget,
             },

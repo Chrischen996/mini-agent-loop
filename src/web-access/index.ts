@@ -5,10 +5,13 @@ import { resolveWorkspacePath } from "../workspace.ts";
 import type { ContentPart, ImageMimeType } from "../types.ts";
 import { resolveToolProvider, type Tool, type ToolProvider, type ToolResult, type ToolExecutionOptions } from "../tools/types.ts";
 import {
+  normalizeSearchProviderSelection,
   searchWithFallback,
   setBuiltinSearchProvider,
 } from "./search-providers.ts";
 import type {
+  SearchProviderName,
+  SearchProviderSelection,
   SearchOptions as ProviderSearchOptions,
   SearchResponse as ProviderSearchResponse,
   McpSearchAuthorization,
@@ -200,21 +203,66 @@ function optionalNumber(value: unknown, label: string, min: number, max: number)
   return Math.min(max, Math.max(min, value));
 }
 
-function providerSelection(value: unknown): unknown {
-  if (value === undefined) return undefined;
-  if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
-  if (Array.isArray(value)) return stringList(value, "provider", 20).map((entry) => entry.toLowerCase());
-  throw new Error("provider must be a provider name or a non-empty provider array");
-}
+const PROVIDER_API_KEY_ENV: Partial<Record<SearchProviderName, string>> = {
+  openai: "OPENAI_API_KEY",
+  brave: "BRAVE_API_KEY",
+  parallel: "PARALLEL_API_KEY",
+  tinyfish: "TINYFISH_API_KEY",
+  search1api: "SEARCH1API_KEY",
+  searchinfinity: "SEARCHINFINITY_API_KEY",
+  querit: "QUERIT_API_KEY",
+  tavily: "TAVILY_API_KEY",
+  serpdive: "SERPDIVE_API_KEY",
+  kagi: "KAGI_API_KEY",
+  ollama: "OLLAMA_API_KEY",
+  exa: "EXA_API_KEY",
+  perplexity: "PERPLEXITY_API_KEY",
+  gemini: "GEMINI_API_KEY",
+  anysearch: "ANYSEARCH_API_KEY",
+  xai: "XAI_API_KEY",
+  brightdata: "BRIGHTDATA_API_KEY",
+  serpbase: "SERPBASE_API_KEY",
+};
 
-/** Read the persisted search config (if any) to inject a Tavily/Brave/Exa key. */
-function loadSearchConfig(): { provider?: string; apiKey?: string; baseUrl?: string } {
+/** Read the persisted search config (if any). */
+function loadSearchConfig(): {
+  provider?: SearchProviderName;
+  apiKey?: string;
+  baseUrl?: string;
+} {
   const config = loadSearchConfigSync();
   if (!config) return {};
   return {
     ...(config.provider ? { provider: config.provider } : {}),
     ...(config.apiKey ? { apiKey: config.apiKey } : {}),
     ...(config.baseUrl ? { baseUrl: config.baseUrl } : {}),
+  };
+}
+
+/**
+ * Apply persisted config through the environment expected by pi-web-access.
+ * A single apiKey belongs to the configured provider (or the explicit
+ * provider when no configured provider exists); it is never guessed for an
+ * unrelated provider.
+ */
+function installSearchConfigEnv(
+  provider: SearchProviderSelection | undefined,
+  config: { provider?: SearchProviderName; apiKey?: string; baseUrl?: string },
+): () => void {
+  const restores: Array<() => void> = [];
+  const keyProvider = config.provider && PROVIDER_API_KEY_ENV[config.provider]
+    ? config.provider
+    : typeof provider === "string" && PROVIDER_API_KEY_ENV[provider]
+      ? provider
+      : undefined;
+  if (config.apiKey && keyProvider) {
+    restores.push(installTemporaryEnv(PROVIDER_API_KEY_ENV[keyProvider]!, config.apiKey));
+  }
+  if (config.baseUrl) {
+    restores.push(installTemporaryEnv("SEARXNG_BASE_URL", config.baseUrl));
+  }
+  return () => {
+    for (const restore of restores.reverse()) restore();
   };
 }
 
@@ -317,7 +365,7 @@ function searchSchema(): Record<string, unknown> {
       includeContent: { type: "boolean", description: "Fetch full source content for later retrieval" },
       recencyFilter: { type: "string", enum: ["day", "week", "month", "year"] },
       domainFilter: { type: "array", items: { type: "string" } },
-      provider: { description: "Provider name or a provider array" },
+      provider: { description: "Provider name, array of built-in providers, auto, or all" },
     },
     additionalProperties: false,
   };
@@ -369,7 +417,7 @@ function sourceCheckSchema(): Record<string, unknown> {
       fetchContent: { type: "boolean" },
       recencyFilter: { type: "string", enum: ["day", "week", "month", "year"] },
       domainFilter: { type: "array", items: { type: "string" } },
-      provider: { description: "Provider name or a provider array" },
+      provider: { description: "Provider name, array of built-in providers, auto, or all" },
     },
     required: ["claim"],
     additionalProperties: false,
@@ -492,11 +540,14 @@ function createModuleAccessors(options: WebAccessToolOptions): WebAccessModuleAc
 import { loadSearchConfigSync } from "../search-config/index.ts";
 
 export {
+  BUILTIN_SEARCH_PROVIDERS,
   createDuckDuckGoProvider,
   createMcpSearchProvider,
   createBuiltinProvider,
   clearSearchProviderCache,
+  normalizeSearchProviderSelection,
   type SearchProviderName,
+  type SearchProviderSelection,
   type SearchProviderConfig,
   type SearchOptions,
 } from "./search-providers.ts";
@@ -504,6 +555,19 @@ export {
 export function createWebAccessTools(cwd: string, options: WebAccessToolOptions = {}): Tool[] {
   const resolvedCwd = path.resolve(cwd);
   const modules = createModuleAccessors(options);
+
+  const configureBuiltinSearch = (): void => {
+    setBuiltinSearchProvider(async (query, searchOptions: ProviderSearchOptions) => {
+      const mod = await modules.search();
+      return toProviderSearchResponse(await mod(query, {
+        ...(searchOptions.numResults !== undefined ? { numResults: searchOptions.numResults } : {}),
+        ...(searchOptions.recencyFilter ? { recencyFilter: searchOptions.recencyFilter } : {}),
+        ...(searchOptions.domainFilter ? { domainFilter: searchOptions.domainFilter } : {}),
+        ...(searchOptions.signal ? { signal: searchOptions.signal } : {}),
+        ...(searchOptions.provider !== undefined ? { provider: searchOptions.provider } : {}),
+      }));
+    });
+  };
 
   const webSearch: Tool = {
     name: "web_search",
@@ -522,29 +586,11 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
         const recencyFilter = optionalRecency(args.recencyFilter);
         const domainFilter = args.domainFilter === undefined ? undefined : stringList(args.domainFilter, "domainFilter", 50);
         const searchConfig = loadSearchConfig();
-        const provider = providerSelection(args.provider) ?? searchConfig.provider;
+        const provider = normalizeSearchProviderSelection(args.provider)
+          ?? normalizeSearchProviderSelection(searchConfig.provider);
         const includeContent = args.includeContent === true;
-        // Persisted search config (e.g. Tavily key from ~/.mini-agent/search.json).
-        const needsKey = provider === "tavily" || provider === "brave" || provider === "exa";
-        const envVar = provider === "tavily"
-          ? "TAVILY_API_KEY"
-          : provider === "brave" ? "BRAVE_API_KEY" : "EXA_API_KEY";
-        // Inject the persisted key for the duration of this call only. The
-        // underlying module reads its credential from the environment, and
-        // mutating it globally would leak the key to unrelated requests.
-        const restoreEnv = needsKey && searchConfig.apiKey
-          ? installTemporaryEnv(envVar, searchConfig.apiKey)
-          : undefined;
-        // Set the built-in provider so the three-layer registry can fall back to it.
-        setBuiltinSearchProvider(async (q, opts: ProviderSearchOptions) => {
-          const mod = await modules.search();
-          return toProviderSearchResponse(await mod(q, {
-            ...(opts.numResults !== undefined ? { numResults: opts.numResults } : {}),
-            ...(opts.recencyFilter ? { recencyFilter: opts.recencyFilter } : {}),
-            ...(opts.domainFilter ? { domainFilter: opts.domainFilter } : {}),
-            ...(opts.signal ? { signal: opts.signal } : {}),
-          }));
-        });
+        configureBuiltinSearch();
+        const restoreEnv = installSearchConfigEnv(provider, searchConfig);
         const queryResults: StoredQuery[] = [];
         const inlineContent: ExtractedContent[] = [];
         try {
@@ -555,9 +601,7 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
               ...(numResults !== undefined ? { numResults } : {}),
               ...(recencyFilter ? { recencyFilter } : {}),
               ...(domainFilter ? { domainFilter } : {}),
-              ...(typeof provider === "string"
-                ? { provider: provider as import("./search-providers.ts").SearchProviderName }
-                : {}),
+              ...(provider !== undefined ? { provider } : {}),
               signal,
             }, {
               tools: resolveToolProvider(options.mcpTools ?? []),
@@ -693,7 +737,7 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
     source: WEB_SOURCE,
     annotations: { readOnlyHint: true, openWorldHint: true },
     parameters: sourceCheckSchema(),
-    async execute(rawArgs, signal) {
+    async execute(rawArgs, signal, execution?: ToolExecutionOptions) {
       const args = asRecord(rawArgs);
       try {
         throwIfAborted(signal);
@@ -703,24 +747,35 @@ export function createWebAccessTools(cwd: string, options: WebAccessToolOptions 
         const numResults = optionalNumber(args.numResults, "numResults", 1, 20) ?? 5;
         const recencyFilter = optionalRecency(args.recencyFilter);
         const domainFilter = args.domainFilter === undefined ? undefined : stringList(args.domainFilter, "domainFilter", 50);
-        const provider = providerSelection(args.provider);
-        const search = await modules.search();
+        const searchConfig = loadSearchConfig();
+        const provider = normalizeSearchProviderSelection(args.provider)
+          ?? normalizeSearchProviderSelection(searchConfig.provider);
+        configureBuiltinSearch();
+        const restoreEnv = installSearchConfigEnv(provider, searchConfig);
         const searches: StoredQuery[] = [];
-        for (const query of queries) {
-          throwIfAborted(signal);
-          try {
-            const response = await search(query, {
-              numResults,
-              ...(recencyFilter ? { recencyFilter } : {}),
-              ...(domainFilter ? { domainFilter } : {}),
-              ...(provider !== undefined ? { provider } : {}),
-              signal,
-            });
-            searches.push({ query, answer: response.answer ?? "", results: response.results ?? [], error: null, provider: response.provider });
-          } catch (error) {
-            if (isAbortError(error)) throw error;
-            searches.push({ query, answer: "", results: [], error: errorMessage(error) });
+        try {
+          for (const query of queries) {
+            throwIfAborted(signal);
+            try {
+              const response = await searchWithFallback(query, {
+                numResults,
+                ...(recencyFilter ? { recencyFilter } : {}),
+                ...(domainFilter ? { domainFilter } : {}),
+                ...(provider !== undefined ? { provider } : {}),
+                signal,
+              }, {
+                tools: resolveToolProvider(options.mcpTools ?? []),
+                authorize: options.mcpApproval,
+                permissionMode: execution?.permissionMode,
+              });
+              searches.push({ query, answer: response.answer ?? "", results: response.results ?? [], error: null, provider: response.provider });
+            } catch (error) {
+              if (isAbortError(error)) throw error;
+              searches.push({ query, answer: "", results: [], error: errorMessage(error) });
+            }
           }
+        } finally {
+          restoreEnv();
         }
         const allResults = searches.flatMap((entry) => entry.results.map((result, index) => ({ ...result, rank: index + 1 })));
         const fetched = args.fetchContent === true && allResults.length > 0

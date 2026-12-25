@@ -1,8 +1,12 @@
 # Subagent 下一代升级方案
 
-> **当前状态**：Subagent 基础设施已完善（独立上下文、profile、maxTurns、partial results、auto-continue），测试覆盖 99 个用例全部通过。
+> **当时状态（2026-09）**：Subagent 基础设施已完善（独立上下文、profile、maxTurns、partial results、auto-continue），测试覆盖 99 个用例全部通过。
 >
 > **升级目标**：从"工具级子代理"升级到"协作式智能体编排"，支持更复杂的多 Agent 场景。
+>
+> **历史说明（2026-09）**：本文保留当时的方案与示例。当前运行时已移除预定义
+> subagent profile 与 `maxTurns`；子代理由模型用动态 `task_name` + `message`
+> 创建，并可选使用 `agent_type`、`fork_turns` 和预算/策略退出。
 
 ---
 

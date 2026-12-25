@@ -23,7 +23,7 @@ const echoTool: Tool = {
 };
 
 describe("server execution lifecycle and resume", () => {
-  it("saves progress on step limit and resumes with continueSession", async () => {
+  it("saves progress on budget exhaustion and resumes with continueSession", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "mini-agent-server-lifecycle-"));
     const workspace = path.join(root, "workspace");
     await mkdir(workspace);
@@ -35,8 +35,7 @@ describe("server execution lifecycle and resume", () => {
         workspace,
         dataDir: root,
         tools: [echoTool],
-        maxTurns: 2,
-        maxAutoContinues: 0, // exactly 2 steps total before pause
+        runPolicy: { toolCallBudget: 2 },
         chat: async () => {
           chatCallCount += 1;
           if (chatCallCount <= 2) {
@@ -53,17 +52,17 @@ describe("server execution lifecycle and resume", () => {
       const created = await request(app).post("/api/sessions");
       const sessionId = (created.body as { id: string }).id;
 
-      // 1. Send first prompt -> hits 2 turns limit -> paused
+      // 1. Send first prompt -> hits tool budget -> paused
       const runRes = await request(app)
         .post(`/api/sessions/${sessionId}/messages`)
         .send({ prompt: "do a 3-step task" });
       assert.equal(runRes.status, 200);
 
-      // 2. Query session state: must be persisted as paused with iteration_limit_reached
+      // 2. Query session state: must be persisted as paused with budget_exhausted
       const detailRes = await request(app).get(`/api/sessions/${sessionId}`);
       assert.equal(detailRes.status, 200);
       assert.equal(detailRes.body.runState?.status, "paused");
-      assert.equal(detailRes.body.runState?.reason, "iteration_limit_reached");
+      assert.equal(detailRes.body.runState?.reason, "budget_exhausted");
       assert.equal(detailRes.body.runState?.stepsUsed, 2);
 
       // 3. Trigger continue -> completes remaining work

@@ -26,7 +26,6 @@ const tools = createDefaultTools(process.cwd(), {
 const messages = await runAgentLoop("Add rate limiting to the API", {
   llm,
   tools,
-  maxTurns: 20,
   autoValidate: true,
   // Write access is an explicit choice for an embedded coding agent.
   permissionMode: "bypass",
@@ -46,9 +45,11 @@ and checkpoint tools created by the loop.
 Hosts that already own tool authorization can pass `authorizeTool` or a
 `permissionTurn`; the loop preserves that permission boundary. `ask` mode
 requires one of those host-provided contexts, since a headless SDK call cannot
-display an interactive approval request. `maxTurns` provides a hard stop, while
-`autoValidate` runs the configured validation after successful write-like tool
-calls.
+display an interactive approval request. There is no `maxTurns` hard stop:
+runs finish when the model returns a final answer, no pending tool work or
+input remains, a hook stops the run, the caller cancels/interrupts, an error
+occurs, or a configured budget is exhausted. `autoValidate` runs the configured
+validation after successful write-like tool calls.
 
 ## Configure a model directly
 
@@ -70,12 +71,13 @@ history, and active tools.
 
 ## Add subagent delegation
 
-Subagents reuse the parent's model and tool set. Profiles limit which tools a
-child may use and how many turns it can run:
+The parent model dynamically spawns subagents with a chosen `task_name` and
+`message`. There are no fixed specialist profiles or preset profile enums; the
+child inherits the parent's model and tool set by default and has no turn-count
+cap:
 
 ```typescript
 import {
-  coderProfile,
   createSubagentTool,
   createDefaultTools,
   loadLlmConfigFromEnv,
@@ -89,21 +91,34 @@ const tools = createDefaultTools(process.cwd(), {
 const delegate = createSubagentTool({
   parentLlm: llm,
   parentTools: tools,
-  profiles: [coderProfile],
   maxDepth: 2,
 });
 
 const messages = await runAgentLoop("Refactor the authentication module", {
   llm,
   tools: [...tools, delegate],
-  maxTurns: 20,
   permissionMode: "bypass",
 });
 ```
 
-The package also exports `researcherProfile`, `webResearcherProfile`, and
-`reviewerProfile`. Create a custom `SubagentProfile` to define a specialized
-role, prompt, allowed tools, and turn limit.
+A model-facing spawn call looks like:
+
+```json
+{
+  "task_name": "trace_auth",
+  "message": "Trace the authentication flow and report its entry points."
+}
+```
+
+`task_name` is required and must match `^[a-z0-9_]+$`; `root`, `.`, and `..`
+are reserved. The canonical `agentPath` is derived from the parent path, for
+example `/root/trace_auth`. `message` is required for model calls (`task`
+remains accepted as a host-side compatibility alias). `agent_type` is optional
+and only selects a host/role configuration layer rather than a fixed
+specialist. `fork_turns` defaults to `all` (inherit available parent history)
+and also accepts `none`. Hosts can override tools or model per call, and child
+runs end by the same final-answer, input/hook stop, cancellation, error, or
+budget rules as the parent.
 
 ## Embed the HTTP server
 
@@ -131,6 +146,7 @@ details.
 
 The package root exports the loop functions and their option/history types,
 permission manager and permission contracts, tool factories and types, LLM
-configuration helpers, subagent factories and profiles, background subagent
-task registry/lifecycle APIs, and the HTTP server factory. Package consumers
-can rely on these exports without importing implementation files under `src/`.
+configuration helpers, dynamic subagent factories and task types, background
+subagent task registry/lifecycle APIs, and the HTTP server factory. Package
+consumers can rely on these exports without importing implementation files
+under `src/`.

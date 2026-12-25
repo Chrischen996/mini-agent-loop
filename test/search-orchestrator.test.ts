@@ -19,9 +19,10 @@ import {
   parseSearchPlan,
   resolveTaskModel,
   runSearchOrchestration,
+  type SearchOrchestrationEvent,
 } from "../src/orchestration/search-orchestrator.ts";
-import { webResearcherProfile, defaultProfiles } from "../src/subagent/profiles.ts";
 import { createSubagentTool } from "../src/subagent/index.ts";
+import type { SubagentArgs } from "../src/subagent/types.ts";
 import { createWebAccessTools } from "../src/web-access/index.ts";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -81,66 +82,88 @@ function makeOptions(overrides: Record<string, unknown> = {}) {
 // ─── Plan prompt ─────────────────────────────────────────────────────────────
 
 describe("buildSearchPlanPrompt", () => {
-  it("embeds the question, task cap and available profiles", () => {
-    const prompt = buildSearchPlanPrompt("compare sqlite and postgres", 4, ["researcher", "coder"]);
+  it("embeds the question, task cap and dynamic task_name rules", () => {
+    const prompt = buildSearchPlanPrompt("compare sqlite and postgres", 4);
     assert.match(prompt, /compare sqlite and postgres/);
     assert.match(prompt, /at most 4 tasks/);
-    assert.match(prompt, /researcher, coder/);
+    assert.match(prompt, /dynamic `task_name`/);
+    assert.match(prompt, /`root` is reserved/);
+    assert.match(prompt, /"task_name": "gather_sources"/);
+    assert.doesNotMatch(prompt, /profile MUST be one of|\"profile\":/);
     assert.match(prompt, /web_search/);
   });
 
   it("appends round feedback when the previous plan was rejected", () => {
-    const prompt = buildSearchPlanPrompt("q", 2, ["researcher"], "- unknown profile \"wizard\"");
+    const prompt = buildSearchPlanPrompt(
+      "q",
+      2,
+      '- task 1 ("t1") Invalid task_name "root": use lowercase letters, digits, and underscores only',
+    );
     assert.match(prompt, /Previous round was rejected/);
-    assert.match(prompt, /wizard/);
+    assert.match(prompt, /Invalid task_name "root"/);
   });
 });
 
 // ─── Plan parsing / validation ───────────────────────────────────────────────
 
 describe("parseSearchPlan", () => {
-  const profiles = new Set(["researcher", "coder", "web-researcher"]);
-
   it("accepts a well-formed plan", () => {
     const outcome = parseSearchPlan(
       planText([
-        { id: "t1", profile: "web-researcher", instruction: "gather facts" },
-        { id: "t2", profile: "coder", instruction: "write sample", dependsOn: ["t1"], modelHint: "light" },
+        { id: "t1", task_name: "gather_facts", instruction: "gather facts" },
+        { id: "t2", task_name: "write_sample", instruction: "write sample", dependsOn: ["t1"], modelHint: "light" },
       ]),
       6,
-      profiles,
     );
     assert.ok("tasks" in outcome);
     assert.equal(outcome.tasks.length, 2);
+    assert.deepEqual(outcome.tasks.map((task) => task.taskName), ["gather_facts", "write_sample"]);
     assert.deepEqual(outcome.tasks[1]?.dependsOn, ["t1"]);
     assert.equal(outcome.tasks[1]?.modelHint, "light");
   });
 
   it("parses a bare (unfenced) JSON array", () => {
     const outcome = parseSearchPlan(
-      'Here is the plan:\n[{"id":"t1","profile":"researcher","instruction":"do it"}]',
+      'Here is the plan:\n[{"id":"t1","task_name":"gather_facts","instruction":"do it"}]',
       6,
-      profiles,
     );
     assert.ok("tasks" in outcome);
     assert.equal(outcome.tasks.length, 1);
+    assert.equal(outcome.tasks[0]?.taskName, "gather_facts");
   });
 
-  it("rejects an unknown profile and names the alternatives", () => {
-    const outcome = parseSearchPlan(
-      planText([{ id: "t1", profile: "wizard", instruction: "do it" }]),
+  it("rejects missing, reserved, invalid, and duplicate task names", () => {
+    const missing = parseSearchPlan(
+      planText([{ id: "t1", instruction: "do it" }]),
       6,
-      profiles,
     );
-    assert.ok("issues" in outcome);
-    assert.match(outcome.issues.join("\n"), /unknown profile "wizard"/);
+    assert.ok("issues" in missing);
+    assert.match(missing.issues.join("\n"), /task_name is required/);
+
+    for (const badName of ["root", "team/research", ".", "..", "Mixed-Case"]) {
+      const outcome = parseSearchPlan(
+        planText([{ id: "t1", task_name: badName, instruction: "do it" }]),
+        6,
+      );
+      assert.ok("issues" in outcome, `expected ${badName} to be rejected`);
+      assert.match(outcome.issues.join("\n"), new RegExp(`Invalid task_name "${badName.replace(".", "\\.")}"`));
+    }
+
+    const duplicated = parseSearchPlan(
+      planText([
+        { id: "t1", task_name: "gather_facts", instruction: "x" },
+        { id: "t2", task_name: "gather_facts", instruction: "y" },
+      ]),
+      6,
+    );
+    assert.ok("issues" in duplicated);
+    assert.match(duplicated.issues.join("\n"), /duplicate task_name "gather_facts"/);
   });
 
   it("rejects a dependency on a task that does not exist", () => {
     const outcome = parseSearchPlan(
-      planText([{ id: "t1", profile: "researcher", instruction: "do it", dependsOn: ["ghost"] }]),
+      planText([{ id: "t1", task_name: "gather_facts", instruction: "do it", dependsOn: ["ghost"] }]),
       6,
-      profiles,
     );
     assert.ok("issues" in outcome);
     assert.match(outcome.issues.join("\n"), /unknown task "ghost"/);
@@ -148,20 +171,18 @@ describe("parseSearchPlan", () => {
 
   it("rejects a self-dependency and a cycle", () => {
     const self = parseSearchPlan(
-      planText([{ id: "t1", profile: "researcher", instruction: "x", dependsOn: ["t1"] }]),
+      planText([{ id: "t1", task_name: "gather_facts", instruction: "x", dependsOn: ["t1"] }]),
       6,
-      profiles,
     );
     assert.ok("issues" in self);
     assert.match(self.issues.join("\n"), /depends on itself/);
 
     const cycle = parseSearchPlan(
       planText([
-        { id: "a", profile: "researcher", instruction: "x", dependsOn: ["b"] },
-        { id: "b", profile: "researcher", instruction: "y", dependsOn: ["a"] },
+        { id: "a", task_name: "gather_a", instruction: "x", dependsOn: ["b"] },
+        { id: "b", task_name: "gather_b", instruction: "y", dependsOn: ["a"] },
       ]),
       6,
-      profiles,
     );
     assert.ok("issues" in cycle);
     assert.match(cycle.issues.join("\n"), /cycle/i);
@@ -170,30 +191,28 @@ describe("parseSearchPlan", () => {
   it("rejects duplicate ids, missing instructions and oversized plans", () => {
     const duplicated = parseSearchPlan(
       planText([
-        { id: "t1", profile: "researcher", instruction: "x" },
-        { id: "t1", profile: "researcher", instruction: "y" },
+        { id: "t1", task_name: "gather_a", instruction: "x" },
+        { id: "t1", task_name: "gather_b", instruction: "y" },
       ]),
       6,
-      profiles,
     );
     assert.ok("issues" in duplicated);
     assert.match(duplicated.issues.join("\n"), /duplicate task id "t1"/);
 
-    const missing = parseSearchPlan(planText([{ id: "t1", profile: "researcher" }]), 6, profiles);
+    const missing = parseSearchPlan(planText([{ id: "t1", task_name: "gather_facts" }]), 6);
     assert.ok("issues" in missing);
     assert.match(missing.issues.join("\n"), /no instruction/);
 
     const tooMany = parseSearchPlan(
-      planText(Array.from({ length: 3 }, (_, i) => ({ id: `t${i}`, profile: "researcher", instruction: "x" }))),
+      planText(Array.from({ length: 3 }, (_, i) => ({ id: `t${i}`, task_name: `gather_${i}`, instruction: "x" }))),
       2,
-      profiles,
     );
     assert.ok("issues" in tooMany);
     assert.match(tooMany.issues.join("\n"), /at most 2 tasks, got 3/);
   });
 
   it("reports non-array output instead of throwing", () => {
-    const outcome = parseSearchPlan("I could not produce a plan.", 6, profiles);
+    const outcome = parseSearchPlan("I could not produce a plan.", 6);
     assert.ok("issues" in outcome);
     assert.match(outcome.issues.join("\n"), /not a JSON array/);
   });
@@ -226,8 +245,8 @@ describe("resolveTaskModel", () => {
 
 describe("runSearchOrchestration", () => {
   const plan = planText([
-    { id: "t1", profile: "web-researcher", instruction: "gather facts", modelHint: "light" },
-    { id: "t2", profile: "web-researcher", instruction: "check the claim", dependsOn: ["t1"] },
+    { id: "t1", task_name: "gather_facts", instruction: "gather facts", modelHint: "light" },
+    { id: "t2", task_name: "check_claim", instruction: "check the claim", dependsOn: ["t1"] },
   ]);
 
   it("plans, dispatches and synthesizes", async () => {
@@ -269,7 +288,7 @@ describe("runSearchOrchestration", () => {
 
   it("resolves a task's explicit model against the supplied catalog", async () => {
     const explicit = planText([
-      { id: "t1", profile: "web-researcher", instruction: "gather", model: "Acme Reasoner 9" },
+      { id: "t1", task_name: "gather_facts", instruction: "gather", model: "Acme Reasoner 9" },
     ]);
     const chat = scriptedChat([explicit, "findings", "merged"]);
     const result = await runSearchOrchestration(makeOptions({
@@ -283,7 +302,7 @@ describe("runSearchOrchestration", () => {
     // An unresolved id would otherwise reach switchLlmModel and silently fall
     // back to the default OpenAI endpoint with an unrelated key.
     const explicit = planText([
-      { id: "t1", profile: "web-researcher", instruction: "gather", model: "hallucinated-9" },
+      { id: "t1", task_name: "gather_facts", instruction: "gather", model: "hallucinated-9" },
     ]);
     const chat = scriptedChat([explicit, "findings", "merged"]);
     const events: Array<{ type: string; model?: string; modelUnresolved?: string }> = [];
@@ -309,8 +328,8 @@ describe("runSearchOrchestration", () => {
   });
 
   it("retries planning once and feeds back the validation issues", async () => {
-    const bad = planText([{ id: "t1", profile: "wizard", instruction: "x" }]);
-    const good = planText([{ id: "t1", profile: "web-researcher", instruction: "x" }]);
+    const bad = planText([{ id: "t1", task_name: "root", instruction: "x" }]);
+    const good = planText([{ id: "t1", task_name: "gather_facts", instruction: "x" }]);
     const prompts: string[] = [];
     const chat: ChatFn = async (_config, messages: AgentMessage[]): Promise<AssistantMessage> => {
       const text = messages
@@ -326,7 +345,7 @@ describe("runSearchOrchestration", () => {
     assert.equal(result.planRounds, 2);
     assert.deepEqual(result.tasks.map((t) => t.id), ["t1"]);
     // The rejection reason is echoed into the second planning prompt.
-    assert.match(prompts[1] ?? "", /unknown profile "wizard"/);
+    assert.match(prompts[1] ?? "", /Invalid task_name "root"/);
   });
 
   it("returns no answer when planning never produces a valid plan", async () => {
@@ -347,8 +366,8 @@ describe("runSearchOrchestration", () => {
 
   it("keeps other tasks running when one fails", async () => {
     const parallel = planText([
-      { id: "ok", profile: "web-researcher", instruction: "fine" },
-      { id: "bad", profile: "web-researcher", instruction: "boom" },
+      { id: "ok", task_name: "fine_task", instruction: "fine" },
+      { id: "bad", task_name: "boom_task", instruction: "boom" },
     ]);
     // A subagent call fails when its output is an error; simulate by having the
     // chat throw for the "bad" task.
@@ -371,19 +390,57 @@ describe("runSearchOrchestration", () => {
     assert.match(bad?.error ?? "", /exploded/);
   });
 
-  it("emits plan, dispatch, done and synthesize events", async () => {
-    const events: string[] = [];
+  it("emits plan, dispatch with taskName, done and synthesize events", async () => {
+    const events: SearchOrchestrationEvent[] = [];
     const chat = scriptedChat([plan, "a", "b", "merged"]);
     await runSearchOrchestration(makeOptions({
       chat,
-      onEvent: (event: { type: string; id?: string }) => {
-        events.push(event.id ? `${event.type}:${event.id}` : event.type);
-      },
+      onEvent: (event: SearchOrchestrationEvent) => events.push(event),
     }));
-    assert.ok(events.includes("plan"));
-    assert.ok(events.includes("dispatch:t1"));
-    assert.ok(events.includes("done:t1"));
-    assert.ok(events.includes("synthesize"));
+    assert.ok(events.some((event) => event.type === "plan"));
+    const dispatches = events.filter((event) => event.type === "dispatch");
+    assert.deepEqual(dispatches.map((event) => event.id), ["t1", "t2"]);
+    assert.deepEqual(dispatches.map((event) => event.taskName), ["gather_facts", "check_claim"]);
+    assert.ok(events.some((event) => event.type === "done" && event.id === "t1"));
+    assert.ok(events.some((event) => event.type === "synthesize"));
+  });
+
+  it("spawns planner, tasks, and synthesizer with task_name/message and no legacy fields", async () => {
+    const calls: SubagentArgs[] = [];
+    const subagent: Tool<SubagentArgs> = {
+      name: "subagent",
+      description: "fake dynamic subagent",
+      parameters: {
+        type: "object",
+        properties: {
+          task_name: { type: "string" },
+          message: { type: "string" },
+        },
+        required: ["task_name", "message"],
+      },
+      execute: async (args) => {
+        calls.push(args);
+        const message = args.message ?? args.task ?? "";
+        if (message.includes("Break the user's question")) return { content: plan };
+        if (message.includes("Answer the question by merging")) return { content: "merged answer" };
+        return { content: `finding for ${args.task_name}` };
+      },
+    };
+
+    const result = await runSearchOrchestration(makeOptions({ subagent }));
+
+    assert.equal(result.answer, "merged answer");
+    assert.deepEqual(
+      calls.map((call) => call.task_name),
+      ["planner_1", "gather_facts", "check_claim", "synthesizer"],
+    );
+    for (const call of calls) {
+      assert.equal(typeof call.message, "string");
+      assert.equal(call.agent_type, "researcher");
+      assert.ok(call.tools?.includes("web_search"));
+      assert.equal("profile" in call, false);
+      assert.equal("maxTurns" in call, false);
+    }
   });
 
   it("runs tasks in dependency order", async () => {
@@ -406,46 +463,12 @@ describe("runSearchOrchestration", () => {
   });
 });
 
-// ─── Profile wiring ──────────────────────────────────────────────────────────
-
-describe("web-researcher profile", () => {
-  it("can search the web", () => {
-    assert.ok(webResearcherProfile.allowedTools?.includes("web_search"));
-    assert.ok(webResearcherProfile.allowedTools?.includes("fetch_content"));
-  });
-
-  it("grants no write or command tools", () => {
-    const tools = webResearcherProfile.allowedTools ?? [];
-    for (const forbidden of ["bash", "write", "edit", "patch", "document_edit"]) {
-      assert.ok(!tools.includes(forbidden), `must not grant ${forbidden}`);
-    }
-  });
-
-  it("is not marked readOnly, which would strip its web tools", () => {
-    // `readOnly` in the subagent gate means "no network / no external data",
-    // so it would remove exactly the tools this profile needs. The allowlist
-    // is the boundary instead.
-    assert.notEqual(webResearcherProfile.readOnly, true);
-  });
-
-  it("is part of the default profile set", () => {
-    assert.ok(defaultProfiles.some((profile) => profile.name === "web-researcher"));
-  });
-
-  it("leaves the plain researcher profile offline", () => {
-    const researcher = defaultProfiles.find((profile) => profile.name === "researcher");
-    assert.ok(!researcher?.allowedTools?.includes("web_search"));
-    assert.equal(researcher?.readOnly, true);
-  });
-});
-
 // ─── Tool reachability (regression guard) ────────────────────────────────────
 
-describe("web-researcher tool reachability", () => {
+describe("explicit web allowlist reachability", () => {
   /**
-   * Regression guard: `readOnly: true` means "no network" in the subagent tool
-   * gate, so a readOnly web profile silently received NO web tools. Assert the
-   * tools actually reach the child loop.
+   * The search workflow grants web access explicitly through SubagentArgs.tools.
+   * Assert those tools reach the child loop without reintroducing profiles.
    */
   it("grants web_search to the subagent's tool set", async () => {
     const webTools = createWebAccessTools(process.cwd());
@@ -471,10 +494,13 @@ describe("web-researcher tool reachability", () => {
     const tool = createSubagentTool({
       parentLlm: dummyLlm,
       parentTools: webTools,
-      profiles: defaultProfiles,
       chat: chat as ChatFn,
     });
-    const result = await tool.execute({ profile: "web-researcher", task: "research this" });
+    const result = await tool.execute({
+      task_name: "web_researcher",
+      message: "research this",
+      tools: ["web_search", "fetch_content"],
+    });
 
     assert.notEqual(result.isError, true);
     assert.ok(granted.length > 0, "the subagent loop should have run");
@@ -485,7 +511,7 @@ describe("web-researcher tool reachability", () => {
     assert.ok(granted[0]?.includes("fetch_content"));
   });
 
-  it("keeps write and command tools away from the web subagent", async () => {
+  it("keeps write and command tools away from an explicit web allowlist", async () => {
     const parentTools: Tool[] = [
       ...createWebAccessTools(process.cwd()),
       {
@@ -517,10 +543,13 @@ describe("web-researcher tool reachability", () => {
     const tool = createSubagentTool({
       parentLlm: dummyLlm,
       parentTools,
-      profiles: defaultProfiles,
       chat: chat as ChatFn,
     });
-    await tool.execute({ profile: "web-researcher", task: "research this" });
+    await tool.execute({
+      task_name: "web_researcher",
+      message: "research this",
+      tools: ["web_search", "fetch_content"],
+    });
 
     const names = granted[0] ?? [];
     assert.ok(!names.includes("bash"), "bash must not be granted");

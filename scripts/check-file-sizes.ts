@@ -47,7 +47,10 @@ function gitListFiles(root: string): string[] {
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
   });
-  return out.split("\n").filter((line) => line.trim().length > 0);
+  return out
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .filter((file) => existsSync(resolve(process.cwd(), file)));
 }
 
 function countLines(file: string): number {

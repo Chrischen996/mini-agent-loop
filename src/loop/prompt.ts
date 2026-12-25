@@ -144,8 +144,8 @@ export function buildSystemPrompt(
     "You are an orchestrator. For non-trivial tasks, delegate to subagent/subagent_batch instead of doing multi-step work yourself.",
     "Delegate when the work needs isolated context, an isolated worktree, parallel investigation, a different model/role, or a large exploration that would overwhelm this conversation.",
     "Handle directly only when the scope is known: single reads/edits, a small batch of independent lookups, a short command, or follow-ups using already-returned context.",
-    "Subagent profiles: researcher (read-only exploration), coder (write/edit code), reviewer (read-only analysis).",
-    "Use `sharedContext` to pass background info. Use `model` to pick a cheaper model for simple tasks.",
+    "Spawn children dynamically with a lowercase `task_name` (not `root`) and `message`; there are no fixed profiles.",
+    "Children inherit tools and model. Use `sharedContext` for background and `fork_turns` (`all` default, or `none`) for history.",
     ...(quickOutlineEnabled
       ? ["- Use `quick_outline` first for large files, then read only the relevant line ranges."]
       : []),

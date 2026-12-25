@@ -20,9 +20,9 @@ const toolReply = (id: string): AssistantMessage => ({
 const eventsFrom = (text: string): Array<Record<string, unknown>> =>
   text.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 
-describe("Web turn limit recovery", () => {
-  it("finishes a task beyond the default 30 calls without reporting a max-turn error", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-max-turns-"));
+describe("Web turn lifecycle", () => {
+  it("finishes a multi-step task when the model returns a final answer", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-run-lifecycle-"));
     let calls = 0;
     let executions = 0;
     try {
@@ -43,8 +43,7 @@ describe("Web turn limit recovery", () => {
       const events = eventsFrom(response.text);
       assert.equal(calls, 31);
       assert.equal(executions, 30);
-      assert.equal(events.filter((event) => event.type === "auto_continue").length, 0);
-      assert.equal(events.some((event) => event.type === "max_turns" || event.type === "error"), false);
+      assert.equal(events.some((event) => event.type === "error"), false);
       assert.equal(events.at(-1)?.type, "done");
       assert.equal(events.filter((event) => event.type === "user").length, 1);
       const history = await request(app).get(`/api/sessions/${id}`);
@@ -55,13 +54,13 @@ describe("Web turn limit recovery", () => {
     }
   });
 
-  it("saves the final stopped tool block and resumes it after a server restart", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-max-turns-resume-"));
+  it("saves a budget stop and resumes it after a server restart", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-run-lifecycle-resume-"));
     let calls = 0;
     try {
       const app = createAgentServer({
         llm, tools: [read], workspace: root, dataDir: root,
-        maxTurns: 2, maxAutoContinues: 1,
+        runPolicy: { toolCallBudget: 4, stallPolicy: { sameActionLimit: 10 } },
         chat: async () => toolReply(`read-${++calls}`),
       });
       const created = await request(app).post("/api/sessions");
@@ -71,7 +70,7 @@ describe("Web turn limit recovery", () => {
       assert.equal(calls, 4);
       assert.equal(events.filter((event) => event.type === "run_stopped").length, 1);
       assert.equal(events.at(-1)?.type, "run_stopped");
-      assert.equal(events.at(-1)?.stopReason, "iteration_limit_reached");
+      assert.equal(events.at(-1)?.stopReason, "budget_exhausted");
       assert.equal(events.some((event) => event.type === "error" || event.type === "done"), false);
 
       const stopped = await request(app).get(`/api/sessions/${id}`);
@@ -96,12 +95,12 @@ describe("Web turn limit recovery", () => {
     }
   });
 
-  it("uses the same bounded continuation for plan generation", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-max-turns-plan-"));
+  it("completes multi-step plan generation when the model returns the plan", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "mini-agent-run-lifecycle-plan-"));
     let calls = 0;
     try {
       const app = createAgentServer({
-        llm, tools: [read], workspace: root, dataDir: root, maxTurns: 1,
+        llm, tools: [read], workspace: root, dataDir: root,
         chat: async () => ++calls === 1 ? toolReply("plan-read") : {
           role: "assistant", content: "# Implementation plan\n\n1. Update the requested file.\n2. Verify the result.",
         },

@@ -11,7 +11,8 @@ This plan follows the audit against Lance Martin's *Unhobbling agent harnesses*.
 The runtime is already capability-driven at the tool boundary. The pressure is in three default behaviors:
 
 - `buildSystemPrompt` tells the model it is an orchestrator and must delegate non-trivial work, finish every step in one response, and maintain `TodoWrite`.
-- `loadAutoSubagentOptionsFromEnv` enables keyword preflight unless `MINI_AGENT_AUTO_SUBAGENT=0`.
+- `loadAutoSubagentOptionsFromEnv` keeps the legacy keyword preflight off unless
+  `MINI_AGENT_AUTO_SUBAGENT=1` is explicitly set.
 - Goal continuation injects a long completion and blocked audit on every continuation.
 
 Security behavior stays. `plan` mode, workspace path checks, symlink protection, sandbox defaults, MCP opt-in, and the tool broker are not loosened to improve a metric.
@@ -20,10 +21,14 @@ Security behavior stays. `plan` mode, workspace path checks, symlink protection,
 
 - Validate tool arguments before execution. Failures stay `isError` tool results.
 - Every tool call gets a result before the next model call.
-- `maxTurns`, when configured, remains a hard stop.
+- Runs have no turn-count hard stop: `maxTurns` is removed, and exits are driven
+  by a final answer, no pending tool work/input, a hook stop,
+  cancellation/interruption, error, or budget exhaustion.
 - `plan` remains read-only. `bypass` still passes through sandbox and path checks.
 - Do not add new user-facing Chinese text. Existing Chinese strings in `src/loop/prompt.ts` are removed or replaced with English when that prompt line is touched.
-- Subagent profiles remain optional. Do not make researcher, coder, and reviewer a required pipeline.
+- Dynamic subagents use model-chosen `task_name` plus `message`, with optional
+  `agent_type` as a configuration layer. Do not hard-code specialist profiles
+  or make researcher, coder, and reviewer a required pipeline.
 
 ## Phase 1: Prompt de-prescription
 
@@ -58,18 +63,24 @@ Files:
 
 Changes:
 
-- Default `loadAutoSubagentOptionsFromEnv` to disabled. `MINI_AGENT_AUTO_SUBAGENT=1` enables it.
+- `loadAutoSubagentOptionsFromEnv` returns `undefined` by default, keeping
+  delegation model-driven. `MINI_AGENT_AUTO_SUBAGENT=1|true|yes|on` explicitly
+  opts into the legacy deterministic preflight; `0|false|off` keeps it disabled.
 - Keep `decideAutoSubagent` available for tests and explicit opt-in.
 - When enabled, raise the practical trigger by requiring an explicit delegation signal, a complex or parallel signal, or a deep multi-file scope. Do not treat "code + change" alone as enough.
 - Do not inject coordinator mode before the parent has tried a bounded direct read unless the user explicitly asked for delegation.
-- Preserve the existing write downgrade: without `MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES`, an inferred coder stays researcher.
+- When opted in, keep automatic preflight generic: use `taskName: "preflight"` and do
+  not infer a specialist profile or alter tool access through profile-specific
+  environment variables.
 
 Acceptance:
 
-- Unset environment produces no preflight and no coordinator fragment.
-- `MINI_AGENT_AUTO_SUBAGENT=1` preserves current behavior for one release, behind that flag.
+- The unset default and `MINI_AGENT_AUTO_SUBAGENT=0` produce no preflight and
+  no coordinator fragment; `MINI_AGENT_AUTO_SUBAGENT=1` keeps the generic
+  legacy preflight behavior.
 - A one-file edit prompt scores below the new enabled threshold unless it also has an explicit delegate, parallel, or deep-scope signal.
-- Existing safety tests for tool allowlists and profile downgrade still pass.
+- Existing safety tests for tool allowlists and dynamic task_name/message
+  spawning still pass.
 
 ## Phase 3: Shorten goal steering
 
@@ -148,4 +159,7 @@ npm run build
 
 ## Rollback
 
-Each phase is independently revertible. If Phase 2 regresses multi-file investigation, set `MINI_AGENT_AUTO_SUBAGENT=1` as the temporary operator rollback without reverting Phase 1. Do not reintroduce the mandatory delegation sentence as the rollback.
+Each phase is independently revertible. If the legacy Phase 2 opt-in regresses
+multi-file investigation, unset `MINI_AGENT_AUTO_SUBAGENT` (or set it to `0`)
+and keep model-driven delegation without reverting Phase 1. Do not reintroduce
+the mandatory delegation sentence as the rollback.

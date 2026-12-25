@@ -45,11 +45,13 @@ Loop invariants:
 1. Tool arguments are validated before execution.
 2. A tool failure is a *message* (`isError`), not a loop crash.
 3. Every tool call receives a tool result before the next LLM call.
-4. The loop stops when the assistant emits zero tool calls.
-5. Runs finish when the assistant returns no tool calls, the caller cancels, or
-   a policy emits a typed `RunStoppedError` carrying partial history, the stop
-   reason and usage. There is no default 80-turn stop; `maxTurns` is an optional
-   compatibility safety cap.
+4. Before completing a final-answer turn, the loop runs `afterTurn` hooks and
+   drains pending user input; a hook stop prevents completion.
+5. Runs finish when the model returns a final answer, no pending tool work or
+   input remains, a hook stops the run, the caller cancels/interrupts, an error
+   occurs, or a policy budget is exhausted. Policy pauses emit a typed
+   `RunStoppedError` carrying partial history, the stop reason and usage.
+   There is no `maxTurns` or other turn-count hard stop.
 
 ## Web policy and checkpoints
 
@@ -57,14 +59,10 @@ Loop invariants:
 `AgentServerOptions.runPolicy`, and validates Continue budget requests.
 `src/server/turn-runner.ts` drives policy execution and serializes checkpoints.
 The core checks configured token, time, tool, write and compaction budgets plus
-stalled actions. The emergency iteration cap is an optional safety fallback
-configured by entrypoints that need one. Explicit `maxTurns` remains a
-compatibility safety cap when no policy cap is supplied.
-The Ink TUI resolves a policy by default using `MINI_AGENT_TUI_*` limits and
-pauses at policy boundaries. `/continue` starts a new allocation from the saved
-history without appending a synthetic user message. Setting
-`MINI_AGENT_MAX_TURNS` (or passing `maxTurns`) opts callers into a compatibility
-safety cap.
+stalled actions; there is no iteration or turn-count safety cap. The Ink TUI
+resolves a policy by default using `MINI_AGENT_TUI_*` limits and pauses at
+policy boundaries. `/continue` starts a new allocation from the saved history
+without appending a synthetic user message.
 
 Policy pauses checkpoint their actual reason before emitting a single
 `run_stopped` event. They bypass the error checkpoint handler, so ordinary
@@ -94,7 +92,7 @@ for request validation, stop reasons and counter semantics.
 | `src/permissions.ts` | Permission modes, risk classification, approval requests |
 | `src/skills/` | Skill discovery, progressive loading, activation |
 | `src/mcp/` | MCP client, config, tool adapter, approval gate |
-| `src/subagent/` | Subagent tool, profiles, auto-delegation, cost accounting |
+| `src/subagent/` | Dynamic subagent tool, task identity, auto-delegation, lifecycle, cost accounting |
 | `src/triggers/` | Trigger subsystem: cron/interval/file-watch/webhook definitions, `TriggerManager`, model-facing `trigger_*` tools (opt-in via `MINI_AGENT_TRIGGERS=1`) |
 | `src/communication/` | `ask_user` tool and question channel: result validation, answer prompt, key mapping |
 | `src/plan/` | Plan kernel: in-memory plan lifecycle, phase state machine, LLM plan parser, and on-disk document workflow (create/approve/archive/history) |
@@ -121,7 +119,6 @@ can be read and changed in isolation.
 | `jobs.ts` | `/api/jobs/*`, `/api/sessions/:id/jobs` |
 | `git.ts` | `/api/git/*`, `/api/validation` |
 | `models.ts` | `/api/models` |
-| `subagent-profiles.ts` | `/api/subagent/profiles` |
 | `permissions.ts` | `/api/sessions/:id/permission-mode`, `/permissions/:requestId` |
 | `plan-act.ts` | `/api/sessions/:id/phase`, `/api/sessions/:id/plans` |
 | `plan-document.ts` | `/api/sessions/:id/plan*` |

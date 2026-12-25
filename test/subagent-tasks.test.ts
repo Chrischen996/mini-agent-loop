@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { createSubagentBatchTool, createSubagentTaskTools, createSubagentTool, SubagentTaskRegistry } from "../src/subagent/index.ts";
+import {
+  createSubagentBatchTool,
+  createSubagentTaskTools,
+  createSubagentTool,
+  restoreSubagentParentRuntime,
+  SubagentTaskRegistry,
+} from "../src/subagent/index.ts";
 import type { SubagentTaskRecord } from "../src/subagent/task-registry.ts";
+import type { SubagentBatchTask, SubagentEvent } from "../src/subagent/types.ts";
 import { contentAsString } from "../src/content.ts";
 import { makeLlmConfig, type ChatFn } from "../src/llm/index.ts";
 import type { AgentMessage, AssistantMessage } from "../src/types.ts";
@@ -17,7 +24,9 @@ function makeRecord(taskId: string, ownerSessionId = "session-a"): SubagentTaskR
     taskId,
     ownerSessionId,
     task: "inspect the project",
-    args: { task: "inspect the project" },
+    taskName: "inspect_project",
+    agentPath: "/root/inspect_project",
+    args: { task_name: "inspect_project", message: "inspect the project" },
     status: "running",
     runInBackground: true,
     createdAt: now,
@@ -45,9 +54,16 @@ describe("sub-agent background task lifecycle", () => {
         return { role: "assistant", content: "background answer" } satisfies AssistantMessage;
       };
       const tool = createSubagentTool({ parentLlm: llm, parentTools: [], taskRegistry: registry, chat });
-      const started = await tool.execute({ task: "research something" }, undefined, { sessionId: "session-a" });
+      const started = await tool.execute(
+        { task_name: "research_task", message: "research something" },
+        undefined,
+        { sessionId: "session-a" },
+      );
       const id = taskIdFrom(contentAsString(started.content));
       assert.match(contentAsString(started.content), /Started sub-agent task/);
+      const startedRecord = await registry.get(id, "session-a");
+      assert.equal(startedRecord?.taskName, "research_task");
+      assert.equal(startedRecord?.agentPath, "/root/research_task");
 
       const waited = await registry.wait([id], "all", 2_000, undefined, "session-a");
       assert.equal(waited.timedOut, false);
@@ -69,24 +85,185 @@ describe("sub-agent background task lifecycle", () => {
     try {
       const registry = new SubagentTaskRegistry(workspace);
       let launchedTaskId: string | undefined;
+      let launchedTaskName: string | undefined;
+      let launchedMessage: string | undefined;
       const tool = createSubagentTool({
         parentLlm: llm,
         parentTools: [],
         taskRegistry: registry,
-        launchBackgroundTask: async ({ taskId }) => {
+        launchBackgroundTask: async ({ taskId, args }) => {
           launchedTaskId = taskId;
+          launchedTaskName = args.task_name;
+          launchedMessage = args.message;
           await registry.setWorkerPid(taskId, process.pid);
         },
         chat: async () => {
           throw new Error("background work must run in the detached worker");
         },
       });
-      const started = await tool.execute({ task: "run outside the parent" }, undefined, { sessionId: "session-a" });
+      const started = await tool.execute(
+        { task_name: "detached_worker", message: "run outside the parent" },
+        undefined,
+        { sessionId: "session-a" },
+      );
       const id = taskIdFrom(contentAsString(started.content));
       const record = await registry.get(id, "session-a");
       assert.equal(launchedTaskId, id);
+      assert.equal(launchedTaskName, "detached_worker");
+      assert.equal(launchedMessage, "run outside the parent");
+      assert.equal(record?.taskName, "detached_worker");
+      assert.equal(record?.agentPath, "/root/detached_worker");
       assert.equal(record?.status, "queued");
       assert.equal(record?.workerPid, process.pid);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("persists fork_turns history for detached workers and clears it after completion", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "mini-agent-subagent-fork-"));
+    try {
+      const registry = new SubagentTaskRegistry(workspace);
+      const parentHistory: AgentMessage[] = [
+        { role: "system", content: "parent system" },
+        { role: "user", content: "parent question" },
+      ];
+      const tool = createSubagentTool({
+        parentLlm: llm,
+        parentTools: [],
+        taskRegistry: registry,
+        parentRuntime: { history: parentHistory },
+        launchBackgroundTask: async ({ taskId }) => {
+          await registry.setWorkerPid(taskId, process.pid);
+        },
+        chat: async () => {
+          throw new Error("detached work must run in the worker");
+        },
+      });
+      const started = await tool.execute(
+        { task_name: "forked_worker", message: "child task" },
+        undefined,
+        { sessionId: "session-a" },
+      );
+      const id = taskIdFrom(contentAsString(started.content));
+      const queued = await registry.get(id, "session-a");
+      assert.deepEqual(queued?.forkedHistory, parentHistory);
+
+      let workerMessages: AgentMessage[] = [];
+      const worker = createSubagentTool({
+        parentLlm: llm,
+        parentTools: [],
+        taskRegistry: registry,
+        workerTaskId: id,
+        subagentAwaitBudgetMs: 0,
+        chat: async (_config, messages) => {
+          workerMessages = structuredClone(messages);
+          return { role: "assistant", content: "forked result" } satisfies AssistantMessage;
+        },
+      });
+      const result = await worker.execute(
+        { ...queued!.args, runInBackground: false },
+        undefined,
+        { sessionId: "session-a" },
+      );
+
+      assert.equal(contentAsString(result.content), "forked result");
+      assert.ok(workerMessages.some((message) => message.content === "parent question"));
+      assert.ok(workerMessages.some((message) => message.content === "child task"));
+      const completed = await registry.get(id, "session-a");
+      assert.equal(completed?.status, "completed");
+      assert.equal(completed?.forkedHistory, undefined);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("sanitizes unclosed tool-call turns in detached worker forked history", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "mini-agent-subagent-fork-clean-"));
+    try {
+      const registry = new SubagentTaskRegistry(workspace);
+      const parentHistory: AgentMessage[] = [
+        { role: "system", content: "parent system" },
+        { role: "user", content: "parent question" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "detached_open_call", name: "echo", arguments: {} }],
+        },
+      ];
+      const tool = createSubagentTool({
+        parentLlm: llm,
+        parentTools: [],
+        taskRegistry: registry,
+        parentRuntime: { history: parentHistory },
+        launchBackgroundTask: async ({ taskId }) => {
+          await registry.setWorkerPid(taskId, process.pid);
+        },
+        chat: async () => {
+          throw new Error("detached work must run in the worker");
+        },
+      });
+      const started = await tool.execute(
+        { task_name: "fork_clean_worker", message: "child task" },
+        undefined,
+        { sessionId: "session-a" },
+      );
+      const id = taskIdFrom(contentAsString(started.content));
+      const queued = await registry.get(id, "session-a");
+      assert.ok(queued?.forkedHistory);
+      assert.ok(!queued.forkedHistory.some((message) =>
+        message.role === "assistant" && message.toolCalls?.some((call) => call.id === "detached_open_call")));
+      assert.ok(queued.forkedHistory.some((message) => message.role === "user" && message.content === "parent question"));
+      assert.equal(parentHistory.length, 3, "fork cleanup must not mutate parent history");
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("sanitizes checkpoint messages when resuming a sub-agent transcript", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "mini-agent-subagent-resume-clean-"));
+    try {
+      const registry = new SubagentTaskRegistry(workspace);
+      const id = "sub_31000000-0000-4000-8000-000000000001";
+      const record = makeRecord(id);
+      await registry.start(record);
+      await registry.finish(id, {
+        status: "completed",
+        result: "Initial findings.",
+        isError: false,
+        messages: [
+          { role: "system", content: "You are a focused sub-agent." },
+          { role: "user", content: "inspect the project" },
+          { role: "assistant", content: "Initial findings." },
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "resume_open_call", name: "read", arguments: {} }],
+          },
+        ],
+        runtime: undefined,
+      });
+      let chatMessages: AgentMessage[] = [];
+      const tool = createSubagentTool({
+        parentLlm: llm,
+        parentTools: [],
+        taskRegistry: registry,
+        chat: async (_config, messages) => {
+          chatMessages = structuredClone(messages);
+          return { role: "assistant", content: "Resumed findings." } satisfies AssistantMessage;
+        },
+      });
+
+      const resumed = await tool.execute(
+        { message: "continue the review", resumeFrom: id, runInBackground: false },
+        undefined,
+        { sessionId: "session-a" },
+      );
+
+      assert.equal(contentAsString(resumed.content), "Resumed findings.");
+      assert.ok(!chatMessages.some((message) =>
+        message.role === "assistant" && message.toolCalls?.some((call) => call.id === "resume_open_call")));
+      assert.ok(chatMessages.some((message) => message.role === "assistant" && message.content === "Initial findings."));
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }
@@ -97,10 +274,15 @@ describe("sub-agent background task lifecycle", () => {
     try {
       const registry = new SubagentTaskRegistry(workspace);
       let launchedJob: string | undefined;
+      const parentHistory: AgentMessage[] = [
+        { role: "system", content: "batch parent system" },
+        { role: "user", content: "batch parent question" },
+      ];
       const tool = createSubagentBatchTool({
         parentLlm: llm,
         parentTools: [],
         taskRegistry: registry,
+        parentRuntime: { history: parentHistory },
         launchAsyncBatch: async ({ jobId }) => { launchedJob = jobId; },
       });
       const result = await tool.execute({ tasks: [{ label: "scan", task: "scan the workspace" }] }, undefined, { sessionId: "session-a" });
@@ -109,6 +291,118 @@ describe("sub-agent background task lifecycle", () => {
       assert.equal(result.isError, undefined);
       assert.equal(submitted.status, "running");
       assert.equal(launchedJob, submitted.jobId);
+
+      let workerMessages: AgentMessage[] = [];
+      const worker = createSubagentBatchTool({
+        parentLlm: llm,
+        parentTools: [],
+        batchWorkerJobId: submitted.jobId,
+        chat: async (_config, messages) => {
+          workerMessages = structuredClone(messages);
+          return { role: "assistant", content: "batch fork result" };
+        },
+      });
+      const waited = await worker.execute(
+        { mode: "async", action: "wait", jobId: submitted.jobId, waitTimeoutMs: 5_000 },
+        undefined,
+        { sessionId: "session-a" },
+      );
+      assert.match(contentAsString(waited.content), /"status": "completed"/);
+      assert.ok(workerMessages.some((message) => message.content === "batch parent question"));
+      assert.ok(workerMessages.some((message) => message.content === "scan the workspace"));
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("restores nested parent runtime and agentPath for detached batches", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "mini-agent-subagent-batch-context-"));
+    try {
+      const registry = new SubagentTaskRegistry(workspace);
+      let launchedJobId: string | undefined;
+      let launchedOptions: Record<string, unknown> | undefined;
+      const parentRuntime = {
+        agentPath: "/root/lead",
+        skillNames: ["repo-review"],
+        thinkingMode: "adaptive" as const,
+        maxThinkingEscalations: 3,
+        context: { reserveTokens: 1200, keepRecentMessages: 4 },
+        executionContext: {
+          sessionId: "session-a",
+          workspaceId: workspace,
+          cwd: workspace,
+          sandboxMode: "preferred" as const,
+        },
+        history: [
+          { role: "user" as const, content: "lead parent context" },
+          {
+            role: "assistant" as const,
+            content: "",
+            toolCalls: [{ id: "batch_open_call", name: "echo", arguments: {} }],
+          },
+        ],
+      };
+      const events: SubagentEvent[] = [];
+      const leadBatch = createSubagentBatchTool({
+        parentLlm: llm,
+        parentTools: [],
+        taskRegistry: registry,
+        parentRuntime,
+        onSubagentEvent: (event) => events.push(event),
+        launchAsyncBatch: async ({ jobId, workerOptions }) => {
+          launchedJobId = jobId;
+          launchedOptions = workerOptions;
+        },
+      });
+      const submitted = await leadBatch.execute({
+        tasks: [{ label: "Scan API", task_name: "scan_api", task: "inspect the API" }],
+      }, undefined, { sessionId: "session-a" });
+      assert.equal(submitted.isError, undefined);
+      const { jobId } = JSON.parse(contentAsString(submitted.content)) as { jobId: string };
+      assert.equal(launchedJobId, jobId);
+
+      const restored = restoreSubagentParentRuntime(launchedOptions);
+      assert.equal(restored?.agentPath, "/root/lead");
+      assert.deepEqual(restored?.skillNames, ["repo-review"]);
+      assert.equal(restored?.thinkingMode, "adaptive");
+      assert.equal(restored?.maxThinkingEscalations, 3);
+      assert.deepEqual(restored?.context, { reserveTokens: 1200, keepRecentMessages: 4 });
+      assert.deepEqual(restored?.executionContext, {
+        sessionId: "session-a",
+        workspaceId: workspace,
+        cwd: workspace,
+        sandboxMode: "preferred",
+      });
+
+      let workerMessages: AgentMessage[] = [];
+      const worker = createSubagentBatchTool({
+        parentLlm: llm,
+        parentTools: [],
+        batchWorkerJobId: jobId,
+        parentRuntime: restored,
+        onSubagentEvent: (event) => events.push(event),
+        chat: async (_config, messages) => {
+          workerMessages = structuredClone(messages);
+          return { role: "assistant", content: "batch worker result" };
+        },
+      });
+      const waited = await worker.execute(
+        { mode: "async", action: "wait", jobId, waitTimeoutMs: 5_000 },
+        undefined,
+        { sessionId: "session-a" },
+      );
+
+      assert.match(contentAsString(waited.content), /"status": "completed"/);
+      const start = events.find((event) => event.type === "subagent_start" && event.taskName === "scan_api");
+      assert.ok(start && start.type === "subagent_start");
+      if (start?.type === "subagent_start") {
+        assert.equal(start.agentPath, "/root/lead/scan_api");
+        assert.equal(start.runtime.thinkingMode, "adaptive");
+      }
+      assert.ok(workerMessages.some((message) => contentAsString(message.content).includes("lead parent context")));
+      assert.ok(workerMessages.some((message) => contentAsString(message.content).includes("inspect the API")));
+      assert.ok(!workerMessages.some((message) =>
+        message.role === "assistant" && (message.toolCalls ?? []).some((call) => call.id === "batch_open_call")));
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }
@@ -349,11 +643,18 @@ describe("sub-agent background task lifecycle", () => {
       onSubagentEvent: (event) => events.push(event.type),
     });
 
-    const started = await tool.execute({ task: "slow focused work", runInBackground: false }, undefined, { sessionId: "session-a" });
+    const started = await tool.execute(
+      { task_name: "focused_work", message: "slow focused work", runInBackground: false },
+      undefined,
+      { sessionId: "session-a" },
+    );
     const id = taskIdFrom(contentAsString(started.content));
     assert.match(contentAsString(started.content), /continues in the background/);
-    assert.equal((await registry.get(id, "session-a"))?.runInBackground, true);
-    assert.equal((await registry.get(id, "session-a"))?.status, "running");
+    const backgrounded = await registry.get(id, "session-a");
+    assert.equal(backgrounded?.taskName, "focused_work");
+    assert.equal(backgrounded?.agentPath, "/root/focused_work");
+    assert.equal(backgrounded?.runInBackground, true);
+    assert.equal(backgrounded?.status, "running");
     assert.ok(events.includes("subagent_backgrounded"));
 
     releaseChild();
@@ -394,7 +695,12 @@ describe("sub-agent background task lifecycle", () => {
       };
       const tool = createSubagentTool({ parentLlm: llm, parentTools: [], taskRegistry: recoveredRegistry, chat });
       const resumed = await tool.execute(
-        { task: "check the latest change", resumeFrom: first.taskId, runInBackground: false },
+        {
+          task_name: "inspect_project",
+          message: "check the latest change",
+          resumeFrom: first.taskId,
+          runInBackground: false,
+        },
         undefined,
         { sessionId: "session-a" },
       );
@@ -403,8 +709,131 @@ describe("sub-agent background task lifecycle", () => {
       assert.ok(chatMessages.some((message) => message.role === "user" && message.content === "check the latest change"));
       const final = await recoveredRegistry.get(first.taskId, "session-a");
       assert.equal(final?.status, "completed");
+      assert.equal(final?.taskName, "inspect_project");
+      assert.equal(final?.agentPath, "/root/inspect_project");
       assert.ok(final?.messages?.some((message) => message.role === "assistant" && message.content === "Continued findings."));
     } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates a legacy persisted profile to agent_type when resuming", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "mini-agent-subagent-legacy-profile-"));
+    try {
+      const registry = new SubagentTaskRegistry(workspace);
+      const id = "sub_36000000-0000-4000-8000-000000000010";
+      const legacy = makeRecord(id) as SubagentTaskRecord & { profile?: string };
+      legacy.taskName = undefined;
+      legacy.agentPath = undefined;
+      legacy.profile = "coder";
+      legacy.args = { task: "inspect the project", profile: "coder" } as SubagentTaskRecord["args"];
+      const checkpoint: AgentMessage[] = [
+        { role: "system", content: "You are a focused sub-agent." },
+        { role: "user", content: "inspect the project" },
+        { role: "assistant", content: "Initial findings." },
+      ];
+      await registry.start(legacy);
+      await registry.finish(id, {
+        status: "completed",
+        result: "Initial findings.",
+        isError: false,
+        messages: checkpoint,
+        runtime: undefined,
+      });
+
+      const roleLlm = makeLlmConfig({
+        apiKey: "role-key",
+        baseUrl: "http://role.example/v1",
+        model: "role-coder-model",
+      });
+      let seenModel: string | undefined;
+      const tool = createSubagentTool({
+        parentLlm: llm,
+        parentTools: [],
+        taskRegistry: registry,
+        sessionRoleLlmConfigs: { coder: roleLlm },
+        chat: async (config) => {
+          seenModel = config.model;
+          return { role: "assistant", content: "Resumed findings." } satisfies AssistantMessage;
+        },
+      });
+      const resumed = await tool.execute(
+        { resumeFrom: id, message: "continue the review", runInBackground: false },
+        undefined,
+        { sessionId: "session-a" },
+      );
+
+      assert.equal(contentAsString(resumed.content), "Resumed findings.");
+      assert.equal(seenModel, "role-coder-model");
+      const final = await registry.get(id, "session-a");
+      assert.equal(final?.agentType, "coder");
+      assert.equal(final?.profile, undefined);
+      assert.equal("profile" in (final?.args ?? {}), false);
+      assert.match(final?.taskName ?? "", /^agent_[a-z0-9]+$/);
+      assert.equal(final?.agentPath, `/root/${final?.taskName}`);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers legacy async batch jobs and promotes profile to agent_type", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "mini-agent-legacy-async-job-"));
+    const previousDataDir = process.env.AGENT_DATA_DIR;
+    try {
+      const jobsDir = join(workspace, "subagent-jobs");
+      await mkdir(jobsDir, { recursive: true });
+      const jobId = "saj_3f000000-0000-4000-8000-000000000001";
+      await writeFile(join(jobsDir, `${jobId}.json`), JSON.stringify({
+        id: jobId,
+        createdAt: new Date().toISOString(),
+        maxConcurrency: 1,
+        ownerSessionId: "session-a",
+        parentHistory: [
+          { role: "system", content: "parent system" },
+          { role: "user", content: "parent context" },
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "legacy_open_call", name: "echo", arguments: {} }],
+          },
+        ],
+        tasks: [{
+          label: "legacy",
+          profile: "coder",
+          task: "legacy async task",
+          state: "pending",
+          subagentTaskId: "sub_3f000000-0000-4000-8000-000000000011",
+        }],
+      }), "utf8");
+      process.env.AGENT_DATA_DIR = workspace;
+
+      const asyncBatch = await import(
+        `../src/subagent/async-batch.ts?legacy-recovery=${Date.now()}`
+      ) as typeof import("../src/subagent/async-batch.ts");
+      let seenTask: SubagentBatchTask | undefined;
+      let seenHistory: AgentMessage[] | undefined;
+      await asyncBatch.resumeAsyncBatches(async (task, _deps, _taskId, parentHistory) => {
+        seenTask = task;
+        seenHistory = parentHistory;
+        return { content: "recovered result" };
+      }, jobId);
+
+      assert.equal(seenTask?.agent_type, "coder");
+      assert.equal("profile" in (seenTask ?? {}), false);
+      assert.ok(seenHistory);
+      assert.ok(!seenHistory.some((message) =>
+        message.role === "assistant" && message.toolCalls?.some((call) => call.id === "legacy_open_call")));
+      assert.ok(seenHistory.some((message) => message.role === "user" && message.content === "parent context"));
+
+      const persisted = JSON.parse(await readFile(join(jobsDir, `${jobId}.json`), "utf8")) as {
+        tasks: Array<Record<string, unknown>>;
+      };
+      assert.equal(persisted.tasks[0]?.agent_type, "coder");
+      assert.equal("profile" in (persisted.tasks[0] ?? {}), false);
+      assert.match(await asyncBatch.readAsyncBatch(jobId, false, "session-a"), /"status": "completed"/);
+    } finally {
+      if (previousDataDir === undefined) delete process.env.AGENT_DATA_DIR;
+      else process.env.AGENT_DATA_DIR = previousDataDir;
       await rm(workspace, { recursive: true, force: true });
     }
   });

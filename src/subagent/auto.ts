@@ -1,20 +1,11 @@
-/** Configuration for the optional code-level subagent preflight. */
+/** Configuration for the explicit opt-in legacy code-level subagent preflight. */
 export type AutoSubagentOptions = {
-  /** Enable the preflight. Undefined/false keeps the existing LLM-only flow. */
+  /** Enable the preflight. Undefined/false keeps the model-driven delegation flow. */
   enabled?: boolean;
   /** Minimum explainable score required before delegating. Default: 2. */
   minScore?: number;
-  /**
-   * Profile passed to the subagent tool.
-   * When omitted, the decision layer picks researcher/coder/reviewer from the prompt.
-   */
-  profile?: string;
   /** Optional model override passed to the subagent tool. */
   model?: string;
-  /** Optional max-turn override passed to the subagent tool. */
-  maxTurns?: number;
-  /** Allow the automatic preflight to select a write-capable profile. */
-  allowWrites?: boolean;
   /**
    * When true (default if enabled), the parent stays in coordinator mode for
    * complex tasks: stronger orchestration prompt + limited direct exploration.
@@ -34,16 +25,17 @@ export type AutoSubagentDecision = {
   coordinatorMode: boolean;
   score: number;
   reasons: string[];
-  profile: string;
+  /** Dynamic task_name for the automatic preflight child agent. */
+  taskName: string;
   /**
    * Focused task text for the preflight subagent.
    * Narrower than the raw user prompt so the child is more likely to finish
-   * with a usable answer inside its turn budget.
+   * with a usable answer within its configured policy budgets.
    */
   task: string;
 };
 
-/** Default threshold lowered so common implement/analyze prompts still preflight. */
+/** Default threshold for the explicit opt-in legacy preflight. */
 export const DEFAULT_MIN_SCORE = 2;
 export const DEFAULT_MAX_DIRECT_EXPLORATION = 3;
 
@@ -105,23 +97,13 @@ function readBool(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
-function inferProfile(text: string): string {
-  const wantsReview = REVIEW_PATTERN.test(text);
-  const wantsWrite = WRITE_PATTERN.test(text);
-  // Pure review/audit work should not pick the coder profile.
-  if (wantsReview && !wantsWrite) return "reviewer";
-  if (wantsWrite) return "coder";
-  if (WEB_RESEARCH_PATTERN.test(text) && !CODE_PATTERN.test(text)) return "researcher";
-  return "researcher";
-}
-
 /**
  * Score a user request using deliberately simple, inspectable signals.
  * This is a preflight policy, not a replacement for the model's own tool choice.
  */
 export function decideAutoSubagent(
   userText: string,
-  options: Pick<AutoSubagentOptions, "minScore" | "profile" | "coordinatorMode" | "allowWrites"> = {},
+  options: Pick<AutoSubagentOptions, "minScore" | "coordinatorMode"> = {},
 ): AutoSubagentDecision {
   const text = userText.trim();
   const reasons: string[] = [];
@@ -133,7 +115,7 @@ export function decideAutoSubagent(
       coordinatorMode: false,
       score: 0,
       reasons: [],
-      profile: options.profile ?? "researcher",
+      taskName: "preflight",
       task: "",
     };
   }
@@ -211,22 +193,11 @@ export function decideAutoSubagent(
   }
 
   const minScore = options.minScore ?? DEFAULT_MIN_SCORE;
-  const requestedProfile = options.profile ?? inferProfile(text);
-  const profile = !options.allowWrites && requestedProfile === "coder"
-    ? "researcher"
-    : requestedProfile;
   const shouldDelegate =
     !looksSimple && (explicitDelegation || score >= minScore);
   const coordinatorEnabled = options.coordinatorMode !== false;
   const coordinatorMode = coordinatorEnabled && shouldDelegate;
 
-  // Keep profile reason visible for observability when we actually plan to run.
-  if (shouldDelegate && !options.profile) {
-    reasons.push(`profile:${profile}`);
-  }
-  if (requestedProfile !== profile) {
-    reasons.push("write-capable auto profile downgraded to researcher");
-  }
   if (coordinatorMode) {
     reasons.push("coordinator mode");
   }
@@ -236,52 +207,26 @@ export function decideAutoSubagent(
     coordinatorMode,
     score,
     reasons,
-    profile,
-    task: shouldDelegate ? buildPreflightTask(text, profile) : text,
+    taskName: "preflight",
+    task: shouldDelegate ? buildPreflightTask(text) : text,
   };
 }
 
 /**
- * Build a focused preflight task for the chosen profile.
+ * Build a focused preflight task.
  * Keep the original user request, but constrain the child to a completable goal
- * so it is less likely to exhaust maxTurns without a final answer.
+ * so it is less likely to wander without producing a final answer.
  */
-export function buildPreflightTask(userText: string, profile: string): string {
+export function buildPreflightTask(userText: string): string {
   const clipped =
     userText.length > 1200 ? `${userText.slice(0, 1200).trim()}…` : userText.trim();
 
-  if (profile === "coder") {
-    return [
-      "You are the coder subagent for a parent orchestrator.",
-      "Focus only on implementation-related progress for this request.",
-      "Do the minimum code changes needed, or if more context is required, inspect only the directly relevant files.",
-      "Do not run broad repository-wide exploration.",
-      "Finish with a plain-text summary of files changed and remaining work.",
-      "",
-      "User request:",
-      clipped,
-    ].join("\n");
-  }
-
-  if (profile === "reviewer") {
-    return [
-      "You are the reviewer subagent for a parent orchestrator.",
-      "Focus on code review findings for this request.",
-      "Inspect the most relevant files only; avoid exhaustive repo walks.",
-      "Finish with a plain-text review summary: critical issues, warnings, and suggestions.",
-      "",
-      "User request:",
-      clipped,
-    ].join("\n");
-  }
-
   return [
-    "You are the researcher subagent for a parent orchestrator.",
-    "Gather only the key facts needed for the parent to continue.",
+    "You are a preflight child agent for a parent orchestrator.",
+    "Gather only the key facts or make the minimal progress needed for the parent to continue.",
     "Prefer targeted read/grep/find over broad exploration.",
     "If the full request is large, cover the highest-signal parts first.",
     "Finish with a plain-text findings summary the parent can act on.",
-    "Do not implement code changes.",
     "",
     "User request:",
     clipped,
@@ -290,7 +235,6 @@ export function buildPreflightTask(userText: string, profile: string): string {
 
 /** Build the system-prompt fragment injected while coordinator mode is active. */
 export function buildCoordinatorPromptFragment(input: {
-  profile: string;
   preflightExecuted: boolean;
   maxDirectExploration: number;
 }): string {
@@ -300,8 +244,8 @@ export function buildCoordinatorPromptFragment(input: {
       : `At most ${input.maxDirectExploration} direct exploration calls (read/grep/find/ls/codebase_*), then delegate.`;
 
   const preflightLine = input.preflightExecuted
-    ? `A ${input.profile} preflight already ran — prefer its findings.`
-    : `Prefer spawning a ${input.profile} subagent before deep exploration.`;
+    ? "A preflight child agent already ran — prefer its findings."
+    : "Prefer spawning a child agent before deep exploration.";
 
   return [
     "### Coordinator Mode",
@@ -313,33 +257,25 @@ export function buildCoordinatorPromptFragment(input: {
 }
 
 /**
- * Load the auto-subagent policy used by CLI, TUI, and the HTTP server.
+ * Load the legacy deterministic preflight policy used by CLI, TUI, and the
+ * HTTP server.
  *
- * Default is **enabled** (opt-out). Set `MINI_AGENT_AUTO_SUBAGENT=0|false|off`
- * to restore the pure LLM-only delegation flow.
+ * Delegation is model-driven by default. The host-side preflight runs only
+ * when `MINI_AGENT_AUTO_SUBAGENT=1|true|yes|on` is set explicitly.
  */
 export function loadAutoSubagentOptionsFromEnv(): AutoSubagentOptions | undefined {
-  const raw = process.env.MINI_AGENT_AUTO_SUBAGENT?.trim().toLowerCase();
-  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") {
-    return undefined;
-  }
+  if (readBool(process.env.MINI_AGENT_AUTO_SUBAGENT) !== true) return undefined;
 
   const minScore = readInt(process.env.MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE, 0);
-  const maxTurns = readInt(process.env.MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS, 1);
   const maxDirectExploration = readInt(process.env.MINI_AGENT_MAX_DIRECT_EXPLORATION, 0);
   const coordinatorMode = readBool(process.env.MINI_AGENT_COORDINATOR_MODE);
-  const profile = process.env.MINI_AGENT_AUTO_SUBAGENT_PROFILE?.trim() || undefined;
   const model = process.env.MINI_AGENT_AUTO_SUBAGENT_MODEL?.trim() || undefined;
-  const allowWrites = readBool(process.env.MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES);
 
   return {
     enabled: true,
     ...(minScore !== undefined ? { minScore } : {}),
-    ...(maxTurns ? { maxTurns } : {}),
     ...(maxDirectExploration !== undefined ? { maxDirectExploration } : {}),
     ...(coordinatorMode !== undefined ? { coordinatorMode } : {}),
-    ...(profile ? { profile } : {}),
     ...(model ? { model } : {}),
-    ...(allowWrites === true ? { allowWrites: true } : {}),
   };
 }

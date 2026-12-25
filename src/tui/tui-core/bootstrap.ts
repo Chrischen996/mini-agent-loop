@@ -51,7 +51,6 @@ export { defaultSkillRegistry, discoverWorkspaceSkills } from "../../skills/inde
 export {
   createSubagentTool,
   createSubagentBatchTool,
-  defaultProfiles,
 } from "../../subagent/index.ts";
 export type { ToolProvider } from "../../tools/types.ts";
 export { createTools, createAllTools } from "../../tools/index.ts";

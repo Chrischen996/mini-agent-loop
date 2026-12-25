@@ -78,13 +78,14 @@ describe("AgentRunPolicy and stall detection in core loop", () => {
     assert.ok(events.some((e) => e.type === "run_stopped" && e.stopReason === "budget_exhausted"));
   });
 
-  it("completes normally without maxTurns errors when task finishes within emergency cap", async () => {
+  it("completes normally when a policy task produces a final answer", async () => {
     let calls = 0;
     const result = await runAgentTurn([], "quick question", {
       llm,
       tools: [repeatTool],
       runPolicy: {
-        emergencyIterationCap: 100,
+        tokenBudget: 1000,
+        toolCallBudget: 100,
       },
       chat: async () => {
         calls += 1;

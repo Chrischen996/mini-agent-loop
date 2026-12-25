@@ -12,7 +12,7 @@
 - **持久化线程目标（persistent thread goals）** —— 每个会话（session）一个有限目标，在上下文压缩（compaction）与恢复（resume）后仍然存在，具备自动继续推进的引导以及 CLI/TUI/Web 控制项。现已默认启用（设置 `MINI_AGENT_GOALS=0` 可退出）。
 - **Gemini 风格主题与高亮** —— 首次运行主题对话框、19 套移植配色、`/theme` 命令、启动对话框策略，以及零依赖的、由主题驱动的代码块语法高亮。
 - **更丰富的终端控制** —— Effort 滑块、行内/文档布局模式、性能监视器、尺寸变化刷新，以及 Ink TUI 中的 `Ctrl+L` 清屏。
-- **按角色划分的子代理模型** —— 在一次对话中使用 `/model-role` 为不同子代理角色绑定不同模型，完整连接信息会持久化到会话快照并在恢复时还原。
+- **按 `agent_type` 划分的子代理模型** —— 在一次对话中使用 `/model-role` 为不同子代理配置层绑定不同模型，完整连接信息会持久化到会话快照并在恢复时还原。
 - **需求规格循环（requirement spec loop）** —— `/specdev <需求>` 先澄清需求再保存验收标准，裸 `/specdev` 使用绑定的 coder 模型实现需求，每一轮用只读 reviewer 逐条验收后才把结论写回会话；`/specdev-model` 可配置专用 coder 的 Base URL、API Key 和思考等级。
 
 详情参见[持久化线程目标](#持久化线程目标)、[终端 TUI](#终端-tui)和[配置](#配置)。
@@ -134,7 +134,7 @@ flowchart TB
 - [架构](docs/architecture.md) —— 运行时流程、模块图和 HTTP 路由。
 - [安全模型](docs/security-model.md) —— 权限模式、沙箱与网络访问。
 - [Web 运行策略](docs/web-run-policy.md) —— 预算、检查点与继续行为。
-- [构建智能体](docs/build-agent-guide.md) —— 自定义工具、配置档案与委派。
+- [构建智能体](docs/build-agent-guide.md) —— 自定义工具、动态子代理与委派。
 - [项目分析](docs/project-analysis.md) —— 代码库结构与工程笔记。
 
 **本篇目录：** [最近更新](#最近更新) · [快速开始](#快速开始) · [界面选择](#选择界面) · [模型](#模型与扩展) · [配置](#配置) · [CLI](#cli) · [HTTP 服务器](#http-服务器) · [集成](#集成) · [终端 TUI](#终端-tui) · [开发](#开发)
@@ -201,7 +201,6 @@ flowchart TB
 | `MINI_AGENT_WEB_MAX_COMPACTIONS` | 否 | `8` |
 | `MINI_AGENT_WEB_SAME_ACTION_LIMIT` | 否 | `3` 次重复 |
 | `MINI_AGENT_WEB_NO_PROGRESS_LIMIT` | 否 | `6` 轮 |
-| `MINI_AGENT_WEB_EMERGENCY_ITERATION_CAP` | 否 | `2000`（安全兜底） |
 | `MINI_AGENT_TUI_TOKEN_BUDGET` | 否 | 每次 TUI 运行无限制 |
 | `MINI_AGENT_TUI_TOOL_CALL_BUDGET` | 否 | 每次 TUI 运行无限制 |
 | `MINI_AGENT_TUI_WRITE_CALL_BUDGET` | 否 | 每次 TUI 运行无限制 |
@@ -209,16 +208,14 @@ flowchart TB
 | `MINI_AGENT_TUI_MAX_COMPACTIONS` | 否 | `8` |
 | `MINI_AGENT_TUI_SAME_ACTION_LIMIT` | 否 | `3` 次重复 |
 | `MINI_AGENT_TUI_NO_PROGRESS_LIMIT` | 否 | `6` 轮 |
-| `MINI_AGENT_TUI_EMERGENCY_ITERATION_CAP` | 否 | `2000`（安全兜底） |
 | `MINI_AGENT_GLOBAL_TOKEN_BUDGET` | 否 | 无限制；父代理与嵌套子代理共享 |
 | `MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` | 否 | 无限制；跨重叠批次生效 |
 | `MINI_AGENT_GLOBAL_SUBAGENT_CALL_BUDGET` | 否 | 无限制；父代理与嵌套子代理共享 |
-| `MINI_AGENT_AUTO_SUBAGENT` | 否 | 默认启用；设为 `0`/`false`/`off` 可禁用 |
-| `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE` | 否 | `2` |
-| `MINI_AGENT_AUTO_SUBAGENT_PROFILE` | 否 | 自动（`researcher`/`coder`/`reviewer`） |
-| `MINI_AGENT_AUTO_SUBAGENT_MODEL` | 否 | 父代理模型 |
-| `MINI_AGENT_AUTO_SUBAGENT_MAX_TURNS` | 否 | 配置档案/默认值 |
-| `MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES` | 否 | 禁用；自动预检保持只读 |
+| `MINI_AGENT_AUTO_SUBAGENT` | 否 | 默认关闭（模型驱动）；设为 `1`/`true`/`yes`/`on` 可显式启用旧的确定性预检 |
+| `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE` | 否 | 启用旧预检时默认 `2` |
+| `MINI_AGENT_AUTO_SUBAGENT_MODEL` | 否 | 启用旧预检时默认使用父代理模型 |
+| `MINI_AGENT_COORDINATOR_MODE` | 否 | 显式启用旧预检并发生委派时默认开启；设为 `0`/`false`/`off` 可关闭协调器引导 |
+| `MINI_AGENT_MAX_DIRECT_EXPLORATION` | 否 | 旧协调器模式激活时默认最多 `3` 次直接探索调用（`0` 表示必须委派） |
 | `MINI_AGENT_SUBAGENT_AWAIT_BUDGET_MS` | 否 | `600000`；前台子代理在超过该等待预算后转入后台继续运行（设为 `0` 可禁用自动转后台） |
 | `MINI_AGENT_GOALS` | 否 | 启用；设为 `0`/`false`/`no`/`off` 可禁用持久化线程目标（`get_goal` / `create_goal` / `update_goal` 工具） |
 | `MINI_AGENT_GOAL_MAX_TOKEN_BUDGET` | 否 | 目标 token 预算无上限 |
@@ -250,50 +247,44 @@ CLI、TUI 和 Web 服务器默认启用目标功能。设置 `MINI_AGENT_GOALS=0
 
 ### Web 任务策略与恢复
 
-Web 任务默认使用 `AgentRunPolicy`。token 和时间预算、工具与写入调用预算、上下文压缩以及停滞动作检测共同决定何时暂停执行。默认的 `emergencyIterationCap: 2000` 是最终安全兜底，而不是常规任务预算。token、时间、工具和写入预算在配置之前均无限制；压缩默认 8 次，重复动作默认 3 次，无进展轮次默认 6 轮。
+Web 任务默认使用 `AgentRunPolicy`。token 和时间预算、工具与写入调用预算、上下文压缩以及停滞动作检测共同决定何时暂停执行；没有轮数兜底。token、时间、工具和写入预算在配置之前均无限制；压缩默认 8 次，重复动作默认 3 次，无进展轮次默认 6 轮。
 
 设置 `AgentServerOptions.runPolicy` 或 `MINI_AGENT_WEB_*` 环境变量可配置限额。编程式字段覆盖环境变量，环境变量覆盖默认值。值必须为正的安全整数；无效设置会导致初始化失败。预算在安全的轮次边界检查，因此进行中的请求或工具批次可能在暂停前超限。
 
-策略暂停会保存完整的历史和用量，然后发出一个带 `budget_exhausted`、`safety_cap_reached`、`context_exhausted` 或 `stalled` 原因、且只发一次的 `run_stopped` 事件。API 客户端会收到暂停详情和预算消耗。刷新或重启会保留 `runState`，包括本次分配用量和会话累计用量。
+因策略限额或 `afterTurn` hook 停止而暂停时，会保存完整的历史和用量，然后发出一个带 `budget_exhausted`、`context_exhausted`、`stalled` 或 `hook_stopped` 原因、且只发一次的 `run_stopped` 事件。旧会话仍可能恢复出历史停止原因。API 客户端会收到暂停详情和预算消耗。刷新或重启会保留 `runState`，包括本次分配用量和会话累计用量。
 
 Continue 按钮会从保存的检查点分配新的默认预算。`POST /api/sessions/:id/continue` 也接受新的限额，例如 `{ "tokenBudget": 50000, "deadlineMs": 300000 }`，或使用 `{ "budgetMode": "remaining" }` 复用保存的分配。停机时间不计入执行时间。剩余预算耗尽时立即暂停。
 
-核心循环会持续运行，直到助手完成、调用方取消或运行策略发出停止事件。不存在默认的 80 轮停止。CLI 运行会从工具事件检测重复动作和持续无进展；TUI 和 HTTP 服务器还会应用各自配置的预算和紧急安全上限。显式的 `maxTurns` 或 `MINI_AGENT_MAX_TURNS` 仍可作为兼容性安全上限。服务器配置、检查点字段和请求示例参见 [运行策略与 API 事件](docs/web-run-policy.md)。
+核心循环会持续运行，直到模型给出最终答案、没有待处理工具或输入、hook 决定停止、调用方取消/中断、发生错误，或配置的预算耗尽。不存在固定的轮数停止。CLI 运行会从工具事件检测重复动作和持续无进展；TUI 和 HTTP 服务器还会应用各自配置的 token、工具、写入、截止时间、压缩与停滞策略。服务器配置、检查点字段和请求示例参见 [运行策略与 API 事件](docs/web-run-policy.md)。
 
-### 自动子代理预检
+### 旧的自动子代理预检（显式 opt-in）
 
-CLI、TUI 和 HTTP 服务器现在默认启用确定性的代码级预检。循环会用可解释的信号对第一条用户请求评分（多步骤语言、代码/工作区上下文、写入/审查意图、深范围、网络研究，以及显式的「delegate/subagent」措辞）。当评分达到 `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE`（默认 `2`）时，它会在父模型调用之前运行**一个**子代理，并把结果注入父代理上下文。
+子代理委派默认由模型驱动：父模型自行使用模型选择的 `task_name` 和 `message` 调用 `subagent` 或 `subagent_batch`。未设置 `MINI_AGENT_AUTO_SUBAGENT` 时，宿主不会运行预检。
 
-除非你覆盖配置，否则配置档案会自动选择：
+设置 `MINI_AGENT_AUTO_SUBAGENT=1`（`true`、`yes` 或 `on`）可显式启用旧的确定性代码级预检。启用后，循环会用可解释的信号对第一条用户请求评分（多步骤语言、代码/工作区上下文、写入/审查意图、深范围、网络研究，以及显式的「delegate/subagent」措辞）。当评分达到 `MINI_AGENT_AUTO_SUBAGENT_MIN_SCORE`（默认 `2`）时，它会在父模型调用之前运行**一个**子代理，并把结果注入父代理上下文。该旧预检使用通用的 `preflight` 子代理身份，而不是选择预先定义的专业角色。
 
-- 写入/实现/重构 → 默认 `researcher`；`coder` 需要 `MINI_AGENT_AUTO_SUBAGENT_ALLOW_WRITES=1`
-- 纯审查/审计 → `reviewer`
-- 其他 → `researcher`
+简单的单步骤提示（例如「读一下 package.json」）有意不做委派。当请求被委派时，父代理还会进入**协调器模式（coordinator mode）**：它会获得更强的编排提示词，并且只允许少量直接探索工具调用（`read`/`grep`/`find`/`ls`/`codebase_*`），更深入的工作必须通过 `subagent` / `subagent_batch` 进行。预检使用聚焦的子任务（而不是原始用户提示词的大段文本），当命中预算/策略停止而没有生成干净的最终总结时，返回可恢复的部分进展，而不是让整个委派硬失败。预检选项不会传播到嵌套子代理，因此不会递归。
 
-简单的单步骤提示（例如「读一下 package.json」）有意不做委派。当请求被委派时，父代理还会进入**协调器模式（coordinator mode）**：它会获得更强的编排提示词，并且只允许少量直接探索工具调用（`read`/`grep`/`find`/`ls`/`codebase_*`），更深入的工作必须通过 `subagent` / `subagent_batch` 进行。预检使用聚焦的子任务（而不是原始用户提示词的大段文本），当达到 `maxTurns` 或没有生成干净的最终总结时，返回可恢复的部分进展，而不是让整个委派硬失败。预检选项不会传播到嵌套子代理，因此不会递归。
+对于明确复杂的工作，`subagent_batch` 接受 `growth` 请求，在启动任何子代理前先编译一个有界的父级规划 DAG（`1 → N → N² …`）。每个子代理都会收到父级结果，波次串行执行，并由 `maxTotalChildren` 截断 DAG。`growthFactor` 限制为 2–10，`maxWaves` 限制为 1–5，`maxTotalChildren` 限制为 1–10；无效请求会在不启动子代理的情况下被拒绝。这是显式 opt-in 能力，与旧的 opt-in 预检完全分开。对可写 growth 工作应启用 token/call/concurrency 预算，并配置 `isolation: "worktree"`。
 
-对于明确复杂的工作，`subagent_batch` 接受 `growth` 请求，在启动任何子代理前先编译一个有界的父级规划 DAG（`1 → N → N² …`）。每个子代理都会收到父级结果，波次串行执行，并由 `maxTotalChildren` 截断 DAG。`growthFactor` 限制为 2–10，`maxWaves` 限制为 1–5，`maxTotalChildren` 限制为 1–10；无效请求会在不启动子代理的情况下被拒绝。这是显式 opt-in 能力，与一次性的自动预检完全分开。对可写 growth 工作应启用 token/call/concurrency 预算，并配置 `isolation: "worktree"`。
+父模型会通过 `task_name` 和 `message` 动态生成子代理，语义对齐 Codex CLI：子代理默认继承父代理的工具与配置，不存在固定的专业配置档案。搜索、SpecDev 等宿主编排流程在启动子代理时会自行应用所需的工具与权限边界。
 
-内置的 `researcher` 和 `reviewer` 档案为只读，不能使用工作区写入、进程执行、网络访问或外部 MCP 数据。
-
-`web-researcher` 是需要网络的问题的独立档案。它被授予 `web_search`、`fetch_content`、`get_search_content`、`source_check` 以及只读工作区工具，仅此而已。它刻意*没有*被标记为 `readOnly`，因为子代理只读门禁也会阻断网络访问，从而剥离它存在所要使用的网络工具；工具白名单才是边界。
-
-设置 `MINI_AGENT_SEARCH_ORCHESTRATION=1` 可添加 `search_orchestrate` 工具。它会搜索网络，让 `web-researcher` 规划器把问题拆分为按依赖排序的任务列表，把这些任务作为子代理运行，然后综合出一个答案。每个任务可以绑定自己的模型 —— 任意目录 id 或通过模型提供商 API 保存的提供商模型 —— 因此不同子代理可以运行在不同的第三方网关上。该工作流把每次子代理调用都路由到宿主机自身的子代理工具，因此权限、token 预算、预处理器和 `/multi-agent` 角色绑定都原样适用。父代理和嵌套子代理可以通过 `MINI_AGENT_GLOBAL_TOKEN_BUDGET` 共享总 token 预算；`MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` 限制重叠的 `subagent_batch` 工作量。并发限制值为 `0` 表示无限制。
+设置 `MINI_AGENT_SEARCH_ORCHESTRATION=1` 可添加 `search_orchestrate` 工具。它会搜索网络，让只读子代理把问题拆分为使用动态 `task_name`、按依赖排序的任务列表，把这些任务作为子代理运行，然后综合出一个答案。每个任务可以绑定自己的模型 —— 任意目录 id 或通过模型提供商 API 保存的提供商模型 —— 因此不同子代理可以运行在不同的第三方网关上。该工作流把每次子代理调用都路由到宿主机自身的子代理工具，因此权限、token 预算、预处理器和 `/multi-agent` 角色绑定都原样适用。父代理和嵌套子代理可以通过 `MINI_AGENT_GLOBAL_TOKEN_BUDGET` 共享总 token 预算；`MINI_AGENT_GLOBAL_CONCURRENCY_LIMIT` 限制重叠的 `subagent_batch` 工作量。并发限制值为 `0` 表示无限制。
 
 子代理预算是二维的，可以组合使用：除了上面的 token 预算，共享预算状态（`AgentRuntimeRef` 上的 `GlobalBudgetState`，或子代理工具和 `PipelineOrchestratorOptions` 的 `agentBudgetCalls` 选项）还携带一个**调用预算** —— 对所有深度、批次以及 worker/reviewer 派发的子代理启动总数的硬上限。面板在启动**前**校验：如果同步批次、异步批次提交或流水线波次需要超过剩余预算的调用数，则整体拒绝，避免任何子任务亏本地启动（Grok Build `agent_budget` 语义）。`dynamic` 批次分配策略还会在每个依赖波次开始时重新拆分剩余全局 token 预算，使后续波次继承前面波次节省的额度。提供商速率限制失败（429 / "rate limit"）会表现为 `rate_limit` 子代理错误，而不是笼统的 `api` 错误。
 
-当内层循环因有界停止（安全上限或运行预算）而停下时，子代理会恢复其部分工具进展，并带 `[Partial]` 标记返回给父代理，而不是丢弃这些工作。
+当内层循环因预算、停滞、hook 或取消等停止而停下时，子代理会恢复其部分工具进展，并带 `[Partial]` 标记返回给父代理，而不是丢弃这些工作。
 
 #### 按角色绑定模型
 
-![子代理模型隔离与解析顺序](docs/images/subagent-model-isolation.svg)
+![动态子代理与可选模型绑定](docs/images/subagent-model-isolation.svg)
 
-一次对话可以为每个子代理角色绑定不同模型。在 TUI 中，`/model-role <role> <profile>` 把一个已保存的模型档案绑定到 `researcher` 或 `coder` 这样的角色，仅本次会话有效；`/model-role <role> clear` 移除绑定。有效模型按以下顺序解析：显式 `model` 参数 → 对话角色绑定 → 档案模型 → 全局角色配置 → 父代理模型。绑定和完整模型连接会保存在会话快照中，因此恢复后仍然有效；不可用的模型会回退到当前模型并给出提示，而不会中断会话。
+一次对话可以为每个可选的 `agent_type` 配置层绑定不同模型。在 TUI 中，`/model-role <agent_type> <profile>` 把一个已保存的模型档案绑定到 `coder`、`reviewer` 等由宿主或自定义流程使用的配置层，仅本次会话有效；`/model-role <agent_type> clear` 移除绑定。`agent_type` 只选择宿主提供的配置，不定义固定子代理角色。有效模型按以下顺序解析：显式 `model` 参数 → 对话角色绑定 → 全局角色配置 → 父代理模型。绑定和完整模型连接会保存在会话快照中，因此恢复后仍然有效；不可用的模型会回退到当前模型并给出提示，而不会中断会话。
 
-设置 `MINI_AGENT_AUTO_SUBAGENT=0` 可跳过预检，把委派交给模型：
+保持 `MINI_AGENT_AUTO_SUBAGENT` 未设置（或设为 `0`）即可维持模型驱动。若要显式启用旧预检：
 
 ```bash
-export MINI_AGENT_AUTO_SUBAGENT=0
+export MINI_AGENT_AUTO_SUBAGENT=1
 ```
 
 ### 提供商与模型
@@ -744,7 +735,7 @@ npm run tui
 
 全屏记录（transcript）保留完整对话并滚动显示全部内容，不会丢弃较早的消息。`↑/↓` 滚动几行，`PgUp`/`PgDn` 滚动一页，`Ctrl+↑/↓` 滚动一行，鼠标滚轮滚动，`Ctrl+G` 回到最新消息。在多行草稿中，`↑/↓` 先移动文本光标，到达第一行或最后一行后才滚动记录。
 
-TUI 运行默认使用 `AgentRunPolicy`。token、时间、工具和写入预算、上下文压缩、重复动作检测以及无进展检测都可以在保留部分历史的前提下暂停运行。任务摘要会报告暂停原因和用量；`/continue` 会使用新的策略分配恢复保存的任务，而不添加合成的用户消息。设置 `MINI_AGENT_TUI_*` 变量可配置默认值。`MINI_AGENT_MAX_TURNS` 或显式 `maxTurns` 让调用方选择兼容性的硬停止路径。TUI 支持计划工作流斜杠命令：`/plan`、`/plan-show`、`/plan-approve`、`/plan-reject`、`/plan-run`、`/plan-retry`、`/plan-history`、`/plan-archive`。`/specdev [<需求>]` 在同一套保存计划存储之上增加需求确认与逐条验收执行循环 —— 详见[需求规格循环](#需求规格循环)。
+TUI 运行默认使用 `AgentRunPolicy`。token、时间、工具和写入预算、上下文压缩、重复动作检测以及无进展检测都可以在保留部分历史的前提下暂停运行。任务摘要会报告暂停原因和用量；`/continue` 会使用新的策略分配恢复保存的任务，而不添加合成的用户消息。设置 `MINI_AGENT_TUI_*` 变量可配置默认值；运行没有轮数硬停止。TUI 支持计划工作流斜杠命令：`/plan`、`/plan-show`、`/plan-approve`、`/plan-reject`、`/plan-run`、`/plan-retry`、`/plan-history`、`/plan-archive`。`/specdev [<需求>]` 在同一套保存计划存储之上增加需求确认与逐条验收执行循环 —— 详见[需求规格循环](#需求规格循环)。
 
 终端输入遵循 Claude Code 风格的优先级顺序：`Tab`/`↑↓` 优先操作当前激活的命令、参数、文件、模型或档案选择器；没有选择器打开时，`Ctrl+P`/`Ctrl+N`（或 `Cmd+P`/`Cmd+N`）在保留当前草稿的前提下调出更早或更近的已提交提示词。`↑`/`↓` 保留给记录滚动，但多行草稿会先移动文本光标。`Alt+↑`/`Alt+↓` 在推理消息之间移动焦点，`Alt+T` 展开或折叠当前聚焦的推理块。
 
@@ -847,10 +838,10 @@ mini-agent-loop/
 1. 执行前校验工具参数
 2. 工具失败是**消息**（`isError`），而不是循环崩溃
 3. 每次工具调用在下一次 LLM 调用前都会收到工具结果
-4. 助手没有工具调用时循环停止
-5. 运行因助手的终止响应、取消或策略停止事件而结束
+4. 最终答案、没有待处理工具/输入或生命周期 hook 停止时结束当前回合
+5. 运行因最终回答、取消/中断、hook 停止、错误或策略/预算耗尽而结束
 
-`maxTurns` 和 `MINI_AGENT_MAX_TURNS` 是可选的兼容性安全上限。策略停止会发出带停止原因的 `run_stopped` 并保留部分历史；正常完成由助手不再返回工具调用驱动。
+不存在轮数硬停止。策略停止会发出带停止原因的 `run_stopped` 并保留部分历史；只有在 `afterTurn` hook 未停止且没有待处理输入后，才会发出正常完成。
 
 ### 部署说明
 

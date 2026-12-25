@@ -84,11 +84,11 @@ export type ModelProfileStore = {
   activeProfile: string | null;
   profiles: Record<string, ModelProfile>;
   /**
-   * Maps subagent role names to a profile name in `profiles`.
-   * When set, the named profile's model/baseUrl/apiKey is used for that role.
+   * Maps optional subagent `agent_type` names to a profile name in `profiles`.
+   * When set, the named profile's model/baseUrl/apiKey is used for that type.
    *
-   * Built-in roles: "researcher", "coder", "reviewer"
-   * Custom roles: any string matching a subagent profile name
+   * Workflow types commonly used by explicit pipelines include
+   * "researcher", "coder", and "reviewer"; any agent_type string is accepted.
    *
    * @example { researcher: "agnes-ai-agnes-2-0-flash", coder: "anthropic-claude-opus-4-6" }
    */
@@ -652,8 +652,8 @@ export async function removeCustomProvider(
 // ─── Subagent Role Bindings ───────────────────────────────────────────────────
 
 /**
- * Bind a subagent role to an existing profile.
- * role: "researcher" | "coder" | "reviewer" | any custom name
+ * Bind a subagent agent_type to an existing profile.
+ * role: any optional agent_type name, such as "researcher" or "coder"
  * profileName: must exist in store.profiles (pass null to clear)
  */
 export function setSubagentRole(

@@ -85,7 +85,7 @@ export type UseCommandCascadeContextOptions = {
   addPendingImageRef: (image: ImageAttachment) => boolean;
   handlePasteImageRef: () => Promise<boolean>;
   runDirectToolRef: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
-  runSpecAgentTask?: (profile: "coder" | "reviewer", task: string, permissionMode: import("../../permissions.ts").PermissionMode) => Promise<string>;
+  runSpecAgentTask?: (request: import("../requirement-commands.ts").SpecAgentTaskRequest) => Promise<string>;
   /** P1-4 host verification executor for /specdev (optional; preview/tests omit it). */
   runSpecVerification?: (options: {
     cwd: string;

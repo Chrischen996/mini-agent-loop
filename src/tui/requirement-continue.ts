@@ -30,6 +30,7 @@ import { buildSpecVerifyPrompt, parseAcceptanceCriteria } from "../requirement/s
 import { formatVerificationReport } from "../requirement/verification.ts";
 import { judgeReviewRound, type LoopResult } from "../requirement/session.ts";
 import {
+  buildSpecAgentRequest,
   persistRequirementStateStrict,
   runSpecExecution,
   specContinueNotReadyNotice,
@@ -142,10 +143,11 @@ export async function runSpecContinueCommand(
         }));
       }
       const coderPrompt = buildGapRetryPrompt(requirement, carriedGaps, document.rawMarkdown);
+      const coderRequest = buildSpecAgentRequest("coder", coderPrompt);
       const coderReport = useSubagents
-        ? await callSubagent("coder", coderPrompt)
+        ? await callSubagent(coderRequest)
         : runAgentTask
-          ? await runAgentTask("coder", coderPrompt, "bypass")
+          ? await runAgentTask({ ...coderRequest, permissionMode: "bypass" })
           : (() => { throw new Error("Direct SpecDev execution is unavailable."); })();
       // P1-4: the host runs the whitelisted verification commands BEFORE the
       // reviewer, so the reviewer judges against real test output. The shared
@@ -166,10 +168,11 @@ export async function runSpecContinueCommand(
       // must still hold after the fix round.
       useMode("plan");
       const reviewPrompt = buildSpecVerifyPrompt(criteria, coderReport, document.rawMarkdown, hostReport);
+      const reviewerRequest = buildSpecAgentRequest("reviewer", reviewPrompt);
       const verdictText = useSubagents
-        ? await callSubagent("reviewer", reviewPrompt)
+        ? await callSubagent(reviewerRequest)
         : runAgentTask
-          ? await runAgentTask("reviewer", reviewPrompt, "plan")
+          ? await runAgentTask({ ...reviewerRequest, permissionMode: "plan" })
           : (() => { throw new Error("Direct SpecDev review is unavailable."); })();
       const { result }: { result: LoopResult } = judgeReviewRound({
         verdictText,

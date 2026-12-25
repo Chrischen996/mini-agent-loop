@@ -134,7 +134,8 @@ export function TasksPane({ sessionId, subagentRegistry, bgManager, onClose, wid
 
       const subagentRows: TasksPaneRow[] = subagentRecords.map((record) => {
         const branch = record.worktreeBranch ? ` ⎇ ${record.worktreeBranch}` : "";
-        const profile = record.profile ? ` · ${record.profile}` : "";
+        const taskName = record.taskName ?? record.agentPath;
+        const name = taskName ? ` · ${taskName}` : "";
         return {
           key: `sub:${record.taskId}`,
           group: "subagents" as const,
@@ -142,7 +143,7 @@ export function TasksPane({ sessionId, subagentRegistry, bgManager, onClose, wid
           active: isSubagentActive(record.status),
           createdAt: record.createdAt,
           shortId: record.taskId.slice(0, 8),
-          label: `${compactText(record.task, Math.max(12, width - 40), "…", { maxIncludesEllipsis: true })}${profile}${branch}`,
+          label: `${compactText(record.task, Math.max(12, width - 40), "…", { maxIncludesEllipsis: true })}${name}${branch}`,
           subagent: record,
         };
       });
