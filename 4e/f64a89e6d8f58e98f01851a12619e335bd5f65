@@ -1,0 +1,133 @@
+src/tui/requirement-commands.ts
+  s_d64aa859dd6638::t_f96c926642b805 620
+src/tui/session/loop-worker-client.ts
+  s_d64aa859dd6638::t_9a8048ddc5a318 4,20,86-89
+src/subagent/child-tools.ts
+  s_d64aa859dd6638::t_7b3f1f45547cba 1-138
+src/orchestration/pipeline/orchestrator.ts
+  s_d64aa859dd6638::t_f96c926642b805 664,1242
+skills/subagent-driven-development/re-review-prompt.md
+  s_d64aa859dd6638::t_2ed5b272bcd7a1 10
+  s_d64aa859dd6638::t_eb9ceefae91b82 15
+  s_d64aa859dd6638::t_115e55c2a5ca78 41-42
+  s_d64aa859dd6638::t_dd74a0ae46c849 9,11-14,16-40,44-117
+  s_d64aa859dd6638::t_30acf2be0ef502 6-8
+  s_d64aa859dd6638::t_9f9576c593e354 43
+src/subagent/index.ts
+  s_d64aa859dd6638::t_9f17023cbd161f 20
+src/tui/session/turn-execution.ts
+  s_d64aa859dd6638::t_9a8048ddc5a318 495,497
+src/subagent/tool-helpers.ts
+  s_d64aa859dd6638::t_cbd7aef7eb1856 23
+skills/subagent-driven-development/task-reviewer-prompt.md
+  s_d64aa859dd6638::t_eb9ceefae91b82 15
+  s_d64aa859dd6638::t_115e55c2a5ca78 45-47
+  s_d64aa859dd6638::t_dd74a0ae46c849 9-14,16-44,48-211
+  s_d64aa859dd6638::t_d30297d9d7a5fc 6-8
+skills/requesting-code-review/code-reviewer.md
+  s_d64aa859dd6638::t_115e55c2a5ca78 32-35,39
+  s_d64aa859dd6638::t_c774428ec74bba 8,139
+  s_d64aa859dd6638::t_dd74a0ae46c849 6,9-11,13-30,37,41-138,140
+  s_d64aa859dd6638::t_8ffaab6cf7f6dc 147
+  s_d64aa859dd6638::t_eb9ceefae91b82 12
+  s_d64aa859dd6638::t_562ff51d81e14b 3-5
+  s_d64aa859dd6638::t_70bfac73f7d93c 7
+  s_d64aa859dd6638::t_576caf930ae5b9 31
+  s_d64aa859dd6638::t_1527c383dc9f62 36
+  s_d64aa859dd6638::t_f56083798f3e5f 38
+  s_d64aa859dd6638::t_4c53ff215eda4a 40
+  s_d64aa859dd6638::t_38194bd7e84c9a 141-146
+  s_d64aa859dd6638::t_7767f13070551b 148-150
+src/cli.ts
+  s_d64aa859dd6638::t_5414b0e17cd085 57,894,910
+src/tui/session/agent-execution.ts
+  s_d64aa859dd6638::t_5240d14e924323 61,118
+src/subagent/role-configs.ts
+  s_d64aa859dd6638::t_9f17023cbd161f 1-22
+src/tui/tui-core/bootstrap.ts
+  s_d64aa859dd6638::t_9f17023cbd161f 7-8
+src/tui/tui-core/command-runners.ts
+  s_d64aa859dd6638::t_f96c926642b805 256
+src/server/web-tools.ts
+  s_d64aa859dd6638::t_9f17023cbd161f 183
+  s_d64aa859dd6638::t_5414b0e17cd085 28
+src/tui/AgentSessionApp.tsx
+  s_d64aa859dd6638::t_5240d14e924323 899
+src/subagent/types.ts
+  s_d64aa859dd6638::t_043b922b7246d9 267-270
+src/loop/prompt.ts
+  s_d64aa859dd6638::t_4b2f121ae40ebb 238-239
+src/subagent/tool-schemas.ts
+  s_d64aa859dd6638::t_043b922b7246d9 50,136-137
+test/search-orchestrator.test.ts
+  s_d64aa859dd6638::t_772ccb0e35e294 439,444
+skills/subagent-driven-development/implementer-prompt.md
+  s_d64aa859dd6638::t_dd74a0ae46c849 3-153
+  s_d64aa859dd6638::t_d9cbe51cda6417 1-2
+  s_d64aa859dd6638::t_3261746767c5d3 154
+test/subagent.test.ts
+  s_d64aa859dd6638::t_772ccb0e35e294 1316
+  s_d64aa859dd6638::t_3eca8da92a3395 120,128-132,171-173
+skills/subagent-driven-development/SKILL.md
+  s_d64aa859dd6638::t_0aae4c91838f42 10-14,16-22,68,294-296
+  s_d64aa859dd6638::t_c774428ec74bba 54,62,104,133,140-143,468,502,582
+  s_d64aa859dd6638::t_eb9ceefae91b82 15
+src/tui/background-task-launch.ts
+  s_d64aa859dd6638::t_f96c926642b805 56
+src/orchestration/pipeline/splitter.ts
+  s_d64aa859dd6638::t_f96c926642b805 263
+skills/requesting-code-review/SKILL.md
+  s_d64aa859dd6638::t_c774428ec74bba 34
+  s_d64aa859dd6638::t_f48cb7d2119513 1-33,35-95
+src/server.ts
+  s_d64aa859dd6638::t_f96c926642b805 961
+  s_d64aa859dd6638::t_5414b0e17cd085 63
+  s_d64aa859dd6638::t_9f17023cbd161f 467
+src/loop.ts
+  s_d64aa859dd6638::t_6e726c4a604b58 1304-1306,1320
+src/subagent/batch-tool.ts
+  s_d64aa859dd6638::t_043b922b7246d9 308-309,525-526
+test/subagent-integration-wiring.test.ts
+  s_d64aa859dd6638::t_eb660c4d383bfe 36,369,398,476
+  s_d64aa859dd6638::t_fc68120cc14e75 37,171,299,314-316,322-333,346,350-354,356-360,362,381,386-387,390,393,397,401-404,408,460,474
+  s_d64aa859dd6638::t_5986c27453868b 1-35,38-170,172-298,300-313,317-321,334-345,347-349,355,361,363-368,370-380,382-385,388-389,391-392,394-396,399-400,405-407,409-459,461-473,475,477-683
+src/subagent/tool.ts
+  s_d64aa859dd6638::t_4dc14fd053dfdc 43,165-167,380,412-421
+  s_d64aa859dd6638::t_1a2408367ecb6f 42,225,268-273
+  s_d64aa859dd6638::t_115e55c2a5ca78 274-277
+  s_d64aa859dd6638::t_40ce02e69a75e6 737,754,788,806,855,873,935
+  s_d64aa859dd6638::t_4366565ac11dcb 37,606-612,671,673,681
+src/orchestration/search-orchestrator.ts
+  s_d64aa859dd6638::t_f96c926642b805 440-441,488,574-575
+src/subagent/cost.ts
+  s_d64aa859dd6638::t_3d26bdfff929b5 43-99
+src/tui/session/loop-worker-protocol.ts
+  s_d64aa859dd6638::t_9a8048ddc5a318 36,56-62
+src/tui/session/loop-worker.ts
+  s_d64aa859dd6638::t_9a8048ddc5a318 8,46,51-57,60-66,74-76,86-87
+skills/subagent-driven-development/scripts/review-package
+  s_d64aa859dd6638::t_34d6ec4e39d4ea 1-46
+skills/subagent-driven-development/scripts/sdd-workspace
+  s_d64aa859dd6638::t_9cca0beb26fcb0 1-40
+skills/subagent-driven-development/scripts/task-brief
+  s_d64aa859dd6638::t_d35d1e41b2b254 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4ef64a89e6d8f58e98f01851a12619e335bd5f65",
+  "prompts": {},
+  "sessions": {
+    "s_d64aa859dd6638": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5ea-0698-7ec0-8ff2-e3305fc546eb",
+        "model": "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_dea4e2b74d1677": 20
+  }
+}
