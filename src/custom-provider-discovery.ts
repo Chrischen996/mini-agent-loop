@@ -6,12 +6,66 @@ import type {
 const MAX_DISCOVERY_PAGES = 10;
 const MAX_DISCOVERY_MODELS = 500;
 
+export class ModelDiscoveryError extends Error {
+  readonly status?: number;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "ModelDiscoveryError";
+    this.status = status;
+  }
+}
+
+function scaledTokenCount(raw: string, unit: string | undefined): number | undefined {
+  const parsed = Number(raw.replace(/,/g, ""));
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  const normalizedUnit = unit?.toUpperCase();
+  const multiplier = normalizedUnit === "M" ? 1_000_000 : normalizedUnit === "K" ? 1_000 : 1;
+  const value = Math.round(parsed * multiplier);
+  return value > 0 && value <= 10_000_000 ? value : undefined;
+}
+
+function contextWindowFromDescription(description: string | undefined): number | undefined {
+  if (!description) return undefined;
+  const match = description.match(
+    /(\d[\d,]*(?:\.\d+)?)\s*(M|K)?(?:\s*-?\s*token[s]?)?\s*(?:-\s*)?context(?:\s+window)?/i,
+  );
+  return match ? scaledTokenCount(match[1]!, match[2]) : undefined;
+}
+
+function maxTokensFromDescription(description: string | undefined): number | undefined {
+  if (!description) return undefined;
+  const match = description.match(
+    /up to\s+(\d[\d,]*(?:\.\d+)?)\s*(M|K)?\s*(?:output\s+)?tokens/i,
+  );
+  return match ? scaledTokenCount(match[1]!, match[2]) : undefined;
+}
+
+function inputFromDescription(description: string | undefined): Array<"text" | "image"> | undefined {
+  if (!description) return undefined;
+  const acceptsImage = /text\s*\+\s*image|image\s+input|accepts?[^.]*\bimage\b/i.test(description)
+    && !/\b(?:does not|doesn't|not|without)\s+accept[^.]*\bimage\b/i.test(description);
+  return acceptsImage ? ["text", "image"] : undefined;
+}
+
+function supportedReasoning(item: Record<string, unknown>): boolean {
+  const parameters = item.supported_parameters;
+  if (!Array.isArray(parameters)) return false;
+  return parameters.some((value) => typeof value === "string" && [
+    "reasoning",
+    "reasoning_effort",
+    "include_reasoning",
+    "thinking",
+  ].includes(value.toLowerCase()));
+}
+
 /** Discover model ids from an OpenAI-compatible or Anthropic provider endpoint. */
 export async function discoverCustomProviderModels(
   baseUrl: string,
   protocol: CustomProviderProtocol,
   apiKey: string,
   signal?: AbortSignal,
+  options: { timeoutMs?: number } = {},
 ): Promise<CustomProviderModel[]> {
   let url: URL;
   try {
@@ -27,10 +81,11 @@ export async function discoverCustomProviderModels(
   const abortFromCaller = () => controller.abort();
   signal?.addEventListener("abort", abortFromCaller, { once: true });
   let timedOut = false;
+  const timeoutMs = options.timeoutMs ?? 10_000;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, 10_000);
+  }, timeoutMs);
   try {
     const seen = new Set<string>();
     const models: CustomProviderModel[] = [];
@@ -47,7 +102,9 @@ export async function discoverCustomProviderModels(
         signal: controller.signal,
         redirect: "error",
       });
-      if (!response.ok) throw new Error(`Model discovery failed with HTTP ${response.status}`);
+      if (!response.ok) {
+        throw new ModelDiscoveryError(`Model discovery failed with HTTP ${response.status}`, response.status);
+      }
       const declaredLength = Number(response.headers.get("content-length"));
       if (Number.isFinite(declaredLength) && declaredLength > 1_000_000) {
         throw new Error("Model discovery response is too large");
@@ -88,6 +145,7 @@ export async function discoverCustomProviderModels(
           : typeof item.display_name === "string"
             ? item.display_name.trim()
             : typeof item.displayName === "string" ? item.displayName.trim() : undefined;
+        const description = typeof item.description === "string" ? item.description : undefined;
         const limit = item.limit && typeof item.limit === "object" && !Array.isArray(item.limit)
           ? item.limit as Record<string, unknown>
           : undefined;
@@ -104,21 +162,37 @@ export async function discoverCustomProviderModels(
           item.max_input_tokens,
           limit?.context,
           topProvider?.context_length,
-        );
-        const maxTokens = numberField(item.maxTokens, item.max_tokens, item.max_output_tokens, item.maxOutputTokens, limit?.output, topProvider?.max_completion_tokens);
-        const input = Array.isArray(item.input)
+        ) ?? contextWindowFromDescription(description);
+        const maxTokens = numberField(
+          item.maxTokens,
+          item.max_tokens,
+          item.max_completion_tokens,
+          item.max_output_tokens,
+          item.maxOutputTokens,
+          limit?.output,
+          topProvider?.max_completion_tokens,
+        ) ?? maxTokensFromDescription(description);
+        const rawInput = Array.isArray(item.input)
           ? item.input.filter((value): value is "text" | "image" => value === "text" || value === "image")
           : Array.isArray(item.input_modalities)
             ? item.input_modalities.filter((value): value is "text" | "image" => value === "text" || value === "image")
             : Array.isArray(architecture?.input_modalities)
               ? architecture.input_modalities.filter((value): value is "text" | "image" => value === "text" || value === "image")
               : undefined;
+        const input = rawInput && rawInput.length > 0
+          ? [
+              ...(rawInput.includes("text") ? ["text" as const] : []),
+              ...(rawInput.includes("image") ? ["image" as const] : []),
+            ]
+          : inputFromDescription(description);
+        const reasoning = supportedReasoning(item);
         pageModels.push({
           id,
           name: name || id,
           ...(contextWindow ? { contextWindow } : {}),
           ...(maxTokens ? { maxTokens } : {}),
-          ...(input && input.length > 0 ? { input: [...new Set(input)] } : {}),
+          ...(input && input.length > 0 ? { input } : {}),
+          ...(reasoning ? { reasoning: true } : {}),
         });
         if (models.length + pageModels.length >= MAX_DISCOVERY_MODELS) break;
       }
@@ -132,7 +206,10 @@ export async function discoverCustomProviderModels(
     }
     return models;
   } catch (error) {
-    if (timedOut) throw new Error("Model discovery timed out after 10 seconds.");
+    if (timedOut) {
+      const seconds = Math.round(timeoutMs / 100) / 10;
+      throw new Error(`Model discovery timed out after ${seconds} seconds.`);
+    }
     if (signal?.aborted) throw new Error("Model discovery was cancelled.");
     throw error;
   } finally {

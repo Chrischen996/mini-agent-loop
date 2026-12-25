@@ -15,6 +15,7 @@ import type { AgentMessage } from "../../../types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
 import {
   INITIAL_CUSTOM_MODEL_SETUP,
+  DEFAULT_REASONING_LEVELS,
   afterCapabilitiesField,
   customModelChoiceOptions,
   defaultChoiceIndex,
@@ -31,6 +32,7 @@ import {
   saveDiscoveredCustomProvider,
   validateCustomProviderBaseUrl,
 } from "./add-custom-model.ts";
+import { resolveManualModelId } from "./manual-model-check.ts";
 
 function sameProfile(left: ModelProfile, right: ModelProfile): boolean {
   return left.model === right.model
@@ -255,7 +257,7 @@ export function useAddCustomModel(state: AddCustomModelState): {
           saving: false,
           error: error instanceof Error ? error.message : String(error),
         });
-        setInput(next.field === "displayName" ? next.displayName : "");
+        setInput(next.field === "displayName" ? next.displayName : next.field === "modelId" ? next.modelId : "");
         setAcMode("custom-model-setup");
       } finally {
         if (runId === saveRunRef.current) {
@@ -325,11 +327,20 @@ export function useAddCustomModel(state: AddCustomModelState): {
         const hint = next.reasoning
           ? `\nThinking level: /effort or Ctrl+R (off, ${result.levels.join(", ")}).`
           : "";
-        const source = next.modelId.trim() ? "saved manually" : "discovered";
+        const source = result.verification === "discovered"
+          ? "discovered"
+          : result.verification === "gateway"
+            ? "verified against /models"
+            : "saved without /models verification";
+        const resolvedNote = result.resolvedModelId
+          ? `\nModel id resolved via /models: ${result.resolvedModelId.to} (entered as "${result.resolvedModelId.from}").`
+          : result.verification === "manual-fallback" && result.fallbackReason
+            ? `\nNote: model id was not checked against /models (${result.fallbackReason}).`
+            : "";
         dispatch({
           type: "ADD_NOTICE",
           title: "Custom model provider saved",
-          text: `${result.displayName}: ${shownModels.length} model(s) ${source}.\n${shownModels.join("\n")}${hint}\nConfigured profile: ${profileName}`,
+          text: `${result.displayName}: ${shownModels.length} model(s) ${source}.${resolvedNote}\n${shownModels.join("\n")}${hint}\nConfigured profile: ${profileName}`,
         });
         applySetup(undefined);
         setInput("");
@@ -417,15 +428,70 @@ export function useAddCustomModel(state: AddCustomModelState): {
       return true;
     }
     if (setup.field === "modelId") {
-      // A blank model id keeps the discovery path; a non-empty value lets
-      // gateways without /models expose a manually configured model.
-      if (trimmed && /\s/.test(trimmed)) {
-        applySetup({ ...setup, error: "Model id must not contain whitespace." });
+      const next: CustomModelSetupState = {
+        ...setup,
+        modelId: trimmed,
+        manualModelInput: undefined,
+        manualModelDef: undefined,
+        manualModelSource: undefined,
+        manualModelResolvedFrom: undefined,
+        manualModelFallbackReason: undefined,
+        discoveredModels: undefined,
+        discoveredModelDefs: undefined,
+        error: undefined,
+      };
+      if (!trimmed) {
+        applySetup(enterField({ ...next, field: "reasoning" }));
         setInput("");
         return true;
       }
-      applySetup(enterField({ ...setup, modelId: trimmed, field: "reasoning", error: undefined, discoveredModels: undefined }));
-      setInput("");
+      if (/\s/.test(trimmed)) {
+        applySetup({ ...next, error: "Model id must not contain whitespace." });
+        setInput(trimmed);
+        return true;
+      }
+      await runWithSaving(next, async (signal, isCancelled) => {
+        const resolved = await resolveManualModelId({
+          provider: setup.provider.trim().toLowerCase(),
+          baseUrl: setup.baseUrl,
+          protocol: setup.protocol,
+          apiKey: setup.apiKey,
+          ...(setup.keyless ? { keyless: true } : {}),
+          modelId: trimmed,
+        }, signal);
+        if (isCancelled()) return;
+        if (!resolved.ok) {
+          applySetup({ ...next, saving: false, error: resolved.error });
+          setInput(trimmed);
+          setAcMode("custom-model-setup");
+          return;
+        }
+        const inferredReasoning = resolved.model.reasoning === true;
+        applySetup(enterField({
+          ...next,
+          modelId: resolved.model.id,
+          manualModelInput: trimmed,
+          manualModelDef: resolved.model,
+          manualModelSource: resolved.source,
+          manualModelResolvedFrom: resolved.resolvedFrom,
+          manualModelFallbackReason: resolved.fallbackReason,
+          ...(inferredReasoning
+            ? {
+                reasoning: true,
+                reasoningLevels: setup.reasoningLevels.length > 0
+                  ? setup.reasoningLevels
+                  : [...DEFAULT_REASONING_LEVELS],
+                thinkingLevel: setup.reasoningLevels.length > 0
+                  ? setup.thinkingLevel
+                  : defaultLevelFor(DEFAULT_REASONING_LEVELS),
+              }
+            : {}),
+          field: "reasoning",
+          saving: false,
+          error: undefined,
+        }));
+        setInput("");
+      });
       return true;
     }
     if (setup.field === "reasoning") {

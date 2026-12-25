@@ -370,16 +370,15 @@ OrcaRouter 是 OpenAI 兼容的 AI 网关；目录注册了它的免费路由（
 
 ```bash
 export ORCAROUTER_API_KEY=sk-orca-...
-export OPENAI_MODEL=orcarouter/deepseek/deepseek-v4-flash-free
+export OPENAI_MODEL=orcarouter/deepseek/deepseek-v4.1-flash-1214-free
 ```
 
 在 TUI 中选择已注册的免费路由之一：
 
 ```bash
-/model orcarouter/deepseek/deepseek-v4-flash-free   # DeepSeek V4 Flash free (1M context)
-/model orcarouter/tencent/hy3-free                  # Tencent Hy3 free (256K context)
-/model orcarouter/z-ai/glm-5.3-flash-free           # GLM 5.3 Flash free (1M context, text + image)
-/model orcarouter/orcarouter/free                  # OrcaRouter's free adaptive router
+/model orcarouter/deepseek/deepseek-v4.1-flash-1214-free   # DeepSeek V4.1 Flash 1214 free（1M 上下文、文本+图片、推理）
+/model orcarouter/z-ai/glm-5.3-flash-free                 # GLM 5.3 Flash free（1M 上下文、文本+图片、推理）
+/model orcarouter/orcarouter/free                         # OrcaRouter 免费自适应路由（受免费额度限制）
 ```
 
 请求发往 `https://api.orcarouter.ai/v1/chat/completions`。
@@ -438,7 +437,7 @@ MINI_AGENT_MODELS='[{"provider":"company","id":"company-model-v1","baseUrl":"htt
 
 HTTP 服务器无需编辑环境变量即可持久化同样的设置：`POST/PUT /api/model-providers` 保存提供商 ID、base URL、API 密钥、协议以及模型列表，`POST /api/model-providers/discover` 读取提供商的 `/models` 端点。支持的协议有 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。配置存储在 `MINI_AGENT_MODEL_CONFIG`（或 `~/.mini-agent/models.json`）中，权限仅限所有者；服务器 API 从不返回 API 密钥。请使用服务的 API base URL，不带 `/chat/completions`、`/responses` 或 `/messages`。OpenAI 协议会保留配置的前缀（服务需要时包含 `/v1`）。Anthropic 接受带或不带尾部 `/v1` 的 base URL。
 
-在 Ink TUI 中，打开 `/model`，在 **All models** 顶部选择 **Add custom model**，依次输入 provider id、Base URL、API Key、协议（直接回车为 OpenAI Chat Completions，也可以输入 `responses` 或 `anthropic`）、可选的 model id（直接回车从 `/models` 自动发现）、reasoning 等级（`yes`/`all` 或自定义列表如 `low,high,xhigh`）、默认思考等级，以及可选的**显示名称**（直接回车保留 provider id）。不填写 model id 时 TUI 会调用 `/models` 并保存发现的全部模型；填写后会跳过发现接口，适用于没有 `/models` 的网关。模型会保存到该 provider 下并开放所选的思考等级，随后在 All models 中以 `provider/model` 限定引用显示；若填写了显示名称，状态栏与头部会显示该自定义名称。保存成功的提示会指明用 **/effort** 或 `Ctrl+R` 切换当前思考等级（off + 已开放的等级）。
+在 Ink TUI 中，打开 `/model`，在 **All models** 顶部选择 **Add custom model**，依次输入 provider id、Base URL、API Key、协议（直接回车为 OpenAI Chat Completions，也可以输入 `responses` 或 `anthropic`）、可选的 model id（直接回车从 `/models` 自动发现）、reasoning 等级（`yes`/`all` 或自定义列表如 `low,high,xhigh`）、默认思考等级，以及可选的**显示名称**（直接回车保留 provider id）。不填写 model id 时 TUI 会调用 `/models` 并保存发现的全部模型；手动填写的 id 也会先与 `/models` 核对：精确匹配会直接采用，唯一的命名空间前缀会自动纠正（例如裸名 `deepseek-v4.1-flash-1214-free` 会变成 `deepseek/deepseek-v4.1-flash-1214-free`），并回填网关提供的上下文窗口、输出上限、图片输入和推理能力。若模型未出现在列表中，向导会停留在 model id 步骤并给出相近候选；在 id 前加 `!` 可强制原样保存。若网关没有可用的 `/models` 接口，则会退回到不校验、直接保存手动输入的 id。模型会保存到该 provider 下并开放所选的思考等级，随后在 All models 中以 `provider/model` 限定引用显示；若填写了显示名称，状态栏与头部会显示该自定义名称。保存成功的提示会指明用 **/effort** 或 `Ctrl+R` 切换当前思考等级（off + 已开放的等级）。
 
 对于自定义推理模型，勾选 **Enable thinking** 并选择 **Default thinking level**。常见设置会自动填充；DeepSeek 的 URL 和模型 id 使用 DeepSeek 的思考格式。在对话的 **Effort** 菜单中更改当前级别。
 

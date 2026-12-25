@@ -14,8 +14,13 @@ import { ALL_THINKING_LEVELS, THINKING_EFFORT_LEVELS } from "../../../pi-ai/thin
 import type { ModelThinkingLevel, ThinkingLevel } from "../../../pi-ai/types.ts";
 import type { CustomModelSetupField, CustomModelSetupState } from "../../types.ts";
 import { API_PROTOCOL_CHOICES } from "../../model-protocol-choices.ts";
+import {
+  normalizeCustomModelId,
+  resolveManualModelId,
+} from "./manual-model-check.ts";
 
 export { parseApiProtocol as parseCustomProviderProtocol } from "../../model-protocol-choices.ts";
+export { normalizeCustomModelId } from "./manual-model-check.ts";
 
 export const INITIAL_CUSTOM_MODEL_SETUP: CustomModelSetupState = {
   field: "provider",
@@ -369,7 +374,14 @@ export function customModelTextHint(setup: CustomModelSetupState): string {
   if (setup.field === "capabilities") return "Enter keeps defaults  ·  e.g. 262144,32768 or image  ·  Esc cancel";
   if (setup.field === "displayName") return "Enter saves display name (optional)  ·  Esc cancel";
   if (setup.field === "apiKey") return "Enter continues  ·  type 'none' for no-auth local gateway  ·  Esc cancel";
+  if (setup.field === "modelId") return "Enter checks /models  ·  blank discovers all  ·  prefix ! saves verbatim  ·  Esc cancel";
   return "Esc cancel  ·  Enter continue  ·  model id: Enter discovers";
+}
+
+/** Live status row while the wizard is checking discovery or saving. */
+export function customModelSavingText(setup: Pick<CustomModelSetupState, "field" | "modelId">): string {
+  if (setup.field === "modelId") return "Checking model id against /models…";
+  return setup.modelId.trim() ? "Saving custom model…" : "Discovering models and saving…";
 }
 
 /** Prompt placeholder for a custom-model wizard field. */
@@ -384,7 +396,7 @@ export function customModelPromptPlaceholder(field: CustomModelSetupField | unde
     case "protocol":
       return "Default request/response format: ↑↓ Chat Completions, Responses, or Messages, Enter confirm";
     case "modelId":
-      return "Enter model id (optional; Enter discovers models from /models)";
+      return "Enter model id (checked against /models; blank discovers all; prefix ! saves verbatim)";
     case "reasoning":
       return "Reasoning? ↑↓ No/Yes, Enter confirm (or type no/yes/all/list)";
     case "thinkingLevel":
@@ -429,17 +441,13 @@ export type CustomModelSaveResult = {
   profileNames?: string[];
   /** All model references persisted on the provider. */
   allModels?: string[];
+  /** How the saved model id was verified ("discovered" for blank modelId). */
+  verification?: "discovered" | "gateway" | "manual-fallback";
+  /** Original shorthand when the gateway resolved it to a namespaced id. */
+  resolvedModelId?: { from: string; to: string };
+  /** Why `/models` was unavailable when the id was saved manually. */
+  fallbackReason?: string;
 };
-
-/** Accept the picker-style provider/model reference without duplicating its provider. */
-export function normalizeCustomModelId(provider: string, value: string): string {
-  const normalizedProvider = provider.trim().toLowerCase();
-  const trimmed = value.trim();
-  const prefix = `${normalizedProvider}/`;
-  return trimmed.toLowerCase().startsWith(prefix)
-    ? trimmed.slice(prefix.length)
-    : trimmed;
-}
 
 export type CustomProviderBaseUrlValidation =
   | { ok: true; baseUrl: string }
@@ -505,6 +513,9 @@ type ResolvedCustomProviderSave = {
   providerProfile: CustomProviderProfile;
   incomingModels: CustomProviderModel[];
   manualModelId: string;
+  manualModelSource?: "gateway" | "manual-fallback";
+  manualModelResolvedFrom?: string;
+  manualModelFallbackReason?: string;
 };
 
 async function prepareCustomProviderSave(
@@ -520,13 +531,6 @@ async function prepareCustomProviderSave(
   const baseUrl = baseUrlValidation.baseUrl;
   if (signal?.aborted) throw new Error("Model discovery was cancelled.");
 
-  const manualModelId = normalizeCustomModelId(provider, setup.modelId);
-  if (manualModelId && /\s/.test(manualModelId)) {
-    throw new Error("Model id must not contain whitespace.");
-  }
-  if (provider === "custom" && manualModelId.toLowerCase() === "add-custom-model") {
-    throw new Error('The model id "add-custom-model" is reserved for the custom-model wizard.');
-  }
   const keyless = setup.keyless === true;
   const apiKey = keyless ? "" : setup.apiKey.trim();
   const store = await loadProfileStore();
@@ -549,8 +553,46 @@ async function prepareCustomProviderSave(
       + "Press Esc and retry with another provider id or its existing Base URL, protocol, and API key.",
     );
   }
-  const discovered: CustomProviderModel[] = manualModelId
-    ? [{ id: manualModelId, name: manualModelId }]
+
+  const currentModelId = setup.modelId.trim();
+  let manualModelDef: CustomProviderModel | undefined;
+  let manualModelSource: "gateway" | "manual-fallback" | undefined;
+  let manualModelResolvedFrom: string | undefined;
+  let manualModelFallbackReason: string | undefined;
+  if (currentModelId) {
+    const cached = setup.manualModelDef && (
+      setup.manualModelDef.id.toLowerCase() === currentModelId.toLowerCase()
+      || setup.manualModelInput === currentModelId
+    )
+      ? setup.manualModelDef
+      : undefined;
+    if (cached) {
+      manualModelDef = { ...cached };
+      manualModelSource = setup.manualModelSource ?? "gateway";
+      manualModelResolvedFrom = setup.manualModelResolvedFrom;
+      manualModelFallbackReason = setup.manualModelFallbackReason;
+    } else {
+      const resolved = await resolveManualModelId({
+        provider,
+        baseUrl,
+        protocol: setup.protocol,
+        apiKey,
+        ...(keyless ? { keyless: true } : {}),
+        modelId: currentModelId,
+      }, signal);
+      if (!resolved.ok) throw new Error(resolved.error);
+      manualModelDef = { ...resolved.model };
+      manualModelSource = resolved.source;
+      manualModelResolvedFrom = resolved.resolvedFrom;
+      manualModelFallbackReason = resolved.fallbackReason;
+    }
+  }
+  const manualModelId = manualModelDef?.id ?? "";
+  if (provider === "custom" && manualModelId.toLowerCase() === "add-custom-model") {
+    throw new Error('The model id "add-custom-model" is reserved for the custom-model wizard.');
+  }
+  const discovered: CustomProviderModel[] = manualModelDef
+    ? [manualModelDef]
     : setup.discoveredModelDefs && setup.discoveredModelDefs.length > 0
       ? setup.discoveredModelDefs.map((model) => ({ ...model }))
       : await discoverCustomProviderModels(baseUrl, setup.protocol, apiKey, signal);
@@ -598,25 +640,32 @@ async function prepareCustomProviderSave(
       : {}),
   };
 
-  const models: CustomProviderModel[] = discovered.map((model) => ({
-    ...model,
-    ...(setup.contextWindow !== undefined ? { contextWindow: setup.contextWindow } : {}),
-    ...(setup.maxTokens !== undefined ? { maxTokens: setup.maxTokens } : {}),
-    ...(setup.imageInput !== undefined
-      ? { input: setup.imageInput ? ["text", "image"] as Array<"text" | "image"> : ["text"] as Array<"text" | "image"> }
-      : {}),
-    ...(setup.reasoning
-      ? {
-          reasoning: true,
-          reasoningEfforts: Object.fromEntries([
-            ["off", null],
-            ...levels.map((level) => [level, level]),
-          ]),
-          defaultThinkingLevel,
-        }
-      : { reasoning: false }),
-    ...(compatOpenAI && Object.keys(modelCompat).length > 0 ? { compat: { ...modelCompat } } : {}),
-  }));
+  const existingModels = new Map((existing?.models ?? []).map((model) => [model.id.toLowerCase(), model]));
+  const models: CustomProviderModel[] = discovered.map((model) => {
+    const prior = manualModelDef ? existingModels.get(model.id.toLowerCase()) : undefined;
+    const contextWindow = setup.contextWindow ?? prior?.contextWindow ?? model.contextWindow;
+    const maxTokens = setup.maxTokens ?? prior?.maxTokens ?? model.maxTokens;
+    const input = setup.imageInput !== undefined
+      ? setup.imageInput ? ["text", "image"] as Array<"text" | "image"> : ["text"] as Array<"text" | "image">
+      : prior?.input ?? model.input;
+    return {
+      ...model,
+      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
+      ...(input !== undefined ? { input: [...input] } : {}),
+      ...(setup.reasoning
+        ? {
+            reasoning: true,
+            reasoningEfforts: Object.fromEntries([
+              ["off", null],
+              ...levels.map((level) => [level, level]),
+            ]),
+            defaultThinkingLevel,
+          }
+        : { reasoning: false }),
+      ...(compatOpenAI && Object.keys(modelCompat).length > 0 ? { compat: { ...modelCompat } } : {}),
+    };
+  });
   const displayName = setup.displayName.trim();
   const providerProfile: CustomProviderProfile = {
     ...(displayName ? { displayName } : {}),
@@ -635,6 +684,9 @@ async function prepareCustomProviderSave(
     providerProfile,
     incomingModels: models,
     manualModelId,
+    manualModelSource,
+    manualModelResolvedFrom,
+    manualModelFallbackReason,
   };
 }
 
@@ -646,11 +698,13 @@ function resolveRequestedIds(
   const known = new Map(knownModels.map((model) => [model.id.toLowerCase(), model.id]));
   const resolved: string[] = [];
   for (const raw of selectedModelIds) {
-    const bare = normalizeCustomModelId(provider, raw);
-    if (!bare) continue;
-    const canonical = known.get(bare.toLowerCase());
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const direct = known.get(trimmed.toLowerCase());
+    const bare = normalizeCustomModelId(provider, trimmed);
+    const canonical = direct ?? (bare ? known.get(bare.toLowerCase()) : undefined);
     if (!canonical) {
-      throw new Error(`Model "${bare}" is not a model of provider "${provider}".`);
+      throw new Error(`Model "${trimmed}" is not a model of provider "${provider}".`);
     }
     if (!resolved.some((id) => id.toLowerCase() === canonical.toLowerCase())) resolved.push(canonical);
   }
@@ -721,6 +775,13 @@ export async function saveDiscoveredCustomProvider(
   if (options.signal?.aborted) throw new Error("Model discovery was cancelled.");
   const incomingRefs = resolved.incomingModels.map((model) => `${resolved.provider}/${model.id}`);
   const allProviderRefs = resolved.providerProfile.models.map((model) => `${resolved.provider}/${model.id}`);
+  const resolutionMeta = {
+    verification: resolved.manualModelSource ?? "discovered" as const,
+    ...(resolved.manualModelResolvedFrom
+      ? { resolvedModelId: { from: resolved.manualModelResolvedFrom, to: resolved.manualModelId } }
+      : {}),
+    ...(resolved.manualModelFallbackReason ? { fallbackReason: resolved.manualModelFallbackReason } : {}),
+  };
 
   if (options.persistProfiles === false) {
     await saveCustomProviderWithProfiles(resolved.provider, resolved.providerProfile, [], { activate: false });
@@ -731,6 +792,7 @@ export async function saveDiscoveredCustomProvider(
       levels: setup.reasoning ? resolved.levels : [],
       profileNames: [],
       allModels: allProviderRefs,
+      ...resolutionMeta,
     };
   }
 
@@ -776,6 +838,7 @@ export async function saveDiscoveredCustomProvider(
     levels: setup.reasoning ? resolved.levels : [],
     profileNames: orderedNames,
     allModels: allProviderRefs,
+    ...resolutionMeta,
   };
 }
 
@@ -787,25 +850,35 @@ export function parseTargetModelChoice(
   const available = setup.discoveredModels ?? [];
   if (available.length === 0) return { error: "No discovered models are available to choose from." };
   const trimmed = value.trim();
-  const bareList = available.map((id) => normalizeCustomModelId(setup.provider, id));
+  const ids = available.map((id) => id.trim()).filter(Boolean);
+  const provider = setup.provider.trim().toLowerCase();
+  const canonicalFor = (input: string): string | undefined => {
+    const normalizedInput = input.trim().toLowerCase();
+    const direct = ids.find((id) => id.toLowerCase() === normalizedInput);
+    if (direct) return direct;
+    const fullRef = ids.find((id) => `${provider}/${id}`.toLowerCase() === normalizedInput);
+    if (fullRef) return fullRef;
+    const normalized = normalizeCustomModelId(provider, input).toLowerCase();
+    return ids.find((id) => normalizeCustomModelId(provider, id).toLowerCase() === normalized);
+  };
   if (!trimmed) {
     const options = customModelChoiceOptions(setup);
     const option = options[setup.choiceIndex ?? 0] ?? options[0];
-    const id = option ? normalizeCustomModelId(setup.provider, option.value) : bareList[0]!;
+    const id = option ? canonicalFor(option.value) : ids[0];
+    if (!id) return { error: "No discovered models are available to choose from." };
     return { selectedModelIds: [id] };
   }
   if (trimmed.toLowerCase() === "all") {
-    return { selectedModelIds: bareList };
+    return { selectedModelIds: ids };
   }
   if (/^\d+$/.test(trimmed)) {
     const index = Number(trimmed) - 1;
-    if (index < 0 || index >= bareList.length) {
-      return { error: `Choose a model number between 1 and ${bareList.length}, a model id, or "all".` };
+    if (index < 0 || index >= ids.length) {
+      return { error: `Choose a model number between 1 and ${ids.length}, a model id, or "all".` };
     }
-    return { selectedModelIds: [bareList[index]!] };
+    return { selectedModelIds: [ids[index]!] };
   }
-  const bare = normalizeCustomModelId(setup.provider, trimmed);
-  const matched = bareList.find((id) => id.toLowerCase() === bare.toLowerCase());
+  const matched = canonicalFor(trimmed);
   if (!matched) {
     return { error: `Unknown model "${trimmed}". Choose one of the discovered models, a number, or "all".` };
   }

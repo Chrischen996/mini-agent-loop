@@ -107,7 +107,7 @@ describe("add custom model wizard", () => {
     });
   });
 
-  it("persists a manually entered model id without calling /models", async () => {
+  it("persists a manually entered model id when /models is unavailable", async () => {
     root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-manual-"));
     const configPath = path.join(root, "models.json");
     await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
@@ -115,7 +115,7 @@ describe("add custom model wizard", () => {
     let fetchCalls = 0;
     globalThis.fetch = (async () => {
       fetchCalls += 1;
-      throw new Error("manual model ids must not require discovery");
+      throw new Error("discovery unavailable");
     }) as typeof fetch;
 
     const result = await saveDiscoveredCustomProvider({
@@ -129,12 +129,130 @@ describe("add custom model wizard", () => {
       thinkingLevel: "off",
     });
 
-    assert.equal(fetchCalls, 0);
+    assert.equal(fetchCalls, 1);
+    assert.equal(result.verification, "manual-fallback");
     assert.deepEqual(result.models, ["team/vendor/private-model"]);
     const stored = JSON.parse(await readFile(configPath, "utf8")) as {
       customProviders: Record<string, { models: Array<{ id: string }> }>;
     };
     assert.deepEqual(stored.customProviders.team.models.map((model) => model.id), ["vendor/private-model"]);
+  });
+
+  it("resolves a unique namespaced match from /models and copies its metadata", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-resolve-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      data: [
+        {
+          id: "deepseek/deepseek-v4.1-flash-1214-free",
+          name: "DeepSeek V4.1 Flash 1214 Free",
+          description: "It has a 1,048,576-token context window and can produce up to 384,000 output tokens in a single response, and it accepts text and image input, returning text.",
+          supported_parameters: ["reasoning", "reasoning_effort", "tools"],
+        },
+        { id: "z-ai/glm-5.3-flash-free" },
+      ],
+    }), { status: 200 })) as typeof fetch;
+
+    const result = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "orcarouter",
+      baseUrl: "https://api.orcarouter.ai/v1",
+      apiKey: "secret",
+      protocol: "openai-completions",
+      modelId: "deepseek-v4.1-flash-1214-free",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+
+    assert.equal(result.verification, "gateway");
+    assert.deepEqual(result.resolvedModelId, {
+      from: "deepseek-v4.1-flash-1214-free",
+      to: "deepseek/deepseek-v4.1-flash-1214-free",
+    });
+    assert.deepEqual(result.models, ["orcarouter/deepseek/deepseek-v4.1-flash-1214-free"]);
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as {
+      customProviders: Record<string, {
+        models: Array<{
+          id: string;
+          name?: string;
+          contextWindow?: number;
+          maxTokens?: number;
+          input?: string[];
+        }>;
+      }>;
+    };
+    const model = stored.customProviders.orcarouter.models[0];
+    assert.equal(model?.id, "deepseek/deepseek-v4.1-flash-1214-free");
+    assert.equal(model?.name, "DeepSeek V4.1 Flash 1214 Free");
+    assert.equal(model?.contextWindow, 1048576);
+    assert.equal(model?.maxTokens, 384000);
+    assert.deepEqual(model?.input, ["text", "image"]);
+  });
+
+  it("rejects an unlisted manual model with close gateway suggestions", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-suggest-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      data: [
+        { id: "deepseek/deepseek-v4.1-flash-1214-free" },
+        { id: "z-ai/glm-5.3-flash-free" },
+      ],
+    }), { status: 200 })) as typeof fetch;
+
+    await assert.rejects(
+      () => saveDiscoveredCustomProvider({
+        ...INITIAL_CUSTOM_MODEL_SETUP,
+        provider: "orcarouter",
+        baseUrl: "https://api.orcarouter.ai/v1",
+        apiKey: "secret",
+        protocol: "openai-completions",
+        modelId: "deepseek-v4.1-flash-1215-free",
+        reasoning: false,
+        thinkingLevel: "off",
+      }),
+      (error: unknown) => {
+        assert(error instanceof Error);
+        assert.match(error.message, /not listed by this gateway's \/models \(2 models\)/);
+        assert.match(error.message, /Did you mean: deepseek\/deepseek-v4\.1-flash-1214-free/);
+        return true;
+      },
+    );
+  });
+
+  it("saves a hidden gateway model id verbatim with the ! prefix", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-verbatim-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    const result = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "deepseek",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      protocol: "openai-completions",
+      modelId: "!deepseek/deepseek-v4.1-flash",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+
+    assert.equal(fetchCalls, 0);
+    assert.equal(result.verification, "manual-fallback");
+    assert.equal(result.fallbackReason, "saved verbatim with '!'");
+    assert.deepEqual(result.models, ["deepseek/deepseek/deepseek-v4.1-flash"]);
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as {
+      customProviders: Record<string, { models: Array<{ id: string }> }>;
+    };
+    assert.deepEqual(stored.customProviders.deepseek.models.map((model) => model.id), ["deepseek/deepseek-v4.1-flash"]);
   });
 
   it("merges a new model into an existing provider without dropping its models", async () => {

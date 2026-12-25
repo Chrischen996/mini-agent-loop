@@ -585,16 +585,15 @@ routes (see <https://www.orcarouter.ai/models?price=free>):
 
 ```bash
 export ORCAROUTER_API_KEY=sk-orca-...
-export OPENAI_MODEL=orcarouter/deepseek/deepseek-v4-flash-free
+export OPENAI_MODEL=orcarouter/deepseek/deepseek-v4.1-flash-1214-free
 ```
 
 In the TUI, select one of the registered free routes:
 
 ```bash
-/model orcarouter/deepseek/deepseek-v4-flash-free   # DeepSeek V4 Flash free (1M context)
-/model orcarouter/tencent/hy3-free                  # Tencent Hy3 free (256K context)
-/model orcarouter/z-ai/glm-5.3-flash-free           # GLM 5.3 Flash free (1M context, text + image)
-/model orcarouter/orcarouter/free                  # OrcaRouter's free adaptive router
+/model orcarouter/deepseek/deepseek-v4.1-flash-1214-free   # DeepSeek V4.1 Flash 1214 free (1M context, text + image, reasoning)
+/model orcarouter/z-ai/glm-5.3-flash-free                 # GLM 5.3 Flash free (1M context, text + image, reasoning)
+/model orcarouter/orcarouter/free                         # OrcaRouter's free adaptive router (subject to free-tier allowance)
 ```
 
 Requests go to `https://api.orcarouter.ai/v1/chat/completions`.
@@ -703,12 +702,18 @@ Completions reasoning is enabled, the wizard also asks for **Thinking format**
 (default or one of the supported formats below) and **Reasoning effort
 support** (`auto`, `yes` to send `reasoning_effort`, or `no` for thinking
 on/off only). The TUI calls `/models` automatically when no model id is entered.
-A supplied model id skips discovery, which supports gateways that do not
-expose `/models`. When discovery finds multiple models, a target-model step
-lets you pick which model to activate (by number, id, or picker; `all` selects
-every discovered model); profiles are saved for the chosen model(s) with a
-`providerName` link back to the provider, and the picker reopens on **Configured
-models**.
+A manually entered id is also checked against `/models`: the wizard accepts an
+exact match, corrects a unique namespace prefix (for example, bare
+`deepseek-v4.1-flash-1214-free` becomes
+`deepseek/deepseek-v4.1-flash-1214-free`), and fills gateway-provided context
+window, output limit, image-input, and reasoning metadata. An unlisted id stays
+on the model-id step with close candidates; prefix it with `!` to save it
+verbatim. If a gateway has no usable `/models` endpoint, the wizard falls back
+to saving the manually entered id without verification. When discovery finds
+multiple models, a target-model step lets you pick which model to activate (by
+number, id, or picker; `all` selects every discovered model); profiles are
+saved for the chosen model(s) with a `providerName` link back to the provider,
+and the picker reopens on **Configured models**.
 Invalid provider ids and base URLs are rejected in their own steps, `Esc`
 cancels an in-flight discovery and returns to the picker, and repeating a
 provider id merges models only when its base URL, protocol, and API key match.

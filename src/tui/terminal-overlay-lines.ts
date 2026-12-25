@@ -41,6 +41,7 @@ import { formatContextWindow } from "./status-line.ts";
 import {
   customModelChoiceOptions,
   customModelChoiceTitle,
+  customModelSavingText,
   customModelSummaryLines,
   customModelTextHint,
 } from "./features/model-profile/add-custom-model.ts";
@@ -547,7 +548,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
         style: "muted" as const,
         dim: line.dim ?? false,
       })),
-      ...(setup.saving ? [{ key: "autocomplete-custom-model-saving", text: setup.modelId.trim() ? "Saving custom model…" : "Discovering models and saving…", style: "assistant" as const, tone: "running" as const }] : []),
+      ...(setup.saving ? [{ key: "autocomplete-custom-model-saving", text: customModelSavingText(setup), style: "assistant" as const, tone: "running" as const }] : []),
       ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
       ...(choiceOptions.length > 0
         ? [

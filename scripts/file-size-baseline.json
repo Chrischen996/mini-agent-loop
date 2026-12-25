@@ -37,10 +37,6 @@
     {
       "path": "src/pi-ai/api/bedrock-converse-stream.ts",
       "lines": 1109
-    },
-    {
-      "path": "src/bg-tasks/manager.ts",
-      "lines": 1004
     }
   ]
 }

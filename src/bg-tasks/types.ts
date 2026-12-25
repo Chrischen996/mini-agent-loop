@@ -54,36 +54,6 @@ export interface LogSearchResult {
   truncated: boolean;
 }
 
-const MAX_SEARCH_MATCHES = 200;
-
-/**
- * Settled tasks older than this retention window are removed by the health
- * check sweep, so `reconcile()`/`checkTaskHealth()` keep scanning only recent
- * directories instead of every task this instance ever ran. Generous by
- * design: `bg_status`/`bg_logs`/`bg_wait` must still work long after a task
- * finishes. Override with MINI_AGENT_BG_RETENTION_MS (tests use small values).
- */
-const DEFAULT_TASK_RETENTION_MS = 60 * 60 * 1000;
-
-/**
- * How long the in-memory task-id cache is trusted before the next readdir.
- * Tasks are created and pruned only through this manager (or a sibling
- * session sharing the instance store), so a short TTL catches cross-session
- * activity without paying a directory scan on every 5s health check.
- * Override with MINI_AGENT_BG_LIST_CACHE_MS (tests use small values).
- */
-const DEFAULT_TASK_LIST_CACHE_MS = 60_000;
-
-function taskRetentionMs(): number {
-  const raw = Number(process.env.MINI_AGENT_BG_RETENTION_MS);
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_TASK_RETENTION_MS;
-}
-
-function taskListCacheMs(): number {
-  const raw = Number(process.env.MINI_AGENT_BG_LIST_CACHE_MS);
-  return Number.isSafeInteger(raw) && raw >= 0 ? raw : DEFAULT_TASK_LIST_CACHE_MS;
-}
-
 export interface StartTaskInput {
   command?: string;
   template?: string;
@@ -122,10 +92,4 @@ export interface WaitResult {
   pending: string[];
   timedOut: boolean;
 }
-
-type CompletionSubscription = {
-  listener: (task: BgTaskSummary) => void;
-  sessionId?: string;
-  isActive: () => boolean;
-};
 

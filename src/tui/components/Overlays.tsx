@@ -25,6 +25,7 @@ import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
 import {
   customModelChoiceOptions,
   customModelChoiceTitle,
+  customModelSavingText,
   customModelSummaryLines,
   customModelTextHint,
 } from "../features/model-profile/add-custom-model.ts";
@@ -296,7 +297,7 @@ export function Overlays({
         ))}
         {customModelSetup.saving && (
           <Text color={C.running} wrap="truncate-end">
-            {customModelSetup.modelId.trim() ? "Saving custom model…" : "Discovering models and saving…"}
+            {customModelSavingText(customModelSetup)}
           </Text>
         )}
         {customModelSetup.error && <Text color={C.error} wrap="truncate-end">{customModelSetup.error}</Text>}

@@ -28,13 +28,14 @@ describe("orchestration server APIs", () => {
         chat: async () => ({ role: "assistant", content: "background result" }),
       });
       const created = await request(app).post("/api/sessions");
+      assert.equal(created.status, 201, created.text);
       const sessionId = (created.body as { id: string }).id;
       const memory = await request(app).post("/api/memory").send({
         scope: "project",
         key: "style",
         content: "Use strict TypeScript",
       });
-      assert.equal(memory.status, 201);
+      assert.equal(memory.status, 201, memory.text);
       const confirmed = await request(app).post(`/api/memory/${memory.body.record.id}/confirm`);
       assert.equal(confirmed.status, 200);
 
@@ -161,9 +162,21 @@ describe("orchestration server APIs", () => {
   it("runs the planner-worker-reviewer job kind through dynamically spawned subagents", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "orchestration-workflow-"));
     try {
+      const workspace = path.join(dataDir, "workspace");
+      await mkdir(workspace, { recursive: true });
+      await writeFile(
+        path.join(workspace, "package.json"),
+        JSON.stringify({
+          name: "orchestration-workflow-fixture",
+          private: true,
+          scripts: { typecheck: "node -e \"process.exit(0)\"" },
+        }),
+        "utf8",
+      );
       const app = createAgentServer({
         llm,
         dataDir,
+        workspace,
         permissionMode: "bypass",
         subagentEnabled: true,
         tools: [],
@@ -188,9 +201,8 @@ describe("orchestration server APIs", () => {
         workOrder?: { workerTaskName: string; reviewerTaskName: string };
         reviewReport?: { decision: string };
       } | undefined;
-      // Evidence collection runs a real typecheck. Under the full suite it can
-      // exceed the focused-test duration under suite contention. Keep the wait
-      // below node:test's 120-second default while allowing a full typecheck.
+      // Evidence collection runs the workspace's typecheck script; the
+      // isolated fixture keeps this independent of the repository build.
       const deadline = Date.now() + 90_000;
       while (Date.now() < deadline) {
         const current = await request(app).get(`/api/jobs/${jobId}`);

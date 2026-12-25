@@ -8,10 +8,15 @@ const ORCAROUTER_BASE_URL = "https://api.orcarouter.ai/v1";
 const ORCAROUTER_COMPAT = {
   supportsStore: false,
   supportsDeveloperRole: false,
-  supportsReasoningEffort: false,
+  supportsReasoningEffort: true,
   maxTokensField: "max_tokens",
   supportsStrictMode: false,
   thinkingFormat: "openai",
+} satisfies NonNullable<Model<"openai-completions">["compat"]>;
+
+const ORCAROUTER_DEEPSEEK_COMPAT = {
+  ...ORCAROUTER_COMPAT,
+  thinkingFormat: "deepseek",
 } satisfies NonNullable<Model<"openai-completions">["compat"]>;
 
 /**
@@ -40,40 +45,22 @@ export const ORCAROUTER_MODELS = [
     compat: ORCAROUTER_COMPAT,
   },
   {
-    id: "deepseek/deepseek-v4-flash-free",
-    name: "DeepSeek V4 Flash Free",
+    id: "deepseek/deepseek-v4.1-flash-1214-free",
+    name: "DeepSeek V4.1 Flash 1214 Free",
     api: "openai-completions",
     provider: "orcarouter",
     baseUrl: ORCAROUTER_BASE_URL,
-    reasoning: false,
-    input: ["text"],
+    reasoning: true,
+    input: ["text", "image"],
     contextWindow: 1048576,
-    maxTokens: 16384,
+    maxTokens: 32768,
     cost: {
       input: 0,
       output: 0,
       cacheRead: 0,
       cacheWrite: 0,
     },
-    compat: ORCAROUTER_COMPAT,
-  },
-  {
-    id: "tencent/hy3-free",
-    name: "Tencent Hy3 Free",
-    api: "openai-completions",
-    provider: "orcarouter",
-    baseUrl: ORCAROUTER_BASE_URL,
-    reasoning: false,
-    input: ["text"],
-    contextWindow: 262144,
-    maxTokens: 16384,
-    cost: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-    compat: ORCAROUTER_COMPAT,
+    compat: ORCAROUTER_DEEPSEEK_COMPAT,
   },
   {
     id: "z-ai/glm-5.3-flash-free",
@@ -81,7 +68,7 @@ export const ORCAROUTER_MODELS = [
     api: "openai-completions",
     provider: "orcarouter",
     baseUrl: ORCAROUTER_BASE_URL,
-    reasoning: false,
+    reasoning: true,
     input: ["text", "image"],
     contextWindow: 1048576,
     maxTokens: 16384,

@@ -51,6 +51,43 @@ describe("custom provider model discovery", () => {
     assert.deepEqual(models, [{ id: "claude-like", name: "claude-like" }]);
   });
 
+  it("extracts reasoning and description-based limits and normalizes modality order", async () => {
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      data: [
+        {
+          id: "deepseek/deepseek-v4.1-flash-1214-free",
+          name: "DeepSeek V4.1 Flash 1214 Free",
+          description: "It has a 1,048,576-token context window and can produce up to 384,000 output tokens in a single response, and it accepts text and image input, returning text.",
+          supported_parameters: ["reasoning", "reasoning_effort", "tools"],
+          architecture: { input_modalities: ["file", "image", "text"] },
+        },
+        {
+          id: "plain-model",
+          max_completion_tokens: 8192,
+          description: "Compact model with a 1M-token context.",
+        },
+      ],
+    }), { status: 200 })) as typeof fetch;
+
+    const models = await discoverCustomProviderModels("https://api.orcarouter.ai/v1", "openai-completions", "secret");
+    assert.deepEqual(models, [
+      {
+        id: "deepseek/deepseek-v4.1-flash-1214-free",
+        name: "DeepSeek V4.1 Flash 1214 Free",
+        contextWindow: 1048576,
+        maxTokens: 384000,
+        input: ["text", "image"],
+        reasoning: true,
+      },
+      {
+        id: "plain-model",
+        name: "plain-model",
+        contextWindow: 1000000,
+        maxTokens: 8192,
+      },
+    ]);
+  });
+
   it("follows Anthropic model pagination with after_id", async () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = (async (input: string | URL) => {

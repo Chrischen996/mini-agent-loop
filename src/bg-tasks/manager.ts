@@ -1,13 +1,25 @@
 import { EventEmitter } from "node:events";
 import { existsSync, watch, type FSWatcher } from "node:fs";
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { BgTaskStore, type TaskMeta, type TaskPaths, type TaskResult } from "./store.js";
+import { BgTaskStore, type TaskMeta, type TaskResult } from "./store.js";
 import { BgTmuxBackend } from "./tmux.js";
 import { BgProcessBackend } from "./process.js";
 import type { BgBackendKind, BgTaskBackend } from "./backend.js";
 import { resolveWorkspacePath } from "../workspace.ts";
+import { readLogChunk, searchLogText } from "./log-utils.js";
+import {
+  defaultRunnerPath,
+  isProcessAlive,
+  isTerminalStatus,
+  keyToTmuxKey,
+  matchesCompletionSubscription,
+  taskListCacheMs,
+  taskRetentionMs,
+  waitForCompletionEvent,
+  waitForTaskResult,
+  type CompletionSubscription,
+} from "./manager-utils.js";
 
 export type BgBackendMode = "auto" | BgBackendKind;
 
@@ -38,76 +50,6 @@ import type {
   StartTaskInput,
   WaitResult,
 } from "./types.js";
-
-type CompletionSubscription = {
-  listener: (task: BgTaskSummary) => void;
-  sessionId?: string;
-  isActive: () => boolean;
-};
-
-const MAX_SEARCH_MATCHES = 200;
-
-/**
- * Settled tasks older than this retention window are removed by the health
- * check sweep, so `reconcile()`/`checkTaskHealth()` keep scanning only recent
- * directories instead of every task this instance ever ran. Generous by
- * design: `bg_status`/`bg_logs`/`bg_wait` must still work long after a task
- * finishes. Override with MINI_AGENT_BG_RETENTION_MS (tests use small values).
- */
-const DEFAULT_TASK_RETENTION_MS = 60 * 60 * 1000;
-
-/**
- * How long the in-memory task-id cache is trusted before the next readdir.
- * Tasks are created and pruned only through this manager (or a sibling
- * session sharing the instance store), so a short TTL catches cross-session
- * activity without paying a directory scan on every 5s health check.
- * Override with MINI_AGENT_BG_LIST_CACHE_MS (tests use small values).
- */
-const DEFAULT_TASK_LIST_CACHE_MS = 60_000;
-
-function taskRetentionMs(): number {
-  const raw = Number(process.env.MINI_AGENT_BG_RETENTION_MS);
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_TASK_RETENTION_MS;
-}
-
-function taskListCacheMs(): number {
-  const raw = Number(process.env.MINI_AGENT_BG_LIST_CACHE_MS);
-  return Number.isSafeInteger(raw) && raw >= 0 ? raw : DEFAULT_TASK_LIST_CACHE_MS;
-}
-
-function isTerminalStatus(status: string): boolean {
-  return !["starting", "running", "unknown"].includes(status);
-}
-
-function completeUtf8PrefixLength(buffer: Buffer): number {
-  if (buffer.length === 0) return 0;
-  let lead = buffer.length - 1;
-  while (lead >= 0 && (buffer[lead]! & 0xc0) === 0x80) lead -= 1;
-  if (lead < 0) return 0;
-  const byte = buffer[lead]!;
-  const expected = byte < 0x80 ? 1 : byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
-  return buffer.length - lead < expected ? lead : buffer.length;
-}
-
-function keyToTmuxKey(key: SendTaskInput["key"]): string {
-  switch (key) {
-    case "ctrl_c": return "C-c";
-    case "ctrl_d": return "C-d";
-    case "ctrl_z": return "C-z";
-    case "up": return "Up";
-    case "down": return "Down";
-    case "left": return "Left";
-    case "right": return "Right";
-    default: throw new Error(`Unsupported send key: ${String(key)}`);
-  }
-}
-
-function defaultRunnerPath(): string {
-  const javascriptRunner = fileURLToPath(new URL("./runner.js", import.meta.url));
-  if (existsSync(javascriptRunner)) return javascriptRunner;
-  const typescriptRunner = fileURLToPath(new URL("./runner.ts", import.meta.url));
-  return existsSync(typescriptRunner) ? typescriptRunner : javascriptRunner;
-}
 
 export class BgTaskManager extends EventEmitter {
   readonly store: BgTaskStore;
@@ -234,7 +176,7 @@ export class BgTaskManager extends EventEmitter {
       if (await this.store.readResult(paths)) continue;
       const meta = await this.store.readMeta(paths);
       if (meta?.status === "running" && meta.pid) {
-        const alive = await this.isProcessAlive(meta.pid);
+        const alive = await isProcessAlive(meta.pid);
         if (!alive) await this.handleCrash(taskId);
       }
     }
@@ -379,16 +321,6 @@ export class BgTaskManager extends EventEmitter {
     }
   }
 
-  private async isProcessAlive(pid?: number): Promise<boolean> {
-    if (!pid) return false;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   async snapshot(input: SnapshotInput): Promise<{ snapshotPath: string }> {
     const task = await this.get(input.taskId);
     if (!task) throw new Error(`Task not found: ${input.taskId}`);
@@ -435,29 +367,7 @@ export class BgTaskManager extends EventEmitter {
     const paths = await this.store.findTask(taskId);
     if (!paths) throw new Error(`Task not found: ${taskId}`);
     const content = await readFile(paths.log, "utf8");
-    const lines = content.split("\n");
-    const { search, context = 0, level, reverse, maxMatches } = options;
-    const max = Math.max(1, Math.min(
-      Number.isSafeInteger(maxMatches) ? Number(maxMatches) : MAX_SEARCH_MATCHES,
-      MAX_SEARCH_MATCHES,
-    ));
-    const matches: string[] = [];
-    let matchCount = 0;
-    let truncated = false;
-    const targetLevel = level === "debug" ? /debug/i : level === "info" ? /info/i : level === "warn" ? /warn/i : level === "error" ? /error/i : null;
-    for (let i = 0; i < lines.length; i++) {
-      if (search && !lines[i].toLowerCase().includes(search.toLowerCase())) continue;
-      if (targetLevel && !targetLevel.test(lines[i])) continue;
-      matchCount += 1;
-      if (matchCount <= max) {
-        const start = Math.max(0, i - context);
-        const end = Math.min(lines.length, i + context + 1);
-        matches.push(lines.slice(start, end).join("\n"));
-      }
-    }
-    truncated = matchCount > max;
-    if (reverse) matches.reverse();
-    return { taskId, matches, matchCount: matchCount, truncated };
+    return searchLogText(taskId, content, options);
   }
 
   async get(taskId: string): Promise<BgTaskSummary | undefined> {
@@ -478,7 +388,7 @@ export class BgTaskManager extends EventEmitter {
       const tracked = meta.status === "running" || meta.status === "starting";
       const alive = tracked
         ? (pid !== undefined
-          ? await this.isProcessAlive(pid)
+          ? await isProcessAlive(pid)
           : await taskBackend.hasSession(sessionName, pid, paths.dir))
         : true;
       if (!alive) {
@@ -545,29 +455,7 @@ export class BgTaskManager extends EventEmitter {
   async logs(taskId: string, offset = 0, limitBytes = 16 * 1024): Promise<LogChunk> {
     const paths = await this.store.findTask(taskId);
     if (!paths) throw new Error(`Task not found: ${taskId}`);
-    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
-    if (!Number.isSafeInteger(limitBytes) || limitBytes < 4 || limitBytes > 65536) {
-      throw new Error("limitBytes must be between 4 and 65536");
-    }
-    const size = (await stat(paths.log)).size;
-    const start = Math.min(offset, size);
-    const bytesToRead = Math.min(limitBytes, size - start);
-    const buffer = Buffer.alloc(bytesToRead);
-    const handle = await open(paths.log, "r");
-    let bytesRead = 0;
-    try {
-      ({ bytesRead } = await handle.read(buffer, 0, bytesToRead, start));
-    } finally {
-      await handle.close();
-    }
-    const safeLength = completeUtf8PrefixLength(buffer.subarray(0, bytesRead));
-    return {
-      taskId,
-      text: buffer.subarray(0, safeLength).toString("utf8"),
-      offset: start,
-      nextOffset: start + safeLength,
-      endOfLog: start + safeLength >= size,
-    };
+    return readLogChunk(taskId, paths.log, offset, limitBytes);
   }
 
   async screen(taskId: string, lines = 200): Promise<LogChunk> {
@@ -621,7 +509,7 @@ export class BgTaskManager extends EventEmitter {
     await this.store.writeCancellation(paths, "cancelled");
     if (!force && taskBackend.kind === "tmux" && (await taskBackend.hasSession(current.sessionName, current.pid, paths.dir))) {
       await taskBackend.sendKey(current.sessionName, "C-c").catch(() => undefined);
-      const ended = await this.waitForResult(paths, 1500);
+      const ended = await waitForTaskResult(paths, 1500);
       if (ended) {
         await this.processCompletion(taskId);
         return (await this.get(taskId)) ?? current;
@@ -677,7 +565,7 @@ export class BgTaskManager extends EventEmitter {
           return { mode, completed, pending: valid.filter((t) => !isTerminalStatus(t.status)).map((t) => t.taskId), timedOut: true };
         }
         const waitMs = deadline === undefined ? 1000 : Math.max(1, Math.min(1000, deadline - Date.now()));
-        await this.waitForCompletionEvent(waitMs, signal);
+        await waitForCompletionEvent(this, waitMs, signal);
       }
     } finally {
       for (const taskId of unique) {
@@ -768,7 +656,7 @@ export class BgTaskManager extends EventEmitter {
     const subscription = { listener, sessionId, isActive };
     this.completionSubscriptions.add(subscription);
     for (const [taskId, task] of this.pendingCompletionNotifications) {
-      if (!this.matchesCompletionSubscription(task, subscription)) continue;
+      if (!matchesCompletionSubscription(task, subscription)) continue;
       this.pendingCompletionNotifications.delete(taskId);
       listener(task);
       this.waitedCompletions.delete(taskId);
@@ -777,15 +665,9 @@ export class BgTaskManager extends EventEmitter {
     return () => this.completionSubscriptions.delete(subscription);
   }
 
-  private matchesCompletionSubscription(task: BgTaskSummary, subscription: CompletionSubscription): boolean {
-    if (subscription.sessionId === undefined) return true;
-    if (task.ownerSessionId !== undefined) return task.ownerSessionId === subscription.sessionId;
-    return subscription.isActive();
-  }
-
   private dispatchCompletion(task: BgTaskSummary): boolean {
     const subscriptions = [...this.completionSubscriptions].filter((subscription) =>
-      this.matchesCompletionSubscription(task, subscription));
+      matchesCompletionSubscription(task, subscription));
     const hasEventListeners = this.listenerCount("completion") > 0;
     if (hasEventListeners) this.emit("completion", task);
     for (const subscription of subscriptions) subscription.listener(task);
@@ -978,35 +860,5 @@ export class BgTaskManager extends EventEmitter {
       return new BgTmuxBackend(meta.socketName, this.runnerPath);
     }
     return this.backend;
-  }
-
-  private async waitForCompletionEvent(timeoutMs: number, signal?: AbortSignal): Promise<void> {
-    return new Promise((resolvePromise, reject) => {
-      const done = () => {
-        cleanup();
-        resolvePromise();
-      };
-      const aborted = () => {
-        cleanup();
-        reject(Object.assign(new Error("Operation aborted"), { name: "AbortError" }));
-      };
-      const cleanup = () => {
-        clearTimeout(timer);
-        this.off("settled", done);
-        signal?.removeEventListener("abort", aborted);
-      };
-      const timer = setTimeout(done, timeoutMs);
-      this.once("settled", done);
-      signal?.addEventListener("abort", aborted, { once: true });
-    });
-  }
-
-  private async waitForResult(paths: TaskPaths, timeoutMs: number): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (existsSync(paths.result)) return true;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    return existsSync(paths.result);
   }
 }

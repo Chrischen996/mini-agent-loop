@@ -61,6 +61,16 @@ export type CustomModelSetupState = {
   protocol: CustomProviderProtocol;
   /** Optional model id. Empty means discover all models from the provider. */
   modelId: string;
+  /** Raw manual model input that produced {@link manualModelDef}. */
+  manualModelInput?: string;
+  /** Canonical metadata resolved for the manual model id (gateway or fallback). */
+  manualModelDef?: CustomProviderModel;
+  /** Where {@link manualModelDef} came from. */
+  manualModelSource?: "gateway" | "manual-fallback";
+  /** Original shorthand when `/models` resolved it to a namespaced id. */
+  manualModelResolvedFrom?: string;
+  /** Reason the gateway list was unavailable when falling back to manual entry. */
+  manualModelFallbackReason?: string;
   reasoning: boolean;
   /** Effort levels the provider accepts when reasoning is enabled (ascending). */
   reasoningLevels: Array<"minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra">;

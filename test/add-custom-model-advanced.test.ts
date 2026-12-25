@@ -289,6 +289,144 @@ describe("advanced add-custom-model wizard", () => {
     assert.deepEqual(again?.input, ["text", "image"]);
   });
 
+  it("verifies a manual model id, corrects its namespace, and prefills gateway metadata", async () => {
+    await useTempStore();
+    let fetchCount = 0;
+    globalThis.fetch = (async () => {
+      fetchCount += 1;
+      return new Response(JSON.stringify({
+        data: [{
+          id: "deepseek/deepseek-v4.1-flash-1214-free",
+          context_length: 1048576,
+          max_tokens: 32768,
+          architecture: { input_modalities: ["text", "image"] },
+          supported_parameters: ["reasoning_effort"],
+        }],
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const controls = mountWizard();
+    try {
+      controls.hook().startAddCustomModel();
+      for (const value of ["manual-gw", "https://manual.example/v1", "secret", "openai"]) {
+        await controls.hook().submitCustomModel(value);
+      }
+      await controls.hook().submitCustomModel("deepseek-v4.1-flash-1214-free");
+      await waitForCondition(() => controls.hook().customModelSetup?.field === "reasoning");
+
+      const resolved = controls.hook().customModelSetup!;
+      assert.equal(resolved.modelId, "deepseek/deepseek-v4.1-flash-1214-free");
+      assert.equal(resolved.manualModelSource, "gateway");
+      assert.equal(resolved.manualModelResolvedFrom, "deepseek-v4.1-flash-1214-free");
+      assert.equal(resolved.reasoning, true);
+      assert.ok(resolved.reasoningLevels.includes("high"));
+      assert.equal(resolved.manualModelDef?.contextWindow, 1048576);
+      assert.equal(resolved.manualModelDef?.maxTokens, 32768);
+      assert.deepEqual(resolved.manualModelDef?.input, ["text", "image"]);
+      assert.equal(fetchCount, 1);
+
+      await controls.hook().submitCustomModel("yes");
+      await controls.hook().submitCustomModel("high");
+      await controls.hook().submitCustomModel("");
+      await controls.hook().submitCustomModel("default");
+      await controls.hook().submitCustomModel("auto");
+      await controls.hook().submitCustomModel("DeepSeek Free");
+      await waitForCondition(() => controls.saved.length === 1);
+
+      assert.equal(fetchCount, 1, "saving reuses the verified model definition");
+      const store = await loadProfileStore();
+      const provider = store.customProviders?.["manual-gw"];
+      const model = provider?.models.find((candidate) => candidate.id === "deepseek/deepseek-v4.1-flash-1214-free");
+      assert.equal(model?.contextWindow, 1048576);
+      assert.equal(model?.maxTokens, 32768);
+      assert.deepEqual(model?.input, ["text", "image"]);
+      assert.equal(model?.reasoning, true);
+      assert.ok(model?.reasoningEfforts);
+      assert.equal(model.reasoningEfforts.high, "high");
+      assert.equal(store.profiles["DeepSeek Free"]?.model, "manual-gw/deepseek/deepseek-v4.1-flash-1214-free");
+      assert.equal(controls.notices.length, 1);
+      assert.match(controls.notices[0]!.text, /1 model\(s\) verified against \/models/);
+      assert.match(controls.notices[0]!.text, /Model id resolved via \/models: deepseek\/deepseek-v4\.1-flash-1214-free/);
+    } finally {
+      controls.close();
+    }
+  });
+
+  it("falls back to a manual save with a visible reason when /models is unavailable", async () => {
+    await useTempStore();
+    let fetchCount = 0;
+    globalThis.fetch = (async () => {
+      fetchCount += 1;
+      return new Response("missing", { status: 404 });
+    }) as typeof fetch;
+
+    const controls = mountWizard();
+    try {
+      controls.hook().startAddCustomModel();
+      for (const value of ["fallback-gw", "https://fallback.example/v1", "secret", "openai"]) {
+        await controls.hook().submitCustomModel(value);
+      }
+      await controls.hook().submitCustomModel("offline-model");
+      await waitForCondition(() => controls.hook().customModelSetup?.field === "reasoning");
+
+      const resolved = controls.hook().customModelSetup!;
+      assert.equal(resolved.modelId, "offline-model");
+      assert.equal(resolved.manualModelSource, "manual-fallback");
+      assert.equal(resolved.manualModelFallbackReason, "HTTP 404");
+
+      await controls.hook().submitCustomModel("no");
+      await controls.hook().submitCustomModel("");
+      await controls.hook().submitCustomModel("");
+      await waitForCondition(() => controls.saved.length === 1);
+
+      assert.equal(fetchCount, 1);
+      const provider = (await loadProfileStore()).customProviders?.["fallback-gw"];
+      assert.equal(provider?.models[0]?.id, "offline-model");
+      assert.equal(controls.notices.length, 1);
+      assert.match(controls.notices[0]!.text, /saved without \/models verification\./);
+      assert.match(controls.notices[0]!.text, /not checked against \/models \(HTTP 404\)/);
+    } finally {
+      controls.close();
+    }
+  });
+
+  it("keeps the model-id step and typed input after a gateway validation error", async () => {
+    await useTempStore();
+    let fetchCount = 0;
+    globalThis.fetch = (async () => {
+      fetchCount += 1;
+      return new Response(JSON.stringify({
+        data: [{ id: "deepseek/deepseek-v4.1-flash-1214-free" }],
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const controls = mountWizard();
+    try {
+      controls.hook().startAddCustomModel();
+      for (const value of ["retry-gw", "https://retry.example/v1", "secret", "openai"]) {
+        await controls.hook().submitCustomModel(value);
+      }
+      const mistyped = "deepseek-v4.1-flash-1215-free";
+      await controls.hook().submitCustomModel(mistyped);
+      await waitForCondition(() => controls.hook().customModelSetup?.error !== undefined);
+
+      const failed = controls.hook().customModelSetup!;
+      assert.equal(failed.field, "modelId");
+      assert.equal(failed.saving, false);
+      assert.equal(failed.modelId, mistyped);
+      assert.equal(controls.input(), mistyped);
+      assert.match(failed.error ?? "", /Did you mean: deepseek\/deepseek-v4\.1-flash-1214-free/);
+      assert.equal(controls.saved.length, 0);
+
+      await controls.hook().submitCustomModel("deepseek/deepseek-v4.1-flash-1214-free");
+      await waitForCondition(() => controls.hook().customModelSetup?.field === "reasoning");
+      assert.equal(controls.hook().customModelSetup?.error, undefined);
+      assert.equal(fetchCount, 2);
+    } finally {
+      controls.close();
+    }
+  });
+
   it("shows thinkingFormat and reasoningEffortSupport pickers only for openai-completions with reasoning", async () => {
     assert.deepEqual(
       THINKING_FORMAT_CHOICE_OPTIONS.map((option) => option.value),

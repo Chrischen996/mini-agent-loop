@@ -17,7 +17,11 @@ import { getTodoPanelRows } from "../todo-format.ts";
 import { terminalStringWidth } from "../terminal-width.ts";
 import { estimatePromptInputRows } from "../components/PromptInput.tsx";
 import { MODE_REQUEST_CARD_ROWS, PERMISSION_CARD_ROWS, planApprovalCardRows } from "../terminal-overlay-lines.ts";
-import { customModelChoiceOptions, customModelPromptPlaceholder } from "../features/model-profile/add-custom-model.ts";
+import {
+  customModelChoiceOptions,
+  customModelPromptPlaceholder,
+  customModelSavingText,
+} from "../features/model-profile/add-custom-model.ts";
 import { askUserCardRows } from "../ask-user-card-metrics.ts";
 
 /** No-op subscriber so a missing `inputStore` never re-subscribes. */
@@ -87,11 +91,7 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
   if (acMode === "model-setup") return "Enter API key (or leave blank to use an environment variable)";
   if (acMode === "profile-name") return "Enter a profile name (for example coding-fast)";
   if (acMode === "custom-model-setup") {
-    if (customModelSetup?.saving) {
-      return customModelSetup.modelId.trim()
-        ? "Saving custom model…"
-        : "Discovering models and saving…";
-    }
+    if (customModelSetup?.saving) return customModelSavingText(customModelSetup);
     return customModelPromptPlaceholder(customModelSetup?.field);
   }
   if (acMode === "profile-list") return "↑↓ select profile, Enter activate";

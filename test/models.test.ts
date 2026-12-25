@@ -295,7 +295,7 @@ describe("model selection", () => {
     const models = getAllModels().filter((model) => model.provider === "orcarouter");
     assert.deepEqual(
       models.map((model) => model.id),
-      ["orcarouter/free", "deepseek/deepseek-v4-flash-free", "tencent/hy3-free", "z-ai/glm-5.3-flash-free"],
+      ["orcarouter/free", "deepseek/deepseek-v4.1-flash-1214-free", "z-ai/glm-5.3-flash-free"],
     );
 
     for (const model of models) {
@@ -303,7 +303,6 @@ describe("model selection", () => {
       assert.equal(model.baseUrl, "https://api.orcarouter.ai/v1");
       assert.deepEqual(model.apiKeyEnv, ["ORCAROUTER_API_KEY"]);
       assert.equal(model.capabilities.tools, true);
-      assert.equal(model.reasoning, false);
       assert.deepEqual(model.cost, {
         input: 0,
         output: 0,
@@ -313,50 +312,37 @@ describe("model selection", () => {
       assert.deepEqual(model.compat, {
         supportsStore: false,
         supportsDeveloperRole: false,
-        supportsReasoningEffort: false,
+        supportsReasoningEffort: true,
         maxTokensField: "max_tokens",
         supportsStrictMode: false,
-        thinkingFormat: "openai",
+        thinkingFormat: model.id.startsWith("deepseek/") ? "deepseek" : "openai",
       });
     }
 
-    assert.deepEqual(
-      models.find((model) => model.id === "orcarouter/free")?.capabilities.input,
-      ["text"],
-    );
-    assert.deepEqual(
-      models.find((model) => model.id === "deepseek/deepseek-v4-flash-free")?.capabilities.input,
-      ["text"],
-    );
-    assert.deepEqual(
-      models.find((model) => model.id === "tencent/hy3-free")?.capabilities.input,
-      ["text"],
-    );
-    assert.deepEqual(
-      models.find((model) => model.id === "z-ai/glm-5.3-flash-free")?.capabilities.input,
-      ["text", "image"],
-    );
+    const router = models.find((model) => model.id === "orcarouter/free");
+    assert.equal(router?.reasoning, false);
+    assert.deepEqual(router?.capabilities.input, ["text"]);
 
-    const flashFree = models.find((model) => model.id === "deepseek/deepseek-v4-flash-free");
-    assert.equal(flashFree?.contextWindow, 1048576);
-    assert.equal(flashFree?.maxTokens, 16384);
-    assert.equal(
-      models.find((model) => model.id === "tencent/hy3-free")?.contextWindow,
-      262144,
-    );
-    assert.equal(
-      models.find((model) => model.id === "z-ai/glm-5.3-flash-free")?.contextWindow,
-      1048576,
-    );
+    const deepseek = models.find((model) => model.id === "deepseek/deepseek-v4.1-flash-1214-free");
+    assert.equal(deepseek?.reasoning, true);
+    assert.deepEqual(deepseek?.capabilities.input, ["text", "image"]);
+    assert.equal(deepseek?.contextWindow, 1048576);
+    assert.equal(deepseek?.maxTokens, 32768);
+
+    const glm = models.find((model) => model.id === "z-ai/glm-5.3-flash-free");
+    assert.equal(glm?.reasoning, true);
+    assert.deepEqual(glm?.capabilities.input, ["text", "image"]);
+    assert.equal(glm?.contextWindow, 1048576);
+    assert.equal(glm?.maxTokens, 16384);
 
     const available = getAvailableModels({ ORCAROUTER_API_KEY: "test" });
     for (const id of models.map((model) => model.id)) {
       assert.ok(available.some((item) => item.provider === "orcarouter" && item.id === id), `Expected orcarouter/${id} to be available`);
     }
 
-    const resolved = resolveModel("orcarouter/deepseek/deepseek-v4-flash-free");
+    const resolved = resolveModel("orcarouter/deepseek/deepseek-v4.1-flash-1214-free");
     assert.equal(resolved.provider, "orcarouter");
-    assert.equal(resolved.id, "deepseek/deepseek-v4-flash-free");
+    assert.equal(resolved.id, "deepseek/deepseek-v4.1-flash-1214-free");
     assert.equal(resolved.baseUrl, "https://api.orcarouter.ai/v1");
 
     assert.ok(searchModels("orcarouter").some((item) => item.provider === "orcarouter"));
