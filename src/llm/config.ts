@@ -41,6 +41,8 @@ export { loadDotEnvFile };
 
 export type LlmConfig = {
   apiKey: string;
+  /** When true, omit all authentication headers and never fall back to env keys. */
+  keyless?: boolean;
   provider: string;
   baseUrl: string;
   model: string;
@@ -104,6 +106,8 @@ export type ModelSwitchOverrides = {
   protocol?: LlmGatewayProtocol;
   /** Reject saved, environment, and current-config API key fallbacks. */
   disallowApiKeyFallback?: boolean;
+  /** Endpoint requires no API key. */
+  keyless?: boolean;
 };
 
 /** Map the persisted profile protocol to the gateway transport accepted by model resolution. */
@@ -327,11 +331,13 @@ export function loadLlmConfigFromEnv(): LlmConfig {
     const profileProtocol = profileProtocolToGatewayProtocol(activeProfile.protocol);
     const resolved = resolveModel(activeProfile.model, activeProfile.baseUrl, profileProtocol);
     const imagePolicy = parseImagePolicy(process.env.IMAGE_POLICY);
+    const keyless = activeProfile.keyless === true || resolved.keyless === true;
     const base: LlmConfig = {
-      apiKey: activeProfile.apiKey,
+      apiKey: keyless ? "" : activeProfile.apiKey,
+      ...(keyless ? { keyless: true } : {}),
       provider: resolved.provider,
       ...(resolved.displayName ? { displayName: resolved.displayName } : {}),
-      baseUrl: activeProfile.baseUrl || resolved.baseUrl,
+      baseUrl: resolved.baseUrl,
       model: resolved.id,
       capabilities: resolved.capabilities,
       contextWindow: resolved.contextWindow,
@@ -390,7 +396,7 @@ export function loadLlmConfigFromEnv(): LlmConfig {
     .map((name) => process.env[name])
     .find((value): value is string => Boolean(value));
 
-  if (!apiKey && !resolved.piModel) {
+  if (!apiKey && !resolved.piModel && !resolved.keyless) {
     throw new Error(
       [
         `Missing API key for model ${resolved.id}.`,
@@ -454,16 +460,19 @@ export function makeLlmConfig(
     sessionId?: string;
     cacheRetention?: CacheRetention;
     compat?: Record<string, unknown>;
+    keyless?: boolean;
   },
 ): LlmConfig {
   const resolved = resolveModel(partial.model, partial.baseUrl);
+  const keyless = partial.keyless ?? resolved.keyless === true;
   const base: LlmConfig = {
-    apiKey: partial.apiKey,
+    apiKey: keyless ? "" : partial.apiKey,
+    ...(keyless ? { keyless: true } : {}),
     provider: partial.provider ?? resolved.provider,
     ...(partial.displayName ?? resolved.displayName
       ? { displayName: partial.displayName ?? resolved.displayName }
       : {}),
-    baseUrl: partial.baseUrl.replace(/\/$/, ""),
+    baseUrl: resolved.baseUrl,
     model: partial.model,
     capabilities: partial.capabilities ?? resolved.capabilities,
     contextWindow: partial.contextWindow ?? resolved.contextWindow,
@@ -510,6 +519,9 @@ export function switchLlmModel(
     : explicitBaseUrl || overrides.protocol
       ? resolveModel(modelReference(model.provider, model.id), explicitBaseUrl, overrides.protocol)
       : model;
+  const isKeyless = overrides.keyless === true
+    || (typeof model !== "string" && model.keyless === true)
+    || resolved.keyless === true;
   const apiKey = resolved.apiKeyEnv
     .map((name) => process.env[name])
     .find((value): value is string => Boolean(value));
@@ -533,24 +545,26 @@ export function switchLlmModel(
       || apiKey
       || sameBaseUrlKeyFallback;
 
-  if (!effectiveApiKey && !resolved.piModel) {
+  if (!isKeyless && !effectiveApiKey && !resolved.piModel) {
     throw new Error(
       `Missing API key for model ${resolved.id}. Set one of: ${resolved.apiKeyEnv.join(", ")}.`,
     );
   }
+  const { keyless: _previousKeyless, ...inheritedConfig } = config;
   // Adopt the target model's catalog timeout overrides. Explicitly clear any
   // inherited values so switching away from a slow-thinking model back to a
   // normal one does not keep its longer deadlines.
   const next: LlmConfig = {
-    ...config,
-    apiKey: effectiveApiKey ?? "",
+    ...inheritedConfig,
+    apiKey: isKeyless ? "" : (effectiveApiKey ?? ""),
+    ...(isKeyless ? { keyless: true } : {}),
     // Clear any inherited getApiKey — the new model may need a different resolver
     getApiKey: undefined,
     provider: resolved.provider,
     // Do not inherit the previous provider's friendly label when switching
     // away from a custom model.
     displayName: resolved.displayName,
-    baseUrl: explicitBaseUrl || resolved.baseUrl,
+    baseUrl: resolved.baseUrl,
     model: resolved.id,
     capabilities: resolved.capabilities,
     contextWindow: resolved.contextWindow,
@@ -588,10 +602,16 @@ export function switchLlmModel(
 
 /** Switch to a persisted profile while preserving its transport and request settings. */
 export function buildLlmConfigFromProfile(parent: LlmConfig, profile: ModelProfile): LlmConfig {
-  const protocol = profileProtocolToGatewayProtocol(profile.protocol);
+  const store = loadProfileStoreSync();
+  const linkedProvider = profile.providerName ? store?.customProviders?.[profile.providerName] : undefined;
+  const keyless = linkedProvider ? linkedProvider.keyless === true : profile.keyless === true;
+  const baseUrl = linkedProvider?.baseUrl ?? profile.baseUrl;
+  const protocolValue = linkedProvider?.protocol ?? profile.protocol;
+  const protocol = profileProtocolToGatewayProtocol(protocolValue);
   const switched = switchLlmModel(parent, profile.model, {
-    baseUrl: profile.baseUrl,
-    apiKey: profile.apiKey,
+    baseUrl,
+    apiKey: keyless ? "" : (linkedProvider?.apiKey ?? profile.apiKey),
+    ...(keyless ? { keyless: true } : {}),
     ...(protocol ? { protocol } : {}),
   });
   const configured: LlmConfig = {

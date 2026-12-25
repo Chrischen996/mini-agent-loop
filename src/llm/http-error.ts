@@ -23,15 +23,29 @@ export class LlmModelNotFoundError extends Error {
     readonly status: number,
     readonly modelId: string | undefined,
     readonly requestId?: string,
+    detailMessage?: string,
   ) {
     super(
       `Model${modelId ? ` "${modelId}"` : ""} is unavailable at this gateway `
       + `(model_not_found; HTTP ${status}). `
-      + "Check the gateway's /models list or verify the model id."
+      + "Check the gateway's /models list or verify the model id (e.g. some gateways require a namespace prefix such as deepseek/...)."
+      + (detailMessage ? ` Gateway message: ${detailMessage}` : "")
       + (requestId ? ` Request ID: ${requestId}` : ""),
     );
     this.name = "LlmModelNotFoundError";
   }
+}
+
+/** Extract concise, non-URL guidance from an upstream model_not_found message. */
+function conciseGatewayMessage(message: string | undefined): string | undefined {
+  if (!message) return undefined;
+  const cleaned = message
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\(request id:[^)]*\)/gi, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\s*[:：-]\s*$/, "");
+  return cleaned ? cleaned.slice(0, 320) : undefined;
 }
 
 /** Keep legacy messages for ordinary HTTP failures; avoid echoing policy payloads. */
@@ -66,7 +80,7 @@ export function createLlmHttpError(
   }
   if (modelNotFound) {
     const parsedModel = providerMessage?.match(/\bmodel\s+([^\s"'`},)]+)/i)?.[1];
-    return new LlmModelNotFoundError(status, requestModel || parsedModel, requestId);
+    return new LlmModelNotFoundError(status, requestModel || parsedModel, requestId, conciseGatewayMessage(providerMessage));
   }
   if (code) {
     requestId ??= text.match(/request[ _-]?id\s*:\s*([a-zA-Z0-9_.:-]{1,160})(?=[\s)"',}]|$)/i)?.[1];

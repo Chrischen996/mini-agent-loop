@@ -65,9 +65,10 @@ export function resolvePromptSubmit(state: PromptSubmitState): PromptSubmitDecis
   // model-picker candidates can still be present while React switches modes,
   // so never let those stale rows turn a form submission into a model select.
   if (acMode === "custom-model-setup") {
-    // Choice fields (protocol, reasoning, thinking level) show a picker: an
-    // empty Enter accepts the highlighted row, while typed text still wins so
-    // free-form answers such as a custom level list keep working.
+    // Choice fields (protocol, reasoning, thinkingLevel, thinkingFormat,
+    // reasoningEffortSupport, targetModel) show a picker: an empty Enter
+    // accepts the highlighted row, while typed text still wins so free-form
+    // answers (level lists, model ids, numbers, or "all") keep working.
     const setup = state.customModelSetup;
     if (setup && !value.trim()) {
       const option = customModelChoiceOptions(setup)[setup.choiceIndex ?? 0];

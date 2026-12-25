@@ -544,7 +544,8 @@ describe("model selection", () => {
     const messages = resolveModel(reference, "https://gateway.example/v1", "anthropic-messages");
     assert.equal(messages.api, "anthropic-messages");
     assert.equal(messages.piModel?.api, "anthropic-messages");
-    assert.equal(messages.baseUrl, "https://gateway.example/v1");
+    // The Anthropic SDK appends /v1/messages itself.
+    assert.equal(messages.baseUrl, "https://gateway.example");
   });
 
   it("maps legacy DeepSeek aliases to the generated catalog", () => {
@@ -601,7 +602,8 @@ describe("model selection", () => {
     assert.ok(model);
     const resolved = resolveModel(`anthropic/${model.id}`, "https://gw.example/anthropic/v1");
     assert.ok(resolved.piModel);
-    assert.equal(resolved.piModel?.baseUrl, "https://gw.example/anthropic/v1");
+    assert.equal(resolved.baseUrl, "https://gw.example/anthropic");
+    assert.equal(resolved.piModel?.baseUrl, "https://gw.example/anthropic");
   });
 
   it("can force Anthropic Messages on a generic Claude gateway", () => {
@@ -609,7 +611,8 @@ describe("model selection", () => {
     assert.ok(model);
     const resolved = resolveModel(`anthropic/${model.id}`, "https://api.sparkcode.top/v1", "anthropic-messages");
     assert.ok(resolved.piModel);
-    assert.equal(resolved.piModel?.baseUrl, "https://api.sparkcode.top/v1");
+    assert.equal(resolved.baseUrl, "https://api.sparkcode.top");
+    assert.equal(resolved.piModel?.baseUrl, "https://api.sparkcode.top");
   });
 
   it("reports duplicate unqualified ids as ambiguous", () => {

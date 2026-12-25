@@ -9,9 +9,10 @@ import {
   parseThinkingLevel,
   normalizeCustomModelId,
   saveDiscoveredCustomProvider,
+  validateCustomProviderBaseUrl,
 } from "../src/tui/features/model-profile/add-custom-model.ts";
 import { activateProfile, saveProfile, type ModelProfile } from "../src/profile-store.ts";
-import { loadLlmConfigFromEnv } from "../src/llm/index.ts";
+import { completeChat, loadLlmConfigFromEnv } from "../src/llm/index.ts";
 import { resolveAutoProfileName } from "../src/tui/features/model-profile/index.ts";
 
 describe("add custom model wizard", () => {
@@ -39,6 +40,23 @@ describe("add custom model wizard", () => {
   it("normalizes provider-qualified manual model ids", () => {
     assert.equal(normalizeCustomModelId("deepseek", "deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-1214");
     assert.equal(normalizeCustomModelId("deepseek", "deepseek/deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash-1214");
+  });
+
+  it("validates API base URLs before starting discovery", () => {
+    assert.deepEqual(
+      validateCustomProviderBaseUrl("https://gateway.example/v1/"),
+      { ok: true, baseUrl: "https://gateway.example/v1" },
+    );
+    const protocol = validateCustomProviderBaseUrl("ftp://gateway.example");
+    const query = validateCustomProviderBaseUrl("https://gateway.example/v1?key=secret");
+    const endpoint = validateCustomProviderBaseUrl("https://gateway.example/v1/chat/completions");
+    assert.equal(protocol.ok, false);
+    assert.equal(query.ok, false);
+    assert.equal(endpoint.ok, false);
+    if (protocol.ok || query.ok || endpoint.ok) assert.fail("Expected invalid base URLs to be rejected.");
+    assert.match(protocol.error, /http or https/);
+    assert.match(query.error, /query string/);
+    assert.match(endpoint.error, /without \/chat\/completions/);
   });
 
   it("persists full thinking levels on discovered models", async () => {
@@ -74,7 +92,7 @@ describe("add custom model wizard", () => {
       }>;
     };
     const provider = stored.customProviders.team;
-    assert.equal(provider.compat?.supportsReasoningEffort, true);
+    assert.equal(provider.compat?.supportsReasoningEffort, undefined, "default Auto-detect leaves supportsReasoningEffort to the SDK");
     assert.equal(provider.models[0].reasoning, true);
     assert.equal(provider.models[0].defaultThinkingLevel, "xhigh");
     assert.deepEqual(provider.models[0].reasoningEfforts, {
@@ -117,6 +135,172 @@ describe("add custom model wizard", () => {
       customProviders: Record<string, { models: Array<{ id: string }> }>;
     };
     assert.deepEqual(stored.customProviders.team.models.map((model) => model.id), ["vendor/private-model"]);
+  });
+
+  it("merges a new model into an existing provider without dropping its models", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-merge-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      activeProfile: null,
+      profiles: {},
+      customProviders: {
+        team: {
+          displayName: "Old Team",
+          baseUrl: "https://gateway.example/v1",
+          protocol: "openai-completions",
+          apiKey: "old-secret",
+          compat: { thinkingFormat: "deepseek", supportsReasoningEffort: false },
+          models: [{ id: "old-model", name: "Old Model", contextWindow: 262144 }],
+        },
+      },
+    }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+
+    const result = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "team",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "old-secret",
+      protocol: "openai-completions",
+      modelId: "new-model",
+      reasoning: true,
+      thinkingLevel: "high",
+      displayName: "Team Gateway",
+    });
+
+    assert.deepEqual(result.models, ["team/new-model"]);
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as {
+      customProviders: Record<string, {
+        displayName?: string;
+        compat?: { thinkingFormat?: string; supportsReasoningEffort?: boolean };
+        models: Array<{ id: string; contextWindow?: number; reasoning?: boolean }>;
+      }>;
+    };
+    const provider = stored.customProviders.team;
+    assert.equal(provider.displayName, "Team Gateway");
+    assert.deepEqual(provider.compat, {
+      thinkingFormat: "deepseek",
+      supportsReasoningEffort: false,
+    });
+    assert.deepEqual(provider.models.map((model) => model.id), ["old-model", "new-model"]);
+    assert.equal(provider.models[0]?.contextWindow, 262144);
+    assert.equal(provider.models[1]?.reasoning, true);
+  });
+
+  it("rejects reusing a provider id with different connection settings", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-conflict-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      activeProfile: null,
+      profiles: {},
+      customProviders: {
+        team: {
+          baseUrl: "https://old.example/v1",
+          protocol: "openai-completions",
+          apiKey: "old-secret",
+          models: [{ id: "old-model", name: "Old Model" }],
+        },
+      },
+    }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+
+    await assert.rejects(
+      saveDiscoveredCustomProvider({
+        ...INITIAL_CUSTOM_MODEL_SETUP,
+        provider: "team",
+        baseUrl: "https://new.example/v1",
+        apiKey: "old-secret",
+        protocol: "openai-completions",
+        modelId: "new-model",
+      }),
+      /already exists with different connection settings/,
+    );
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as {
+      customProviders: Record<string, { baseUrl: string; models: Array<{ id: string }> }>;
+    };
+    assert.equal(stored.customProviders.team.baseUrl, "https://old.example/v1");
+    assert.deepEqual(stored.customProviders.team.models.map((model) => model.id), ["old-model"]);
+  });
+
+  it("preserves richer metadata when re-adding an existing model", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-metadata-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      activeProfile: null,
+      profiles: {},
+      customProviders: {
+        team: {
+          baseUrl: "https://gateway.example/v1",
+          protocol: "openai-completions",
+          apiKey: "secret",
+          models: [{
+            id: "reasoner",
+            name: "Reasoner",
+            contextWindow: 262144,
+            maxTokens: 32768,
+            input: ["text", "image"],
+            reasoning: true,
+            reasoningEfforts: { off: null, high: "high" },
+            defaultThinkingLevel: "high",
+          }],
+        },
+      },
+    }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+
+    await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "team",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      protocol: "openai-completions",
+      modelId: "reasoner",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as {
+      customProviders: Record<string, {
+        models: Array<{
+          id: string;
+          name?: string;
+          contextWindow?: number;
+          maxTokens?: number;
+          input?: string[];
+          reasoning?: boolean;
+          reasoningEfforts?: unknown;
+          defaultThinkingLevel?: string;
+        }>;
+      }>;
+    };
+    const model = stored.customProviders.team.models[0]!;
+    assert.equal(model.name, "Reasoner");
+    assert.equal(model.contextWindow, 262144);
+    assert.equal(model.maxTokens, 32768);
+    assert.deepEqual(model.input, ["text", "image"]);
+    assert.equal(model.reasoning, false);
+    assert.equal(model.reasoningEfforts, undefined);
+    assert.equal(model.defaultThinkingLevel, undefined);
+  });
+
+  it("reserves the custom/add-custom-model picker sentinel", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-reserved-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+    await assert.rejects(
+      saveDiscoveredCustomProvider({
+        ...INITIAL_CUSTOM_MODEL_SETUP,
+        provider: "custom",
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "secret",
+        modelId: "add-custom-model",
+      }),
+      /reserved for the custom-model wizard/,
+    );
   });
 
   it("stores a provider-qualified manual model id only once", async () => {
@@ -236,6 +420,77 @@ describe("add custom model wizard", () => {
     assert.equal(llm.provider, "team");
     assert.equal(llm.model, "reasoner");
     assert.equal(llm.displayName, "Team Gateway");
+  });
+
+  it("normalizes bare OpenAI and /v1 Anthropic URLs in live requests after saving", async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), "mini-agent-add-custom-urls-"));
+    const configPath = path.join(root, "models.json");
+    await writeFile(configPath, JSON.stringify({ version: 1, activeProfile: null, profiles: {} }));
+    process.env.MINI_AGENT_MODEL_CONFIG = configPath;
+
+    const openaiSaved = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "openai-gw",
+      baseUrl: "https://gateway.example",
+      apiKey: "secret",
+      protocol: "openai-completions",
+      modelId: "chat-model",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+    await saveProfile("openai-gw-profile", {
+      model: openaiSaved.models[0]!,
+      baseUrl: "https://gateway.example",
+      apiKey: "secret",
+      protocol: "openai-completions",
+    }, true);
+
+    const anthropicSaved = await saveDiscoveredCustomProvider({
+      ...INITIAL_CUSTOM_MODEL_SETUP,
+      provider: "anthropic-gw",
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      protocol: "anthropic-messages",
+      modelId: "messages-model",
+      reasoning: false,
+      thinkingLevel: "off",
+    });
+    await saveProfile("anthropic-gw-profile", {
+      model: anthropicSaved.models[0]!,
+      baseUrl: "https://gateway.example/v1",
+      apiKey: "secret",
+      protocol: "anthropic-messages",
+    }, true);
+
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      requestedUrls.push(url);
+      if (url.includes("/chat/completions")) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        }), { headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: "messages-model",
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }), { headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    await completeChat(loadLlmConfigFromEnv(), [{ role: "user", content: "hi" }]);
+    const { activateProfile } = await import("../src/profile-store.ts");
+    await activateProfile("openai-gw-profile");
+    await completeChat(loadLlmConfigFromEnv(), [{ role: "user", content: "hi" }]);
+    assert.deepEqual(requestedUrls, [
+      "https://gateway.example/v1/messages",
+      "https://gateway.example/v1/chat/completions",
+    ]);
   });
 
   it("does not silently replace a different profile with the same display name", async () => {

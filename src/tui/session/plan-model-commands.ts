@@ -8,7 +8,7 @@ import { buildLlmConfigFromProfile, switchLlmModel } from "../../llm/index.ts";
 import { getThinkingLevelChoices } from "../../think-intensity.ts";
 import { isAddCustomModelRow } from "../model-picker.ts";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
-import { loadProfileStore, removeProfile } from "../../profile-store.ts";
+import { getEffectiveProfile, loadProfileStore, removeProfile } from "../../profile-store.ts";
 import type { CommandCascadeContext, CascadeResult } from "./command-cascade.ts";
 import type { PlanOverrideResult } from "../plan-commands.ts";
 import { parseModelCommand, modelSubmitNeedsSetup } from "../model-command.ts";
@@ -38,7 +38,7 @@ export async function handleRoleModelCommand(
       const store = await loadStore();
       // /clear and resume update the manager synchronously, before React renders.
       if (!isCurrentSession()) return;
-      const profile = store.profiles[profileName];
+      const profile = getEffectiveProfile(store, profileName);
       if (!profile) throw new Error(`Profile not found: ${profileName}`);
       const roleLlm = buildLlmConfigFromProfile(ctx.llmRef.current, profile);
       ctx.localRoleLlmConfigsRef.current = { ...ctx.localRoleLlmConfigsRef.current, [role]: roleLlm };

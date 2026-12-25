@@ -185,6 +185,28 @@ describe("the single Ink terminal", () => {
     await waitForRender();
   }
 
+  async function fillCustomModelToDisplayName(view: ReturnType<typeof open>, provider = "team") {
+    await submit(view, "/model add-custom-model");
+    await waitForFrame(view, /Provider: editing/);
+    await submit(view, provider);
+    await waitForFrame(view, /Base URL: editing/);
+    await submit(view, "https://gateway.example/v1");
+    await waitForFrame(view, /API key: editing/);
+    await waitForRender();
+    view.stdin.write("test-key");
+    await waitForRender();
+    view.stdin.write("\r");
+    await waitForFrame(view, /Protocol: editing/);
+    await submit(view, "");
+    await waitForFrame(view, /Model id: editing/);
+    await submit(view, "");
+    await waitForFrame(view, /Reasoning: editing/);
+    await submit(view, "");
+    await waitForFrame(view, /Capabilities: editing/);
+    await submit(view, "");
+    await waitForFrame(view, /Display name: editing/);
+  }
+
   it("asks which coder subagent model bare /specdev should use", async () => {
     await createAndSavePlan(
       cwd,
@@ -2028,6 +2050,19 @@ describe("the single Ink terminal", () => {
     }
   });
 
+  it("opens Add custom model with Ctrl+A from the model picker", async () => {
+    const view = open();
+    try {
+      await submit(view, "/model");
+      await waitForFrame(view, /Search models/);
+      view.stdin.write("\u0001");
+      await waitForFrame(view, /Provider: editing/);
+      assert.match(visibleText(view.lastFrame() ?? ""), /Add custom model/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
   it("advances from the provider field instead of re-opening the stale picker", async () => {
     const view = open();
     try {
@@ -2041,6 +2076,113 @@ describe("the single Ink terminal", () => {
       assert.doesNotMatch(frame, /Configure model/);
     } finally {
       view.cleanup();
+    }
+  });
+
+  it("rejects an invalid custom provider id before advancing the wizard", async () => {
+    const view = open();
+    try {
+      await submit(view, "/model add-custom-model");
+      await waitForFrame(view, /Provider: editing/);
+      await submit(view, "deepseek-v4.1-flash-1214-free");
+      await waitForFrame(view, /Provider id must start with a letter/);
+      const invalidFrame = visibleText(view.lastFrame() ?? "");
+      assert.match(invalidFrame, /Provider: editing/);
+      assert.doesNotMatch(invalidFrame, /Base URL: editing/);
+
+      await submit(view, "tokenrouter");
+      await waitForFrame(view, /Base URL: editing/);
+      const validFrame = visibleText(view.lastFrame() ?? "");
+      assert.match(validFrame, /Provider: tokenrouter/);
+      assert.doesNotMatch(validFrame, /Provider id must start with a letter/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("validates Base URL and API key in their own wizard steps", async () => {
+    const view = open();
+    try {
+      await submit(view, "/model add-custom-model");
+      await waitForFrame(view, /Provider: editing/);
+      await submit(view, "team");
+      await waitForFrame(view, /Base URL: editing/);
+      await submit(view, "ftp://gateway.example/v1");
+      await waitForFrame(view, /Base URL must use http or https/);
+      const invalidFrame = visibleText(view.lastFrame() ?? "");
+      assert.match(invalidFrame, /Base URL: editing/);
+      assert.doesNotMatch(invalidFrame, /API key: editing/);
+
+      await submit(view, "https://gateway.example/v1");
+      await waitForFrame(view, /API key: editing/);
+      assert.doesNotMatch(visibleText(view.lastFrame() ?? ""), /Base URL must use http or https/);
+      await submit(view, "");
+      await waitForFrame(view, /API key is required/);
+      assert.match(visibleText(view.lastFrame() ?? ""), /API key: editing/);
+    } finally {
+      view.cleanup();
+    }
+  });
+
+  it("cancels an in-flight custom model discovery with Esc and reopens the picker", async () => {
+    const originalFetch = globalThis.fetch;
+    let aborted = false;
+    globalThis.fetch = ((_input: string | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true;
+        reject(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    })) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await fillCustomModelToDisplayName(view);
+        await submit(view, "Team Gateway");
+        await waitForFrame(view, /Discovering models and saving/);
+        view.stdin.write("\x1b");
+        await waitForFrame(view, /Search models/);
+        await waitForRender();
+        assert.equal(aborted, true);
+        assert.match(visibleText(view.lastFrame() ?? ""), /Add custom model/);
+        assert.equal(existsSync(path.join(cwd, "models.json")), false);
+      } finally {
+        view.cleanup();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("ignores repeated Enter while a custom model discovery is in flight", async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      await gate;
+      return new Response(
+        JSON.stringify({ data: [{ id: "reasoner" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await fillCustomModelToDisplayName(view);
+        await submit(view, "Team Gateway");
+        await waitForFrame(view, /Discovering models and saving/);
+        view.stdin.write("\r");
+        await waitForRender();
+        assert.equal(fetchCalls, 1);
+        release();
+        await waitForFrame(view, /\[Configured models\]/);
+      } finally {
+        release();
+        view.cleanup();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 
@@ -2072,6 +2214,8 @@ describe("the single Ink terminal", () => {
         await submit(view, "");
         await waitForFrame(view, /Reasoning: editing/);
         await submit(view, "no");
+        await waitForFrame(view, /Capabilities: editing/);
+        await submit(view, "");
         await waitForFrame(view, /Display name: editing/);
         await submit(view, "Team Gateway");
         await waitForFrame(view, /\[Configured models\]/);
@@ -2135,6 +2279,8 @@ describe("the single Ink terminal", () => {
 
         // Enter accepts the highlighted default level (high).
         view.stdin.write("\r");
+        await waitForFrame(view, /Capabilities: editing/);
+        await submit(view, "");
         await waitForFrame(view, /Display name: editing/);
         await submit(view, "Team Gateway");
         await waitForFrame(view, /\[Configured models\]/);
@@ -2148,6 +2294,161 @@ describe("the single Ink terminal", () => {
         assert.equal(stored.customProviders.team.protocol, "openai-responses");
         assert.equal(stored.customProviders.team.models[0].reasoning, true);
         assert.equal(stored.customProviders.team.models[0].defaultThinkingLevel, "high");
+      } finally {
+        view.cleanup();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("supports keyless setup with thinking format, effort support, and capabilities", async () => {
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{ url: string; headers: Record<string, string> }> = [];
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      });
+      return new Response(
+        JSON.stringify({ data: [{ id: "local-reasoner", context_length: 65536, max_output_tokens: 4096 }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await submit(view, "/model add-custom-model");
+        await waitForFrame(view, /Provider: editing/);
+        await submit(view, "local-ollama");
+        await waitForFrame(view, /Base URL: editing/);
+        await submit(view, "http://127.0.0.1:11434/v1");
+        await waitForFrame(view, /API key: editing/);
+        await submit(view, "none");
+        await waitForFrame(view, /Protocol: editing/);
+        await submit(view, "");
+        await waitForFrame(view, /Model id: editing/);
+        await submit(view, "");
+        await waitForFrame(view, /Reasoning: editing/);
+        await submit(view, "yes");
+        await waitForFrame(view, /Default thinking level/);
+        await submit(view, "");
+        await waitForFrame(view, /Capabilities: editing/);
+        await submit(view, "131072,8192,image");
+        await waitForFrame(view, /Thinking format:/);
+        await submit(view, "deepseek");
+        await waitForFrame(view, /Reasoning effort support:/);
+        await submit(view, "no");
+        await waitForFrame(view, /Display name: editing/);
+        await submit(view, "Local Ollama");
+        await waitForFrame(view, /\[Configured models\]/);
+        await waitForFrame(view, /Local Ollama \(local-ollama\/local-reasoner\)/);
+
+        const stored = JSON.parse(readFileSync(path.join(cwd, "models.json"), "utf8")) as {
+          activeProfile: string | null;
+          profiles: Record<string, { providerName?: string; keyless?: boolean; apiKey: string }>;
+          customProviders: Record<string, {
+            keyless?: boolean;
+            apiKey: string;
+            compat?: { thinkingFormat?: string; supportsReasoningEffort?: boolean };
+            models: Array<{ id: string; contextWindow?: number; maxTokens?: number; input?: string[] }>;
+          }>;
+        };
+        assert.equal(stored.activeProfile, "Local Ollama");
+        assert.equal(stored.profiles["Local Ollama"]?.providerName, "local-ollama");
+        assert.equal(stored.profiles["Local Ollama"]?.keyless, true);
+        assert.equal(stored.profiles["Local Ollama"]?.apiKey, "");
+        assert.equal(stored.customProviders["local-ollama"]?.keyless, true);
+        assert.equal(stored.customProviders["local-ollama"]?.apiKey, "");
+        assert.deepEqual(stored.customProviders["local-ollama"]?.compat, {
+          thinkingFormat: "deepseek",
+          supportsReasoningEffort: false,
+        });
+        assert.equal(stored.customProviders["local-ollama"]?.models[0]?.contextWindow, 131072);
+        assert.equal(stored.customProviders["local-ollama"]?.models[0]?.maxTokens, 8192);
+        assert.deepEqual(stored.customProviders["local-ollama"]?.models[0]?.input, ["text", "image"]);
+        assert.equal(requests.length, 1);
+        assert.match(requests[0]?.url ?? "", /\/models$/);
+        assert.equal(requests[0]?.headers.authorization, undefined);
+        assert.equal(requests[0]?.headers["x-api-key"], undefined);
+      } finally {
+        view.cleanup();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("lets the user pick the second discovered model and activates only that profile", async () => {
+    const originalFetch = globalThis.fetch;
+    let discoveryCalls = 0;
+    globalThis.fetch = (async () => {
+      discoveryCalls += 1;
+      return new Response(
+        JSON.stringify({ data: [{ id: "alpha" }, { id: "beta" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await fillCustomModelToDisplayName(view, "multi");
+        await submit(view, "Multi Gateway");
+        await waitForFrame(view, /Choose target model/);
+        await submit(view, "2");
+        await waitForFrame(view, /\[Configured models\]/);
+        await waitForFrame(view, /Multi Gateway \(multi\/beta\)/);
+
+        const stored = JSON.parse(readFileSync(path.join(cwd, "models.json"), "utf8")) as {
+          activeProfile: string | null;
+          profiles: Record<string, { model: string; providerName?: string }>;
+          customProviders: Record<string, { models: Array<{ id: string }> }>;
+        };
+        assert.equal(discoveryCalls, 1, "discovery must not re-fetch /models after target selection");
+        assert.equal(stored.profiles[stored.activeProfile ?? ""]?.model, "multi/beta");
+        assert.equal(stored.profiles[stored.activeProfile ?? ""]?.providerName, "multi");
+        assert.equal(Object.values(stored.profiles).filter((p) => p.providerName === "multi").length, 1);
+        assert.deepEqual(stored.customProviders.multi?.models.map((m) => m.id), ["alpha", "beta"]);
+      } finally {
+        view.cleanup();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("deletes a custom provider and its linked profiles with two Ctrl+D presses", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ data: [{ id: "reasoner" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
+    try {
+      const view = open();
+      try {
+        await fillCustomModelToDisplayName(view, "team-del");
+        await submit(view, "Team Del");
+        await waitForFrame(view, /\[Configured models\]/);
+        await waitForFrame(view, /Team Del \(team-del\/reasoner\)/);
+        await waitForRender();
+
+        view.stdin.write("\u0004");
+        await waitForFrame(view, /Delete custom provider\?/);
+        type StoredModelFile = {
+          activeProfile?: string | null;
+          profiles?: Record<string, { providerName?: string }>;
+          customProviders?: Record<string, unknown>;
+        };
+        let stored = JSON.parse(readFileSync(path.join(cwd, "models.json"), "utf8")) as StoredModelFile;
+        assert.ok(stored.customProviders?.["team-del"], "first Ctrl+D only asks for confirmation");
+
+        await waitForRender();
+        view.stdin.write("\u0004");
+        await waitForFrame(view, /Custom provider deleted/);
+        stored = JSON.parse(readFileSync(path.join(cwd, "models.json"), "utf8")) as StoredModelFile;
+        assert.equal(stored.customProviders?.["team-del"], undefined);
+        assert.equal(Object.values(stored.profiles ?? {}).some((p) => p.providerName === "team-del"), false);
+        assert.notEqual(stored.activeProfile, "Team Del");
       } finally {
         view.cleanup();
       }

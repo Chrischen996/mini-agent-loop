@@ -10,7 +10,7 @@ import {
 } from "../hermes/format-adapter.ts";
 import type { Tool } from "../tools/types.ts";
 import type { AgentMessage, AssistantMessage } from "../types.ts";
-import type { ThinkingLevel } from "../pi-ai/types.ts";
+import type { ProviderHeaders, ThinkingLevel } from "../pi-ai/types.ts";
 import {
   type LlmConfig,
   requestTimeout,
@@ -108,6 +108,21 @@ function addReasoningOption(body: Record<string, unknown>, config: LlmConfig): v
 
 // ─── Pi-AI chat (internal) ───────────────────────────────────────────────────
 
+/**
+ * Keyless Pi requests pass a non-secret placeholder apiKey to bypass Pi's
+ * local API-key assertion while null headers strip the SDK's auth headers
+ * (`buildHeaders` deletes a key when a later header source sets it to null).
+ */
+function piKeylessHeaders(config: LlmConfig): { apiKey?: string; headers?: ProviderHeaders } {
+  if (config.keyless) {
+    return {
+      apiKey: "keyless",
+      headers: { authorization: null, "x-api-key": null, "cf-aig-authorization": null },
+    };
+  }
+  return { apiKey: config.apiKey };
+}
+
 async function completePiChat(
   config: LlmConfig,
   messages: AgentMessage[],
@@ -123,7 +138,7 @@ async function completePiChat(
     maxTokens: config.maxTokens,
     timeoutMs: requestTimeout(config),
     signal,
-    apiKey: config.apiKey,
+    ...piKeylessHeaders(config),
     reasoning: reasoningOption(config),
     sessionId: config.sessionId,
     cacheRetention: config.cacheRetention,
@@ -149,7 +164,7 @@ async function* streamPiChat(
     maxTokens: config.maxTokens,
     timeoutMs: requestTimeout(config),
     signal,
-    apiKey: config.apiKey,
+    ...piKeylessHeaders(config),
     reasoning: reasoningOption(config),
     sessionId: config.sessionId,
     cacheRetention: config.cacheRetention,
@@ -292,7 +307,7 @@ export async function completeChat(
     response = await fetch(url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${effectiveKey}`,
+        ...(!config.keyless && effectiveKey ? { Authorization: `Bearer ${effectiveKey}` } : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
@@ -444,7 +459,7 @@ export async function* streamChat(
     response = await fetch(url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${effectiveKey}`,
+        ...(!config.keyless && effectiveKey ? { Authorization: `Bearer ${effectiveKey}` } : {}),
         "Content-Type": "application/json",
         Accept: "text/event-stream",
       },

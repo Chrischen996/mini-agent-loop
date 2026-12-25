@@ -1,14 +1,15 @@
 import type { ModelSwitchOverrides } from "../llm/index.ts";
-import type { ModelRef } from "../models.ts";
+import type { LlmGatewayProtocol, ModelRef } from "../models.ts";
 import { findExactModelReferenceMatch, getAllModels, resolveModel } from "../models.ts";
 import { loadProfileStoreSync } from "../profile-store.ts";
 import { hasGatewayOverrides } from "./model-command.ts";
+import type { ModelSetupState } from "./types.ts";
 
 export type ModelSwitcherCallbacks = {
   openModelPicker: (reference?: string, matches?: ModelRef[]) => void;
   openProfileList: (profileNames?: string[]) => void;
   activateSavedProfile: (profileName: string) => void;
-  commitModelSetup: (setup: { model: ModelRef; baseUrl: string; apiKey: string; field: "apiKey" }, apiKey: string) => Promise<void>;
+  commitModelSetup: (setup: ModelSetupState, apiKey: string) => Promise<void>;
   startModelSetup: (model: ModelRef, overrides: ModelSwitchOverrides, options?: ModelSelectOptions) => void | Promise<void>;
 };
 
@@ -18,13 +19,20 @@ export type ModelSelectOptions = {
    * saved profile or an environment key already matches the model. The model
    * picker's catalog ("All models") side uses this so selecting a model
    * re-enters its Base URL / API key / level with the API key field empty
-   * (the key must be re-entered, never reused silently); saved profiles are
-   * only activated from the configured side.
+   * for generic catalog models. Persisted custom-provider models are the
+   * exception: their provider-level endpoint and key are selected directly.
    */
   forceSetup?: boolean;
   /** Run a follow-up workflow after the setup form commits. */
   onComplete?: { kind: "specdev-coder" } | { kind: "specdev-coder-clarification" };
 };
+
+function gatewayProtocolForModel(model: ModelRef): LlmGatewayProtocol | undefined {
+  if (model.api === "openai-completions") return "openai-compatible";
+  if (model.api === "openai-responses") return "openai-responses";
+  if (model.api === "anthropic-messages") return "anthropic-messages";
+  return undefined;
+}
 
 /**
  * Select a model by reference string, handling ambiguity and setup.
@@ -60,6 +68,22 @@ export function selectModel(
         openProfileList(savedProfiles);
         return;
       }
+    }
+
+    // A persisted custom-provider model already carries its provider's key and
+    // endpoint. Reusing that provider-level configuration is intentional even
+    // from the All models section; only generic catalog models force re-entry.
+    if (!hasOverrides && (model.apiKey || model.keyless)) {
+      const protocol = gatewayProtocolForModel(model);
+      void commitModelSetup({
+        model,
+        baseUrl: model.baseUrl,
+        apiKey: model.apiKey ?? "",
+        field: "apiKey",
+        ...(protocol ? { protocol } : {}),
+        ...(options.onComplete ? { onComplete: options.onComplete } : {}),
+      }, model.apiKey ?? "");
+      return;
     }
 
     if (hasGatewayOverrides(overrides) && !forceSetup) {

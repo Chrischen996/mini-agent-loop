@@ -38,7 +38,12 @@ import {
   sessionRowContent,
 } from "./picker-window.ts";
 import { formatContextWindow } from "./status-line.ts";
-import { customModelChoiceOptions } from "./features/model-profile/add-custom-model.ts";
+import {
+  customModelChoiceOptions,
+  customModelChoiceTitle,
+  customModelSummaryLines,
+  customModelTextHint,
+} from "./features/model-profile/add-custom-model.ts";
 
 // Re-export the card chrome primitives so existing importers (tests,
 // terminal-render-model) keep resolving through this module while the single
@@ -533,21 +538,16 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
       choiceIndex,
       visibleChoiceCount,
     );
-    const choiceTitle = setup.field === "protocol"
-      ? "Default request/response format"
-      : setup.field === "reasoning"
-        ? "Reasoning levels?"
-        : "Default thinking level";
+    const choiceTitle = customModelChoiceTitle(setup);
     return [
       { key: "autocomplete-custom-model-title", text: "Add custom model", prefix: "⚙ ", style: "assistant", tone: "running", bold: true },
-      { key: "autocomplete-custom-model-provider", text: `Provider: ${setup.field === "provider" ? "editing" : setup.provider}`, style: "muted" },
-      { key: "autocomplete-custom-model-url", text: `Base URL: ${setup.field === "baseUrl" ? "editing" : setup.baseUrl}`, style: "muted", dim: true },
-      { key: "autocomplete-custom-model-key", text: `API key: ${setup.field === "apiKey" ? "editing" : "set"}`, style: "muted", dim: true },
-      { key: "autocomplete-custom-model-protocol", text: `Protocol: ${setup.field === "protocol" ? "editing" : setup.protocol}`, style: "muted" },
-      { key: "autocomplete-custom-model-id", text: `Model id: ${setup.field === "modelId" ? "editing (optional)" : (setup.modelId || "discover from /models")}`, style: "muted" },
-      { key: "autocomplete-custom-model-reasoning", text: `Reasoning: ${setup.field === "reasoning" ? "editing" : setup.reasoning ? (setup.reasoningLevels?.join(", ") || "yes") : "no"}`, style: "muted" },
-      { key: "autocomplete-custom-model-thinking", text: `Thinking level: ${setup.field === "thinkingLevel" ? "editing" : setup.thinkingLevel}`, style: "muted" },
-      { key: "autocomplete-custom-model-display-name", text: `Display name: ${setup.field === "displayName" ? "editing" : (setup.displayName || setup.provider)}`, style: "muted" },
+      ...customModelSummaryLines(setup).map((line) => ({
+        key: `autocomplete-custom-model-${line.key}`,
+        text: line.text,
+        style: "muted" as const,
+        dim: line.dim ?? false,
+      })),
+      ...(setup.saving ? [{ key: "autocomplete-custom-model-saving", text: setup.modelId.trim() ? "Saving custom model…" : "Discovering models and saving…", style: "assistant" as const, tone: "running" as const }] : []),
       ...(setup.error ? [{ key: "autocomplete-custom-model-error", text: setup.error, style: "error" as const, tone: "error" as const }] : []),
       ...(choiceOptions.length > 0
         ? [
@@ -569,7 +569,7 @@ export function autocompleteRenderLines(state?: TerminalAutocompleteState, conte
             { key: "autocomplete-custom-model-choice-hint", text: "↑↓ select  ·  Enter confirm  ·  Esc cancel", style: "muted" as const, dim: true },
           ]
         : [
-            { key: "autocomplete-custom-model-hint", text: "Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level", style: "muted" as const, dim: true },
+            { key: "autocomplete-custom-model-hint", text: customModelTextHint(setup), style: "muted" as const, dim: true },
           ]),
     ];
   }

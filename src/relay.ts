@@ -26,7 +26,6 @@
 import type { LlmConfig } from "./llm/index.ts";
 import {
   modelReference,
-  normalizeOpenAiCompatibleBaseUrl,
   resolveModel,
   type LlmGatewayProtocol,
 } from "./models.ts";
@@ -142,13 +141,10 @@ export function createKeyResolver(
 export function applyRelay(config: LlmConfig, relay: RelayEntry): LlmConfig {
   const rawUrl = relay.baseUrl.replace(/\/$/, "");
   const resolved = resolveModel(modelReference(config.provider, config.model), rawUrl, relay.protocol);
-  const rewriteAnthropic =
-    config.piModel?.api === "anthropic-messages" || relay.protocol === "anthropic-messages";
-  const useAnthropic = rewriteAnthropic && Boolean(resolved.piModel);
-  const baseUrl = useAnthropic ? rawUrl : normalizeOpenAiCompatibleBaseUrl(rawUrl);
+  const { keyless: _keyless, ...rest } = config;
   return {
-    ...config,
-    baseUrl,
+    ...rest,
+    baseUrl: resolved.baseUrl,
     getApiKey: createKeyResolver(relay.apiKey),
     piModel: resolved.piModel,
   };

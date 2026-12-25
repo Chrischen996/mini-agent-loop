@@ -486,7 +486,8 @@ describe("per-model timeout configuration", () => {
       protocol: "anthropic-messages",
     });
     assert.equal(native.piModel?.api, "anthropic-messages");
-    assert.equal(native.piModel?.baseUrl, "https://api.sparkcode.top/v1");
+    assert.equal(native.baseUrl, "https://api.sparkcode.top");
+    assert.equal(native.piModel?.baseUrl, "https://api.sparkcode.top");
   });
 });
 
@@ -526,6 +527,32 @@ describe("completeChat errors", () => {
           assert.equal(error.name, "LlmModelNotFoundError");
           assert.match(error.message, /deepseek-v4\.1-flash-1214/);
           assert.match(error.message, /check the gateway's \/models list/i);
+          assert.match(error.message, /No available channel for model deepseek-v4\.1-flash-1214/);
+          return true;
+        },
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("surfaces gateway capacity hints without echoing URLs or request ids in model-not-found errors", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => jsonResponse({
+      error: {
+        code: "model_not_found",
+        message: "No available capacity for model deepseek-v4.1-flash-1214-free right now. 您是否想使用 deepseek/deepseek-v4.1-flash-1214-free？ 您可调用的模型：https://example.com/console/models?ref=err (request id: abc123)",
+      },
+    }, 404)) as typeof fetch;
+    try {
+      await assert.rejects(
+        () => completeChat({ ...llm, model: "deepseek-v4.1-flash-1214-free" }, [{ role: "user", content: "hi" }]),
+        (error: unknown) => {
+          assert(error instanceof Error);
+          assert.equal(error.name, "LlmModelNotFoundError");
+          assert.match(error.message, /您是否想使用 deepseek\/deepseek-v4\.1-flash-1214-free/);
+          assert.doesNotMatch(error.message, /https?:\/\//);
+          assert.doesNotMatch(error.message, /abc123/);
           return true;
         },
       );

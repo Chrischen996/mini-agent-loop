@@ -65,6 +65,8 @@ export type ModelRef = {
    * Never log or serialize this field.
    */
   apiKey?: string;
+  /** True when this model's endpoint needs no API key (no auth headers sent). */
+  keyless?: boolean;
 };
 
 export type ModelReferenceMatch = {
@@ -75,6 +77,10 @@ export type ModelReferenceMatch = {
   ambiguous: true;
   matches: ModelRef[];
 };
+
+function normalizeAnthropicMessagesBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "");
+}
 
 /** Convert persisted Web custom providers into runtime model catalog entries. */
 export function customProviderModels(
@@ -105,7 +111,7 @@ export function customProviderModels(
       // OpenAI gateways use the configured request prefix. Anthropic's SDK
       // appends /v1/messages itself, so accept the /v1 form used by discovery
       // without adding that segment twice at request time.
-      const baseUrl = anthropic ? profile.baseUrl.replace(/\/v1$/i, "") : profile.baseUrl;
+      const baseUrl = anthropic ? normalizeAnthropicMessagesBaseUrl(profile.baseUrl) : profile.baseUrl;
       const piModel = anthropic || responses
         ? {
             id: definition.id,
@@ -134,6 +140,7 @@ export function customProviderModels(
         // the key can never be satisfied by an unrelated provider's env var
         // (which previously let the request fall through to a wrong endpoint).
         ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
+        ...(profile.keyless ? { keyless: true } : {}),
         capabilities: {
           input: [...input],
           tools: definition.tools !== false,
@@ -303,15 +310,16 @@ function asOpenAiResponsesTransport(model: ModelRef, baseUrl: string): ModelRef 
 }
 
 function asAnthropicMessagesTransport(model: ModelRef, baseUrl: string): ModelRef {
+  const normalizedBaseUrl = normalizeAnthropicMessagesBaseUrl(baseUrl);
   const existing = model.piModel?.api === "anthropic-messages" ? model.piModel : undefined;
   const piModel: PiModel<"anthropic-messages"> = {
-    ...piModelMetadata(model, baseUrl),
+    ...piModelMetadata(model, normalizedBaseUrl),
     api: "anthropic-messages",
     provider: "anthropic",
     ...(existing?.headers ? { headers: existing.headers } : {}),
     ...(existing?.compat ? { compat: existing.compat } : {}),
   };
-  return { ...model, api: "anthropic-messages", protocol: "pi", baseUrl, piModel };
+  return { ...model, api: "anthropic-messages", protocol: "pi", baseUrl: normalizedBaseUrl, piModel };
 }
 
 function toModelRef(model: PiModel<Api>): ModelRef {
@@ -575,7 +583,7 @@ export function getAvailableModels(env: NodeJS.ProcessEnv = process.env): ModelR
   return getAllModels(env).filter((model) => {
     // A persisted custom provider carries its own key, so it is selectable
     // without any matching environment variable.
-    if (model.apiKey) return true;
+    if (model.apiKey || model.keyless) return true;
     if (model.protocol === "openai-compatible") return model.apiKeyEnv.some((name) => Boolean(env[name]));
     return model.apiKeyEnv.length === 0 || model.apiKeyEnv.some((name) => Boolean(env[name]));
   });
@@ -630,7 +638,7 @@ function applyGatewayTransport(
   // APIs keep their catalog transport unless the endpoint changes.
   if (model.api === "anthropic-messages" || protocol) {
     const useAnthropic = shouldUseAnthropicMessages(model, baseUrl, protocol);
-    const url = useAnthropic ? rawUrl : normalizeOpenAiCompatibleBaseUrl(rawUrl);
+    const url = useAnthropic ? normalizeAnthropicMessagesBaseUrl(rawUrl) : normalizeOpenAiCompatibleBaseUrl(rawUrl);
     return {
       ...model,
       baseUrl: url,
@@ -732,7 +740,7 @@ export function resolveModel(modelId: string, baseUrl?: string, protocol?: LlmGa
   if (protocol === "anthropic-messages") {
     // The Anthropic SDK appends /v1/messages itself, so a user-supplied /v1
     // suffix must be stripped (same convention as customProviderModels).
-    const baseUrl = (normalizedBaseUrl || "https://api.anthropic.com").replace(/\/+$/, "").replace(/\/v1$/i, "");
+    const baseUrl = normalizeAnthropicMessagesBaseUrl(normalizedBaseUrl || "https://api.anthropic.com");
     return {
       id: modelId,
       name: modelId,

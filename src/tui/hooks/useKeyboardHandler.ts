@@ -42,6 +42,10 @@ export type UseKeyboardHandlerDeps = {
   customModelSetup?: CustomModelSetupState;
   /** Move the highlighted row of the wizard's current choice picker (↑↓). */
   onMoveCustomModelChoice?: (delta: number) => void;
+  /** Ctrl+A in the model picker: open the Add custom model wizard. */
+  startAddCustomModel?: () => void;
+  /** Esc in the custom-model wizard: abort discovery/save and return to the picker. */
+  cancelAddCustomModel?: () => void;
   modelSetup?: ModelSetupState;
   onMoveModelProtocol?: (delta: number) => void;
   suppressInputEchoRef: React.MutableRefObject<boolean>;
@@ -72,7 +76,8 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     exit, abortRef, copyResolvedText, pasteImage, getPermissionManager, historyRef,
     adjustThinkingLevel, resolvePendingPermission, resolveModeRequest, resolveQuestion, dispatch, scrollBy, jumpToBottom, clearScreen,
     acMode, state, feedHeight, handleAutocompleteKey,
-    customModelSetup, onMoveCustomModelChoice, modelSetup, onMoveModelProtocol,
+    customModelSetup, onMoveCustomModelChoice, startAddCustomModel, cancelAddCustomModel,
+    modelSetup, onMoveModelProtocol,
     suppressInputEchoRef, pendingPermissionRef, bgPanelOpen, onCloseBgPanel,
     backgroundForegroundTask,
     tasksPaneOpen, onCloseTasksPane, mcpDetailsOpen, onCloseMcpDetails, scrollMcpDetails,
@@ -87,10 +92,25 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     acMode: string | null;
     setup: CustomModelSetupState | undefined;
     move?: (delta: number) => void;
+    cancel?: () => void;
     modelSetup?: ModelSetupState;
     moveProtocol?: (delta: number) => void;
-  }>({ acMode, setup: customModelSetup, move: onMoveCustomModelChoice, modelSetup, moveProtocol: onMoveModelProtocol });
-  wizardRef.current = { acMode, setup: customModelSetup, move: onMoveCustomModelChoice, modelSetup, moveProtocol: onMoveModelProtocol };
+  }>({
+    acMode,
+    setup: customModelSetup,
+    move: onMoveCustomModelChoice,
+    cancel: cancelAddCustomModel,
+    modelSetup,
+    moveProtocol: onMoveModelProtocol,
+  });
+  wizardRef.current = {
+    acMode,
+    setup: customModelSetup,
+    move: onMoveCustomModelChoice,
+    cancel: cancelAddCustomModel,
+    modelSetup,
+    moveProtocol: onMoveModelProtocol,
+  };
 
   useInput((_ch: string, key: Key) => {
     // Ctrl+C: abort and exit
@@ -373,6 +393,21 @@ export function useKeyboardHandler(deps: UseKeyboardHandlerDeps): void {
     // the prompt submit path, which accepts the highlighted option when the
     // input is empty (or the typed free-form answer when it is not).
     const wizard = wizardRef.current;
+    if (wizard.acMode === "custom-model-setup" && wizard.setup && key.escape && wizard.cancel) {
+      suppressInputEchoRef.current = true;
+      wizard.cancel();
+      return;
+    }
+    if (
+      (wizard.acMode === "model" || wizard.acMode === "model-picker")
+      && key.ctrl
+      && (_ch === "\u0001" || _ch.toLowerCase() === "a")
+      && startAddCustomModel
+    ) {
+      suppressInputEchoRef.current = true;
+      startAddCustomModel();
+      return;
+    }
     if (wizard.acMode === "custom-model-setup" && wizard.setup && (key.upArrow || key.downArrow)) {
       if (customModelChoiceOptions(wizard.setup).length > 0) {
         wizard.move?.(key.upArrow ? -1 : 1);

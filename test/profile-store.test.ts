@@ -503,6 +503,31 @@ describe("loadLlmConfigFromEnv — active profile takes precedence", () => {
     assert.equal(config.baseUrl, "https://www.example-relay.cc");
   });
 
+  it("normalizes active profile base URLs before creating the runtime config", async () => {
+    await saveProfile("openai-bare", {
+      model: "openai/gpt-4o-mini",
+      baseUrl: "https://www.example-relay.cc",
+      apiKey: "relay-key",
+      protocol: "openai-completions",
+    }, true, storePath);
+
+    let { loadLlmConfigFromEnv } = await import("../src/llm/index.ts?t=" + Date.now());
+    let config = loadLlmConfigFromEnv();
+    assert.equal(config.baseUrl, "https://www.example-relay.cc/v1");
+
+    await saveProfile("anthropic-v1", {
+      model: "anthropic/claude-opus-5-5",
+      baseUrl: "https://www.example-relay.cc/v1",
+      apiKey: "relay-key",
+      protocol: "anthropic-messages",
+    }, true, storePath);
+
+    ({ loadLlmConfigFromEnv } = await import("../src/llm/index.ts?t=" + Date.now()));
+    config = loadLlmConfigFromEnv();
+    assert.equal(config.baseUrl, "https://www.example-relay.cc");
+    assert.equal(config.piModel?.baseUrl, "https://www.example-relay.cc");
+  });
+
   it("profile without protocol falls back to URL-shape heuristics", async () => {
     await saveProfile("heuristic-relay", {
       model: "anthropic/claude-opus-5-5",

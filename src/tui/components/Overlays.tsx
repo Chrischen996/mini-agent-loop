@@ -22,7 +22,12 @@ import type { PersistedSessionMeta } from "../../session-store.ts";
 import type { ResumeMessageCandidate } from "../session-serialization.ts";
 import { EffortPicker, effortPickerWidth } from "./EffortPicker.tsx";
 import type { ModelThinkingLevel } from "../../pi-ai/types.ts";
-import { customModelChoiceOptions } from "../features/model-profile/add-custom-model.ts";
+import {
+  customModelChoiceOptions,
+  customModelChoiceTitle,
+  customModelSummaryLines,
+  customModelTextHint,
+} from "../features/model-profile/add-custom-model.ts";
 import { MODEL_PROTOCOL_CHOICES } from "../model-protocol-choices.ts";
 
 export type OverlaysProps = {
@@ -277,11 +282,7 @@ export function Overlays({
       0,
       Math.min(customModelSetup.choiceIndex ?? 0, Math.max(0, choiceOptions.length - 1)),
     );
-    const choiceTitle = customModelSetup.field === "protocol"
-      ? "Default request/response format"
-      : customModelSetup.field === "reasoning"
-        ? "Reasoning levels?"
-        : "Default thinking level";
+    const choiceTitle = customModelChoiceTitle(customModelSetup);
     const { visible: visibleChoices, start: choiceStart } = pickerVisibleWindow(
       choiceOptions,
       choiceIndex,
@@ -290,14 +291,14 @@ export function Overlays({
     return (
       <Box flexDirection="column" paddingX={2} width={width} minWidth={0}>
         <Text color={C.primary} bold wrap="truncate-end">Add custom model</Text>
-        <Text dimColor wrap="truncate-end">Provider: {customModelSetup.field === "provider" ? "editing" : customModelSetup.provider}</Text>
-        <Text dimColor wrap="truncate-end">Base URL: {customModelSetup.field === "baseUrl" ? "editing" : customModelSetup.baseUrl}</Text>
-        <Text dimColor wrap="truncate-end">API key: {customModelSetup.field === "apiKey" ? "editing" : "set"}</Text>
-        <Text dimColor wrap="truncate-end">Protocol: {customModelSetup.field === "protocol" ? "editing" : customModelSetup.protocol}</Text>
-        <Text dimColor wrap="truncate-end">Model id: {customModelSetup.field === "modelId" ? "editing (optional)" : (customModelSetup.modelId || "discover from /models")}</Text>
-        <Text dimColor wrap="truncate-end">Reasoning: {customModelSetup.field === "reasoning" ? "editing" : customModelSetup.reasoning ? (customModelSetup.reasoningLevels?.join(", ") || "yes") : "no"}</Text>
-        <Text dimColor wrap="truncate-end">Thinking level: {customModelSetup.field === "thinkingLevel" ? "editing" : customModelSetup.thinkingLevel}</Text>
-        <Text dimColor wrap="truncate-end">Display name: {customModelSetup.field === "displayName" ? "editing" : (customModelSetup.displayName || customModelSetup.provider)}</Text>
+        {customModelSummaryLines(customModelSetup).map((line) => (
+          <Text key={line.key} dimColor wrap="truncate-end">{line.text}</Text>
+        ))}
+        {customModelSetup.saving && (
+          <Text color={C.running} wrap="truncate-end">
+            {customModelSetup.modelId.trim() ? "Saving custom model…" : "Discovering models and saving…"}
+          </Text>
+        )}
         {customModelSetup.error && <Text color={C.error} wrap="truncate-end">{customModelSetup.error}</Text>}
         {choiceOptions.length > 0 && (
           <Box flexDirection="column" marginTop={1} minWidth={0}>
@@ -321,7 +322,9 @@ export function Overlays({
           </Box>
         )}
         {choiceOptions.length === 0 && (
-          <Text dimColor wrap="truncate-end">Esc cancel  ·  Enter continue  ·  model id: Enter discovers  ·  reasoning: no/yes/all/list  ·  level: off or an enabled level</Text>
+          <Text dimColor wrap="truncate-end">
+            {customModelTextHint(customModelSetup)}
+          </Text>
         )}
       </Box>
     );

@@ -1,4 +1,4 @@
-import type { CustomProviderProtocol } from "../profile-store.ts";
+import type { CustomProviderModel, CustomProviderProtocol, CustomThinkingCompat } from "../profile-store.ts";
 import type { LlmGatewayProtocol, ModelRef } from "../models.ts";
 import type { listProfiles } from "../profile-store.ts";
 
@@ -36,12 +36,28 @@ export type ProfileListState = {
   selectedIndex: number;
 };
 
+export type CustomModelSetupField =
+  | "provider"
+  | "baseUrl"
+  | "apiKey"
+  | "protocol"
+  | "modelId"
+  | "reasoning"
+  | "thinkingLevel"
+  | "capabilities"
+  | "thinkingFormat"
+  | "reasoningEffortSupport"
+  | "displayName"
+  | "targetModel";
+
 /** `/model` → Add custom model wizard state. */
 export type CustomModelSetupState = {
-  field: "provider" | "baseUrl" | "apiKey" | "protocol" | "modelId" | "reasoning" | "thinkingLevel" | "displayName";
+  field: CustomModelSetupField;
   provider: string;
   baseUrl: string;
   apiKey: string;
+  /** True when the local gateway needs no API key (apiKey stays empty). */
+  keyless?: boolean;
   protocol: CustomProviderProtocol;
   /** Optional model id. Empty means discover all models from the provider. */
   modelId: string;
@@ -49,10 +65,28 @@ export type CustomModelSetupState = {
   /** Effort levels the provider accepts when reasoning is enabled (ascending). */
   reasoningLevels: Array<"minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra">;
   thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  /** Optional explicit context window override for saved models. */
+  contextWindow?: number;
+  /** Optional explicit max output tokens override for saved models. */
+  maxTokens?: number;
+  /** Optional image-input override; undefined keeps discovered/existing modalities. */
+  imageInput?: boolean;
+  /** Explicit thinking format; undefined keeps the existing/default format. */
+  thinkingFormat?: NonNullable<CustomThinkingCompat["thinkingFormat"]>;
+  /** Whether the gateway accepts reasoning_effort ("auto" lets the SDK detect it). */
+  reasoningEffortSupport?: "auto" | "yes" | "no";
+  /** Bare model ids discovered from /models for the targetModel picker. */
+  discoveredModels?: string[];
+  /** Full model metadata from the first discovery pass, reused without re-fetching. */
+  discoveredModelDefs?: CustomProviderModel[];
+  /** Bare model id chosen on the targetModel step. */
+  targetModel?: string;
   /** Optional friendly name for the provider; empty keeps the provider id. */
   displayName: string;
   /** Highlighted row of the current choice field's picker (protocol, reasoning, thinking level). */
   choiceIndex: number;
+  /** Discovery/save is in flight; Enter is ignored until it settles. */
+  saving?: boolean;
   error?: string;
 };
 

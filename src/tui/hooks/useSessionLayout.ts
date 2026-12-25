@@ -17,7 +17,7 @@ import { getTodoPanelRows } from "../todo-format.ts";
 import { terminalStringWidth } from "../terminal-width.ts";
 import { estimatePromptInputRows } from "../components/PromptInput.tsx";
 import { MODE_REQUEST_CARD_ROWS, PERMISSION_CARD_ROWS, planApprovalCardRows } from "../terminal-overlay-lines.ts";
-import { customModelChoiceOptions } from "../features/model-profile/add-custom-model.ts";
+import { customModelChoiceOptions, customModelPromptPlaceholder } from "../features/model-profile/add-custom-model.ts";
 import { askUserCardRows } from "../ask-user-card-metrics.ts";
 
 /** No-op subscriber so a missing `inputStore` never re-subscribes. */
@@ -87,17 +87,12 @@ function resolvePromptPlaceholder(input: Pick<SessionLayoutInput,
   if (acMode === "model-setup") return "Enter API key (or leave blank to use an environment variable)";
   if (acMode === "profile-name") return "Enter a profile name (for example coding-fast)";
   if (acMode === "custom-model-setup") {
-    if (customModelSetup?.field === "provider") return "Enter a provider id (for example my-gateway)";
-    if (customModelSetup?.field === "baseUrl") return "Enter Base URL";
-    if (customModelSetup?.field === "apiKey") return "Enter API key";
-    if (customModelSetup?.field === "protocol") return "Default request/response format: ↑↓ Chat Completions, Responses, or Messages, Enter confirm";
-    if (customModelSetup?.field === "modelId") return "Enter model id (optional; Enter discovers models from /models)";
-    if (customModelSetup?.field === "reasoning") return "Reasoning? ↑↓ No/Yes, Enter confirm (or type no/yes/all/list)";
-    if (customModelSetup?.field === "displayName") return "Enter a custom model name (optional; Enter keeps the provider id)";
-    if (customModelSetup?.field === "thinkingLevel") {
-      const levels = customModelSetup?.reasoningLevels?.length ? customModelSetup.reasoningLevels : "minimal, low, medium, high";
-      return `Default thinking level: ↑↓ off or ${levels}, Enter confirm`;
+    if (customModelSetup?.saving) {
+      return customModelSetup.modelId.trim()
+        ? "Saving custom model…"
+        : "Discovering models and saving…";
     }
+    return customModelPromptPlaceholder(customModelSetup?.field);
   }
   if (acMode === "profile-list") return "↑↓ select profile, Enter activate";
   return "Message, /command, or @file reference";
@@ -117,9 +112,9 @@ function resolveRequestedPickerItems(input: Pick<SessionLayoutInput,
   }
   if (acMode === "profile-list") return Math.min(10, profileListState?.profiles.length ?? 0);
   // Wizard choice fields (protocol, reasoning, thinking level) show their
-  // full option list; text fields reserve the small default.
+  // picker window (up to 4 rows, matching pickerPageItems); text fields reserve none.
   if (acMode === "custom-model-setup") {
-    return customModelSetup ? customModelChoiceOptions(customModelSetup).length : 0;
+    return customModelSetup ? Math.min(4, customModelChoiceOptions(customModelSetup).length) : 0;
   }
   return acMode ? 4 : 0;
 }
@@ -208,7 +203,7 @@ export function useSessionLayout(input: SessionLayoutInput): SessionLayout {
       ...(headerRows !== undefined ? { headerRows } : {}),
       hasPendingImages: state.pendingImages.length > 0,
       todoRows,
-      extraRows: acMode === "model-picker" ? 4 : acMode === "model" || acMode === "file" ? 3 : 2,
+      extraRows: acMode === "model-picker" || acMode === "custom-model-setup" ? 4 : acMode === "model" || acMode === "file" ? 3 : 2,
       permissionRows,
       planApprovalRows,
       hasInputBorder,

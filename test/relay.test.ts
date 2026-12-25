@@ -191,7 +191,8 @@ describe("applyRelay", () => {
       protocol: "anthropic-messages",
     }));
     assert.equal(result.piModel?.api, "anthropic-messages");
-    assert.equal(result.piModel?.baseUrl, "https://api.sparkcode.top/v1");
+    assert.equal(result.baseUrl, "https://api.sparkcode.top");
+    assert.equal(result.piModel?.baseUrl, "https://api.sparkcode.top");
   });
 });
 

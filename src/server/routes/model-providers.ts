@@ -3,9 +3,10 @@
 import type { Express, Request, Response } from "express";
 import { discoverCustomProviderModels } from "../../custom-provider-discovery.ts";
 import {
-  deleteCustomProvider,
   loadProfileStore,
+  removeCustomProviderCascade,
   saveProfileStore,
+  syncExistingProfilesForCustomProvider,
   upsertCustomProvider,
   validateCustomProvider,
   type CustomProviderModel,
@@ -24,6 +25,7 @@ type ProviderPayload = {
   baseUrl?: unknown;
   protocol?: unknown;
   apiKey?: unknown;
+  keyless?: unknown;
   models?: unknown;
   compat?: unknown;
 };
@@ -35,6 +37,7 @@ function providerSummary(provider: string, profile: CustomProviderProfile): Reco
     baseUrl: profile.baseUrl,
     protocol: profile.protocol,
     keyConfigured: Boolean(profile.apiKey),
+    keyless: profile.keyless === true,
     models: profile.models,
     ...(profile.compat ? { compat: profile.compat } : {}),
   };
@@ -54,15 +57,26 @@ function payloadToProfile(
   const protocol = body.protocol === "openai-completions" || body.protocol === "openai-responses" || body.protocol === "anthropic-messages"
     ? body.protocol
     : existing?.protocol;
-  const apiKey = typeof body.apiKey === "string" && body.apiKey.trim()
-    ? body.apiKey
-    : existing?.apiKey;
+  const hasBodyKey = typeof body.apiKey === "string" && Boolean(body.apiKey.trim());
+  let keyless: boolean;
+  let apiKey: string | undefined;
+  if (body.keyless === true) {
+    keyless = true;
+    apiKey = "";
+  } else if (body.keyless === false || hasBodyKey) {
+    keyless = false;
+    apiKey = hasBodyKey ? (body.apiKey as string) : existing?.apiKey;
+  } else {
+    keyless = existing?.keyless === true;
+    apiKey = existing?.apiKey;
+  }
   const models = body.models === undefined ? existing?.models : bodyModelList(body.models);
   return validateCustomProvider(provider, {
     ...(typeof body.displayName === "string" ? { displayName: body.displayName } : existing?.displayName ? { displayName: existing.displayName } : {}),
     baseUrl,
     protocol,
     apiKey,
+    keyless,
     models,
     compat: body.compat === undefined ? existing?.compat : body.compat,
   });
@@ -85,14 +99,18 @@ export function registerModelProviderRoutes(
       ? body.protocol
       : "openai-completions";
     const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
-    const apiKey = typeof body.apiKey === "string" && body.apiKey.trim()
-      ? body.apiKey.trim()
-      : provider ? context.getProviders()[provider]?.apiKey ?? "" : "";
+    const existingKeyless = provider ? context.getProviders()[provider]?.keyless === true : false;
+    const keyless = body.keyless === true || (body.keyless === undefined && existingKeyless);
+    const apiKey = keyless
+      ? ""
+      : typeof body.apiKey === "string" && body.apiKey.trim()
+        ? body.apiKey.trim()
+        : provider ? context.getProviders()[provider]?.apiKey ?? "" : "";
     if (!baseUrl) {
       response.status(400).json({ error: "baseUrl is required" });
       return;
     }
-    if (!apiKey) {
+    if (!keyless && !apiKey) {
       response.status(400).json({ error: "apiKey is required for model discovery" });
       return;
     }
@@ -107,14 +125,16 @@ export function registerModelProviderRoutes(
     const body = (request.body ?? {}) as ProviderPayload;
     const requestedProvider = providerFromPath ?? (typeof body.provider === "string" ? body.provider : "");
     const provider = requestedProvider.trim().toLowerCase();
-    const existing = context.getProviders()[provider];
     try {
-      const profile = payloadToProfile(provider, body, existing);
       const store = await loadProfileStore(context.storePath);
-      const updated = upsertCustomProvider(store, provider, profile);
+      const existing = store.customProviders?.[provider] ?? context.getProviders()[provider];
+      const profile = payloadToProfile(provider, body, existing);
+      let updated = upsertCustomProvider(store, provider, profile);
+      const savedProvider = updated.customProviders?.[provider] ?? profile;
+      updated = syncExistingProfilesForCustomProvider(updated, provider, savedProvider);
       await saveProfileStore(updated, context.storePath);
       context.onProvidersChanged(updated.customProviders ?? {});
-      response.status(providerFromPath ? 200 : 201).json(providerSummary(provider, profile));
+      response.status(providerFromPath ? 200 : 201).json(providerSummary(provider, savedProvider));
     } catch (error) {
       response.status(400).json({ error: error instanceof Error ? error.message : String(error) });
     }
@@ -127,7 +147,7 @@ export function registerModelProviderRoutes(
     const provider = request.params.provider.trim().toLowerCase();
     try {
       const store = await loadProfileStore(context.storePath);
-      const updated = deleteCustomProvider(store, provider);
+      const updated = removeCustomProviderCascade(store, provider);
       await saveProfileStore(updated, context.storePath);
       context.onProvidersChanged(updated.customProviders ?? {});
       response.status(204).end();

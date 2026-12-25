@@ -1,9 +1,16 @@
-import { ADD_CUSTOM_MODEL_ROW } from "../model-picker.ts";
+import {
+  ADD_CUSTOM_MODEL_ROW,
+  PROVIDER_DELETE_CONFIRM_MS,
+  customProviderForConfiguredProfile,
+  customProviderProfilesCountSync,
+  providerDeleteConfirmNotice,
+} from "../model-picker.ts";
 import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import { type CommandDef } from "../components/FileAutocomplete.tsx";
 import { ARGUMENT_COMMANDS, PATH_COMMANDS } from "../slash-commands.ts";
 import { listCandidates } from "../file-completion.ts";
 import { modelChoices } from "../model-command.ts";
+import type { TuiAction } from "../state.ts";
 import { type AcMode, type FileAcTrigger } from "../input-utils.ts";
 import type { ModelRef } from "../../models.ts";
 import type { PersistedSessionMeta } from "../../session-store.ts";
@@ -23,6 +30,12 @@ import {
   sessionListCommand,
   type AutocompleteNavKey,
 } from "../autocomplete.ts";
+
+type PendingProviderDelete = {
+  provider: string;
+  profileName: string;
+  timer: ReturnType<typeof setTimeout>;
+};
 
 /** Module-level no-op subscriber so a missing store never re-subscribes. */
 const STABLE_NO_SUBSCRIBE: (listener: () => void) => () => void = () => () => {};
@@ -50,6 +63,19 @@ export type UseAutocompleteOptions = {
    * the user sees the list unchanged).
    */
   onModelPickerDeleteConfigured?: (name: string) => Promise<boolean>;
+  /**
+   * Delete an entire custom provider and all of its generated profiles after
+   * the user confirms with a second Ctrl+D within 5s. When omitted, deletion
+   * falls back to `onModelPickerDeleteConfigured(fallbackProfileName)`.
+   */
+  onModelPickerDeleteCustomProvider?: (provider: string, fallbackProfileName: string) => Promise<boolean>;
+  /**
+   * Receives the `ADD_NOTICE` action emitted for the first Ctrl+D confirmation
+   * prompt. Falls back to an optional `dispatch` prop when omitted.
+   */
+  dispatchNotice?: (action: Extract<TuiAction, { type: "ADD_NOTICE" }>) => void;
+  /** Reducer dispatch used for confirmation notices when `dispatchNotice` is not given. */
+  dispatch?: (action: TuiAction) => void;
 };
 
 export function useAutocomplete({
@@ -61,6 +87,9 @@ export function useAutocomplete({
   listSessions,
   onResumeSession,
   onModelPickerDeleteConfigured,
+  onModelPickerDeleteCustomProvider,
+  dispatchNotice,
+  dispatch,
 }: UseAutocompleteOptions) {
   const [acMode, setAcMode] = useState<AcMode>(null);
   const [acIndex, setAcIndex] = useState(0);
@@ -90,6 +119,38 @@ export function useAutocomplete({
   const explicitModelPickerOpenRef = useRef(false);
   const dismissedInputRef = useRef<string | null>(null);
   const dismissedTriggerRef = useRef<string | null>(null);
+  const pendingProviderDeleteRef = useRef<PendingProviderDelete | null>(null);
+
+  const clearPendingProviderDelete = useCallback(() => {
+    const pending = pendingProviderDeleteRef.current;
+    if (!pending) return;
+    pendingProviderDeleteRef.current = null;
+    clearTimeout(pending.timer);
+  }, []);
+
+  useEffect(() => clearPendingProviderDelete, [clearPendingProviderDelete]);
+
+  // Invalidate an armed confirmation when the highlighted row or section moves.
+  useEffect(() => {
+    const pending = pendingProviderDeleteRef.current;
+    if (!pending) return;
+    const highlighted = configuredModelCandidates[acIndex];
+    if (
+      acMode !== "model-picker"
+      || modelPickerSection !== "configured"
+      || highlighted?.name !== pending.profileName
+    ) {
+      clearPendingProviderDelete();
+    }
+  }, [acMode, modelPickerSection, acIndex, configuredModelCandidates, clearPendingProviderDelete]);
+
+  const emitNotice = useCallback(
+    (action: Extract<TuiAction, { type: "ADD_NOTICE" }>) => {
+      if (dispatchNotice) dispatchNotice(action);
+      else dispatch?.(action);
+    },
+    [dispatchNotice, dispatch],
+  );
 
   // ── stable trigger snapshot (decouples the hook from per-keystroke re-render) ──
   // When `inputStore` is supplied, the owning (1900-line) session view renders
@@ -120,6 +181,7 @@ export function useAutocomplete({
   );
 
   const clearAc = useCallback(() => {
+    clearPendingProviderDelete();
     acRequestRef.current += 1;
     setAcMode(null);
     setCmdCandidates([]);
@@ -145,7 +207,7 @@ export function useAutocomplete({
     setPendingProfileSetup(null);
     setProfileListState(null);
     sessionListRequestRef.current = null;
-  }, []);
+  }, [clearPendingProviderDelete]);
 
   useEffect(() => {
     if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
@@ -222,6 +284,7 @@ export function useAutocomplete({
       const nextSection = modelPickerSectionPinnedRef.current
         ? modelPickerSection
         : "catalog";
+      if (nextSection !== "configured") clearPendingProviderDelete();
       setModelPickerSection(nextSection);
       const activeCandidateCount = nextSection === "configured"
         ? configuredModels.length
@@ -230,6 +293,7 @@ export function useAutocomplete({
       return;
     }
 
+    clearPendingProviderDelete();
     if (resolution.kind === "sticky") return;
     // Typing a fresh prompt while the rewind picker is open means the user is
     // abandoning it: clear the overlay so the typed text keeps working instead
@@ -306,7 +370,7 @@ export function useAutocomplete({
       acRequestRef.current += 1;
       if (acDebounceRef.current) clearTimeout(acDebounceRef.current);
     };
-  }, [effectiveInput, cwd, clearAc, acMode, listSessions, modelPickerSection]);
+  }, [effectiveInput, cwd, clearAc, acMode, listSessions, modelPickerSection, clearPendingProviderDelete]);
 
   const acceptCommand = useCallback(
     (idx: number) => {
@@ -381,6 +445,7 @@ export function useAutocomplete({
 
   const openModelPicker = useCallback(
     (query = "", models?: ModelRef[], section?: ModelPickerSection) => {
+      clearPendingProviderDelete();
       const choices = modelChoices(query, models);
       setModelQuery(query);
       modelQueryRef.current = query;
@@ -413,7 +478,7 @@ export function useAutocomplete({
         setAcIndex(0);
       });
     },
-    [setInput],
+    [setInput, clearPendingProviderDelete],
   );
 
   /**
@@ -435,10 +500,54 @@ export function useAutocomplete({
   /** Delete the highlighted configured profile (Ctrl+D) and refresh in place. */
   const deleteConfiguredModel = useCallback(async (): Promise<void> => {
     const profile = configuredModelCandidates[acIndex];
-    if (!profile || !onModelPickerDeleteConfigured) return;
-    const succeeded = await onModelPickerDeleteConfigured(profile.name);
-    if (succeeded) await refreshConfiguredModels();
-  }, [configuredModelCandidates, acIndex, onModelPickerDeleteConfigured, refreshConfiguredModels]);
+    if (!profile) return;
+    const provider = customProviderForConfiguredProfile(profile);
+    if (!provider) {
+      clearPendingProviderDelete();
+      if (!onModelPickerDeleteConfigured) return;
+      const succeeded = await onModelPickerDeleteConfigured(profile.name).catch(() => false);
+      if (succeeded) await refreshConfiguredModels();
+      return;
+    }
+
+    const pending = pendingProviderDeleteRef.current;
+    if (
+      pending
+      && pending.provider === provider
+      && pending.profileName === profile.name
+    ) {
+      clearPendingProviderDelete();
+      let succeeded: boolean;
+      if (onModelPickerDeleteCustomProvider) {
+        succeeded = await onModelPickerDeleteCustomProvider(provider, pending.profileName).catch(() => false);
+      } else if (onModelPickerDeleteConfigured) {
+        succeeded = await onModelPickerDeleteConfigured(pending.profileName).catch(() => false);
+      } else {
+        return;
+      }
+      if (succeeded) await refreshConfiguredModels();
+      return;
+    }
+
+    clearPendingProviderDelete();
+    const count = customProviderProfilesCountSync(provider, configuredModelsRef.current);
+    const timer = setTimeout(() => {
+      if (pendingProviderDeleteRef.current?.timer === timer) {
+        pendingProviderDeleteRef.current = null;
+      }
+    }, PROVIDER_DELETE_CONFIRM_MS);
+    pendingProviderDeleteRef.current = { provider, profileName: profile.name, timer };
+    const notice = providerDeleteConfirmNotice(provider, count);
+    emitNotice({ type: "ADD_NOTICE", title: notice.title, text: notice.text });
+  }, [
+    configuredModelCandidates,
+    acIndex,
+    onModelPickerDeleteConfigured,
+    onModelPickerDeleteCustomProvider,
+    refreshConfiguredModels,
+    clearPendingProviderDelete,
+    emitNotice,
+  ]);
 
   const handleAutocompleteKey = useCallback(
     (key: AutocompleteNavKey): boolean => {
@@ -465,6 +574,7 @@ export function useAutocomplete({
         case "ignore":
           return true;
         case "move":
+          if (acMode === "model-picker") clearPendingProviderDelete();
           if (acMode === "profile-list") {
             setProfileListState((state) =>
               state ? { ...state, selectedIndex: action.index } : state,
@@ -483,6 +593,7 @@ export function useAutocomplete({
           acceptModel(acIndex);
           return true;
         case "toggle-model-section":
+          clearPendingProviderDelete();
           modelPickerSectionPinnedRef.current = true;
           setModelPickerSection(action.section);
           setAcIndex(0);
@@ -530,6 +641,7 @@ export function useAutocomplete({
       setInput,
       onResumeSession,
       deleteConfiguredModel,
+      clearPendingProviderDelete,
     ],
   );
 

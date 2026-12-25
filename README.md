@@ -681,37 +681,60 @@ owner-only permissions; API keys are never returned by the Web API.
 Use the service's API base URL, without `/chat/completions`, `/responses`, or
 `/messages`. OpenAI protocols preserve the configured prefix (include `/v1`
 when the service requires it). Anthropic accepts a base with or without a
-trailing `/v1`.
+trailing `/v1`. For a local gateway that needs no API key (such as Ollama or
+LM Studio), send `keyless: true` on the Web API or type `none` at the TUI
+API-key step: model discovery and chat requests then omit `Authorization`
+and `x-api-key` headers entirely. Provider updates sync linked profiles in a
+single atomic write, and `DELETE /api/model-providers/:provider` removes both
+the provider and its linked profiles.
 
 In the Ink TUI, choose **Add custom model** at the top of the **All models**
-section of `/model` and enter the provider id, base URL, API key, protocol
-(`Enter` for OpenAI Chat Completions, or type `responses` / `anthropic`),
+section of `/model` (or press `Ctrl+A` there) and enter the provider id
+(lowercase letters, numbers, and `-`), base URL, API key (or `none` for a
+keyless local gateway), protocol (`Enter` for OpenAI Chat Completions, or type
+`responses` / `anthropic`),
 an optional model id (`Enter` discovers models from `/models`),
 the reasoning levels (a `yes`/`all` default or a custom list such as
 `low,high,xhigh`), its default thinking level, and an optional **display name**
-(`Enter` keeps the provider id). The TUI calls
-`/models` automatically when no model id is entered. A supplied model id skips
-discovery, which supports gateways that do not expose `/models`. The selected
-model or every discovered model is saved under that provider with the enabled
-thinking-level range, and the picker reopens with the new entries selectable.
+(`Enter` keeps the provider id). Before display name, a **Capabilities** step
+can set context window, max output tokens, and image input (`Enter` keeps
+defaults; examples: `262144,32768` or `262144,32768,image`). When OpenAI Chat
+Completions reasoning is enabled, the wizard also asks for **Thinking format**
+(default or one of the supported formats below) and **Reasoning effort
+support** (`auto`, `yes` to send `reasoning_effort`, or `no` for thinking
+on/off only). The TUI calls `/models` automatically when no model id is entered.
+A supplied model id skips discovery, which supports gateways that do not
+expose `/models`. When discovery finds multiple models, a target-model step
+lets you pick which model to activate (by number, id, or picker; `all` selects
+every discovered model); profiles are saved for the chosen model(s) with a
+`providerName` link back to the provider, and the picker reopens on **Configured
+models**.
+Invalid provider ids and base URLs are rejected in their own steps, `Esc`
+cancels an in-flight discovery and returns to the picker, and repeating a
+provider id merges models only when its base URL, protocol, and API key match.
+In **Configured models**, pressing `Ctrl+D` on an ordinary profile deletes just
+that profile; pressing `Ctrl+D` on a profile linked to a custom provider asks
+for confirmation and a second `Ctrl+D` within 5 seconds deletes the whole
+custom provider together with all of its linked profiles and its saved key.
 The configured model then shows in the model picker as the qualified
 `provider/model` reference; when a display name was entered, the status bar and
 header use that friendly name. After a reasoning model is saved,
 the success notice points to **/effort** or `Ctrl+R` to switch the active
 thinking level (off plus the enabled levels).
 
-For a custom reasoning model, check **Enable thinking** and choose the
-**Default thinking level**. Common settings are filled in automatically;
-DeepSeek URLs and model IDs use DeepSeek's thinking format. Change the current
-level in the conversation's **Effort** menu.
+For a custom reasoning model, answer **Yes** to the wizard's reasoning prompt
+and choose its **Default thinking level**. Common settings are filled in
+automatically; use the **Thinking format** step for gateways that expect
+DeepSeek, OpenRouter, Qwen, or Z.AI style thinking parameters. Change the
+current level in the conversation's **Effort** menu.
 
-**Advanced thinking settings** is optional. It preserves existing custom
-mappings and lets unusual endpoints restrict their accepted levels or rename
-an API value (for example, `max` → `ultra`). Chat Completions providers can
-override the **Thinking format** or disable **Send reasoning effort** for
-endpoints that accept only an on/off switch. Provider-wide overrides live under
-**Advanced API settings**. The request preview uses the same serializer as
-live Chat Completions requests.
+Profiles linked to a custom provider (`"providerName": "<provider>"` in
+`profiles.<name>`) read their `baseUrl`, `protocol`, `apiKey`, and `keyless`
+from `customProviders` dynamically, so editing a provider from the Web API
+updates all linked profiles on their next activation. Fine-grained model
+compatibility fields remain editable in `models.json` and can preserve custom
+mappings, restrict accepted levels, or rename an API value (for example,
+`max` → `ultra`).
 
 The corresponding fields inside a `customProviders` entry are:
 

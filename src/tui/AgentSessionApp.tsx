@@ -89,7 +89,7 @@ import { useMcpFailureNotice, useMcpStatus } from "./features/mcp-status/index.t
 import { useCopyResolvedText } from "./features/clipboard/index.ts";
 import { useTodoRunConfirmation } from "./features/todo-run-confirm/index.ts";
 import { useBgTaskBadge } from "./features/bg-task-badge/index.ts";
-import { useAddCustomModel, useModelPickerDeleteConfigured } from "./features/model-profile/index.ts";
+import { useAddCustomModel } from "./features/model-profile/index.ts"; import { useModelPickerDeletion } from "./features/model-profile/delete-custom-provider.ts";
 import { isAddCustomModelRow } from "./model-picker.ts";
 import { useDiagnosticsNoticeSink } from "./features/diagnostics/index.ts";
 import { useKeyboardHandler } from "./hooks/useKeyboardHandler.ts";
@@ -521,9 +521,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     });
   }, [layoutFallback, active, dispatch]);
 
-  const handleModelPickerDeleteConfigured = useModelPickerDeleteConfigured({
-    llmRef, historyRef, setLlm, dispatch, persistSession: persistSessionSnapshot,
-  });
+  const handleModelPickerDelete = useModelPickerDeletion({ llmRef, historyRef, setLlm, dispatch, persistSession: persistSessionSnapshot });
 
   const {
     acMode,
@@ -560,7 +558,8 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     resetInputCursorToEnd,
     listSessions,
     onResumeSession: resumeSelectedSession,
-    onModelPickerDeleteConfigured: handleModelPickerDeleteConfigured,
+    onModelPickerDeleteConfigured: handleModelPickerDelete.onModelPickerDeleteConfigured,
+    onModelPickerDeleteCustomProvider: handleModelPickerDelete.onModelPickerDeleteCustomProvider, dispatchNotice: dispatch,
   });
   // Read live acMode inside callbacks whose dependency arrays omit acMode (notably
   // handleSubmit). Prevents stale `null` values that skip picker-scoped behavior.
@@ -684,10 +683,9 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
   });
   const {
     customModelSetup,
-    startAddCustomModel,
+    startAddCustomModel, cancelAddCustomModel,
     submitCustomModel,
     moveCustomModelChoice,
-    cancelAddCustomModel,
   } = useAddCustomModel({
     setAcMode,
     setInput,
@@ -785,6 +783,7 @@ export function AgentSessionAppInner({ cwd, projectCwd, systemPromptContext = {}
     clearScreen: requestClearScreen,
     acMode, state, feedHeight, handleAutocompleteKey, historyRef,
     customModelSetup, onMoveCustomModelChoice: moveCustomModelChoice,
+    startAddCustomModel, cancelAddCustomModel,
     modelSetup, onMoveModelProtocol: moveModelProtocol,
     suppressInputEchoRef, pendingPermissionRef,
     bgPanelOpen, onCloseBgPanel: () => setBgPanelOpen(false),

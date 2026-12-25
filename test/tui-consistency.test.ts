@@ -368,7 +368,7 @@ describe("shared TUI presentation", () => {
     assert.equal(promptPlaceholder({ acMode: "profile-list" }), "↑↓ select profile, Enter activate");
     assert.equal(
       promptPlaceholder({ acMode: "custom-model-setup", modelSetupField: "displayName" }),
-      "Enter a custom model name (optional; Enter keeps the provider id)",
+      "Enter a provider display name (optional; Enter keeps the provider id)",
     );
     // Busy outranks every overlay, matching Ink's cascade.
     assert.equal(promptPlaceholder({ busy: true, acMode: "model-picker" }), "Working; Enter queues · Ctrl+Enter or /now steers");

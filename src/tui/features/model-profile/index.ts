@@ -1,8 +1,9 @@
-import { useCallback, useState, type Dispatch } from "react";
+import { useCallback, useRef, useState, type Dispatch } from "react";
 import { loadLlmConfigFromEnv, type LlmConfig } from "../../../llm/index.ts";
 import type { TuiAction } from "../../state.ts";
 import { adaptHistoryForModel } from "../../../message-adapter.ts";
 import {
+  isValidCustomProviderId,
   loadProfileStore,
   loadProfileStoreSync,
   normalizeUrl,
@@ -14,13 +15,21 @@ import type { AgentMessage } from "../../../types.ts";
 import type { CustomModelSetupState } from "../../types.ts";
 import {
   INITIAL_CUSTOM_MODEL_SETUP,
+  afterCapabilitiesField,
   customModelChoiceOptions,
   defaultChoiceIndex,
+  isKeylessApiKeyInput,
   parseCustomProviderProtocol,
+  parseCustomModelCapabilities,
   defaultLevelFor,
   parseReasoningLevels,
+  parseReasoningEffortSupport,
+  parseTargetModelChoice,
   parseThinkingLevel,
+  parseThinkingFormat,
+  discoverCustomProviderModelDefs,
   saveDiscoveredCustomProvider,
+  validateCustomProviderBaseUrl,
 } from "./add-custom-model.ts";
 
 function sameProfile(left: ModelProfile, right: ModelProfile): boolean {
@@ -171,63 +180,148 @@ export function useAddCustomModel(state: AddCustomModelState): {
   cancelAddCustomModel: () => void;
 } {
   const [customModelSetup, setCustomModelSetup] = useState<CustomModelSetupState | undefined>();
+  const setupRef = useRef<CustomModelSetupState | undefined>(undefined);
+  const saveRunRef = useRef(0);
+  const saveInFlightRef = useRef(false);
+  const saveAbortRef = useRef<AbortController | null>(null);
   const { setAcMode, setInput, dispatch, onSaved, onCancelled } = state;
 
+  const applySetup = useCallback((next: CustomModelSetupState | undefined) => {
+    setupRef.current = next;
+    setCustomModelSetup(next);
+  }, []);
+
+  const resetSave = useCallback(() => {
+    saveAbortRef.current?.abort();
+    saveAbortRef.current = null;
+    saveRunRef.current += 1;
+    saveInFlightRef.current = false;
+  }, []);
+
   const startAddCustomModel = useCallback(() => {
-    setCustomModelSetup({ ...INITIAL_CUSTOM_MODEL_SETUP });
+    resetSave();
+    applySetup({ ...INITIAL_CUSTOM_MODEL_SETUP });
     setInput("");
     setAcMode("custom-model-setup");
-  }, [setAcMode, setInput]);
+  }, [applySetup, resetSave, setAcMode, setInput]);
 
   const cancelAddCustomModel = useCallback(() => {
-    setCustomModelSetup(undefined);
+    resetSave();
+    applySetup(undefined);
     setInput("");
     setAcMode(null);
     onCancelled?.();
-  }, [onCancelled, setAcMode, setInput]);
+  }, [applySetup, onCancelled, resetSave, setAcMode, setInput]);
 
   const moveCustomModelChoice = useCallback((delta: number) => {
-    setCustomModelSetup((current) => {
-      if (!current) return current;
-      const options = customModelChoiceOptions(current);
-      if (options.length === 0) return current;
-      const index = Math.min(Math.max((current.choiceIndex ?? 0) + delta, 0), options.length - 1);
-      if (index === current.choiceIndex) return current;
-      return { ...current, choiceIndex: index };
-    });
-  }, []);
+    const current = setupRef.current;
+    if (!current) return;
+    const options = customModelChoiceOptions(current);
+    if (options.length === 0) return;
+    const index = Math.min(Math.max((current.choiceIndex ?? 0) + delta, 0), options.length - 1);
+    if (index === current.choiceIndex) return;
+    applySetup({ ...current, choiceIndex: index });
+  }, [applySetup]);
 
   const submitCustomModel = useCallback(async (value: string): Promise<boolean> => {
-    const setup = customModelSetup;
+    const setup = setupRef.current ?? customModelSetup;
     if (!setup) return false;
+    if (saveInFlightRef.current) return true;
     const trimmed = value.trim();
     // Moving to the next field highlights the row matching its current value.
     const enterField = (next: CustomModelSetupState): CustomModelSetupState => ({
       ...next,
       choiceIndex: defaultChoiceIndex(next),
+      error: undefined,
     });
 
-    const complete = async (next: CustomModelSetupState): Promise<void> => {
+    const runWithSaving = async (
+      next: CustomModelSetupState,
+      run: (signal: AbortSignal, isCancelled: () => boolean) => Promise<void>,
+    ): Promise<void> => {
+      saveInFlightRef.current = true;
+      const runId = ++saveRunRef.current;
+      const controller = new AbortController();
+      saveAbortRef.current = controller;
+      const isCancelled = () => controller.signal.aborted || runId !== saveRunRef.current;
+      applySetup({ ...next, saving: true, error: undefined });
+      setInput("");
       try {
-        const result = await saveDiscoveredCustomProvider(next);
-        // Also save a profile named after the display name the user entered so
-        // the model appears under "Configured models" with that name.
-        const firstModel = result.models[0];
-        let profileName = result.displayName;
-        if (firstModel) {
+        await run(controller.signal, isCancelled);
+      } catch (error) {
+        if (isCancelled()) return;
+        applySetup({
+          ...next,
+          saving: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        setInput(next.field === "displayName" ? next.displayName : "");
+        setAcMode("custom-model-setup");
+      } finally {
+        if (runId === saveRunRef.current) {
+          saveInFlightRef.current = false;
+          saveAbortRef.current = null;
+        }
+      }
+    };
+
+    const complete = async (next: CustomModelSetupState, selectedModelIds?: string[]): Promise<void> => {
+      await runWithSaving(next, async (signal, isCancelled) => {
+        const isAutoDiscovery = !next.modelId.trim();
+        // First pass of auto-discovery: discover model definitions in memory
+        // only, then let the user pick a target when /models returned more
+        // than one model. Nothing touches disk until the final atomic save.
+        if (isAutoDiscovery && selectedModelIds === undefined && !next.discoveredModelDefs) {
+          const discoveredResult = await discoverCustomProviderModelDefs(next, signal);
+          if (isCancelled()) return;
+          if (discoveredResult.models.length > 1) {
+            const targetState: CustomModelSetupState = {
+              ...next,
+              saving: false,
+              error: undefined,
+              discoveredModels: discoveredResult.models,
+              discoveredModelDefs: discoveredResult.modelDefs,
+              targetModel: discoveredResult.models[0],
+              field: "targetModel",
+              choiceIndex: 0,
+            };
+            applySetup(targetState);
+            setInput("");
+            setAcMode("custom-model-setup");
+            return;
+          }
+          next = {
+            ...next,
+            discoveredModels: discoveredResult.models,
+            discoveredModelDefs: discoveredResult.modelDefs,
+          };
+        }
+
+        const result = await saveDiscoveredCustomProvider(next, {
+          signal,
+          ...(selectedModelIds !== undefined ? { selectedModelIds } : {}),
+          persistProfiles: true,
+        });
+        if (isCancelled()) return;
+        let profileName = result.profileNames?.[0];
+        if (!profileName) {
+          const firstModel = result.models[0];
+          if (!firstModel) throw new Error("No model profile was saved.");
           const candidateProfile: ModelProfile = {
             model: firstModel,
-            baseUrl: next.baseUrl.trim().replace(/\/$/, ""),
-            apiKey: next.apiKey.trim(),
-            ...(next.protocol ? { protocol: next.protocol } : {}),
+            baseUrl: next.baseUrl,
+            apiKey: next.keyless ? "" : next.apiKey.trim(),
+            protocol: next.protocol,
+            providerName: result.provider,
+            ...(next.keyless ? { keyless: true } : {}),
             thinkingLevel: next.thinkingLevel,
           };
-          profileName = await resolveAutoProfileName(
-            result.displayName,
-            candidateProfile,
-          );
+          profileName = await resolveAutoProfileName(result.displayName, candidateProfile);
+          if (isCancelled()) return;
           await saveProfile(profileName, candidateProfile, false);
+          if (isCancelled()) return;
         }
+        const shownModels = result.selectedModels ?? result.models;
         const hint = next.reasoning
           ? `\nThinking level: /effort or Ctrl+R (off, ${result.levels.join(", ")}).`
           : "";
@@ -235,46 +329,90 @@ export function useAddCustomModel(state: AddCustomModelState): {
         dispatch({
           type: "ADD_NOTICE",
           title: "Custom model provider saved",
-          text: `${result.displayName}: ${result.models.length} model(s) ${source}.\n${result.models.join("\n")}${hint}\nConfigured profile: ${profileName}`,
+          text: `${result.displayName}: ${shownModels.length} model(s) ${source}.\n${shownModels.join("\n")}${hint}\nConfigured profile: ${profileName}`,
         });
-        setCustomModelSetup(undefined);
+        applySetup(undefined);
+        setInput("");
         setAcMode(null);
         await onSaved?.(profileName);
-      } catch (error) {
-        setCustomModelSetup({ ...next, error: error instanceof Error ? error.message : String(error) });
-        setAcMode("custom-model-setup");
-      }
+      });
     };
 
     if (setup.field === "provider") {
       if (!trimmed) return true;
-      setCustomModelSetup(enterField({ ...setup, provider: trimmed, baseUrl: "", field: "baseUrl" }));
+      const provider = trimmed.toLowerCase();
+      if (!isValidCustomProviderId(provider)) {
+        applySetup({
+          ...setup,
+          error: "Provider id must start with a letter and contain only lowercase letters, numbers, or '-'.",
+        });
+        setInput("");
+        return true;
+      }
+      applySetup(enterField({
+        ...setup,
+        provider,
+        baseUrl: "",
+        field: "baseUrl",
+      }));
       setInput("");
       return true;
     }
     if (setup.field === "baseUrl") {
-      if (!trimmed) {
-        setCustomModelSetup({ ...setup, error: "Base URL is required." });
+      const validated = validateCustomProviderBaseUrl(trimmed);
+      if (!validated.ok) {
+        applySetup({ ...setup, error: validated.error });
         setInput("");
         return true;
       }
-      setCustomModelSetup(enterField({ ...setup, baseUrl: trimmed.replace(/\/$/, ""), apiKey: "", field: "apiKey" }));
+      applySetup(enterField({
+        ...setup,
+        baseUrl: validated.baseUrl,
+        apiKey: "",
+        keyless: false,
+        field: "apiKey",
+      }));
       setInput("");
       return true;
     }
     if (setup.field === "apiKey") {
-      setCustomModelSetup(enterField({ ...setup, apiKey: trimmed, protocol: "openai-completions", field: "protocol" }));
+      if (!trimmed) {
+        applySetup({
+          ...setup,
+          error: "API key is required (or type 'none' for a local gateway without authentication).",
+        });
+        setInput("");
+        return true;
+      }
+      if (isKeylessApiKeyInput(trimmed)) {
+        applySetup(enterField({
+          ...setup,
+          apiKey: "",
+          keyless: true,
+          protocol: "openai-completions",
+          field: "protocol",
+        }));
+        setInput("");
+        return true;
+      }
+      applySetup(enterField({
+        ...setup,
+        apiKey: trimmed,
+        keyless: false,
+        protocol: "openai-completions",
+        field: "protocol",
+      }));
       setInput("");
       return true;
     }
     if (setup.field === "protocol") {
       const protocol = parseCustomProviderProtocol(trimmed);
       if (!protocol) {
-        setCustomModelSetup({ ...setup, error: "Choose Chat Completions, Responses, or Messages." });
+        applySetup({ ...setup, error: "Choose Chat Completions, Responses, or Messages." });
         setInput("");
         return true;
       }
-      setCustomModelSetup(enterField({ ...setup, protocol, modelId: "", field: "modelId" }));
+      applySetup(enterField({ ...setup, protocol, modelId: "", field: "modelId" }));
       setInput("");
       return true;
     }
@@ -282,18 +420,18 @@ export function useAddCustomModel(state: AddCustomModelState): {
       // A blank model id keeps the discovery path; a non-empty value lets
       // gateways without /models expose a manually configured model.
       if (trimmed && /\s/.test(trimmed)) {
-        setCustomModelSetup({ ...setup, error: "Model id must not contain whitespace." });
+        applySetup({ ...setup, error: "Model id must not contain whitespace." });
         setInput("");
         return true;
       }
-      setCustomModelSetup(enterField({ ...setup, modelId: trimmed, field: "reasoning", error: undefined }));
+      applySetup(enterField({ ...setup, modelId: trimmed, field: "reasoning", error: undefined, discoveredModels: undefined }));
       setInput("");
       return true;
     }
     if (setup.field === "reasoning") {
       const choice = parseReasoningLevels(trimmed);
       if (choice === null) {
-        setCustomModelSetup({
+        applySetup({
           ...setup,
           error: "Reasoning? no (no thinking levels), yes (minimal, low, medium, high), all, or a custom list (e.g. low,high,xhigh).",
         });
@@ -309,31 +447,88 @@ export function useAddCustomModel(state: AddCustomModelState): {
             field: "thinkingLevel" as const,
             error: undefined,
           }
-        : { ...setup, reasoning: false, reasoningLevels: [], thinkingLevel: "off" as const, field: "displayName" as const, error: undefined };
-      setCustomModelSetup(enterField(next));
+        : { ...setup, reasoning: false, reasoningLevels: [], thinkingLevel: "off" as const, field: "capabilities" as const, error: undefined };
+      applySetup(enterField(next));
       setInput("");
-      // The reasoning answer is consumed here either way: off routes to the
-      // display-name step, on routes to the thinking-level step. A fallthrough
-      // would re-parse this input as a thinking level, so always stop.
+      // Reasoning off skips the thinking-level picker straight to capabilities;
+      // reasoning on collects the default level first.
+      return true;
+    }
+    if (setup.field === "capabilities") {
+      const parsed = parseCustomModelCapabilities(trimmed);
+      if (!parsed.ok) {
+        applySetup({ ...setup, error: parsed.error });
+        setInput("");
+        return true;
+      }
+      const next: CustomModelSetupState = {
+        ...setup,
+        contextWindow: parsed.value.contextWindow,
+        maxTokens: parsed.value.maxTokens,
+        imageInput: parsed.value.imageInput,
+        field: afterCapabilitiesField(setup),
+        error: undefined,
+      };
+      applySetup(enterField(next));
+      setInput("");
+      return true;
+    }
+    if (setup.field === "thinkingFormat") {
+      const thinkingFormat = parseThinkingFormat(trimmed);
+      if (thinkingFormat === null) {
+        applySetup({
+          ...setup,
+          error: "Choose default or one of: openai, deepseek, openrouter, qwen, qwen-chat-template, zai, together, string-thinking, ant-ling.",
+        });
+        setInput("");
+        return true;
+      }
+      const next: CustomModelSetupState = {
+        ...setup,
+        thinkingFormat,
+        field: "reasoningEffortSupport",
+        error: undefined,
+      };
+      applySetup(enterField(next));
+      setInput("");
+      return true;
+    }
+    if (setup.field === "reasoningEffortSupport") {
+      const reasoningEffortSupport = parseReasoningEffortSupport(trimmed);
+      if (!reasoningEffortSupport) {
+        applySetup({ ...setup, error: "Choose auto (Auto-detect), yes (send reasoning_effort), or no (thinking on/off only)." });
+        setInput("");
+        return true;
+      }
+      applySetup(enterField({ ...setup, reasoningEffortSupport, field: "displayName", error: undefined }));
+      setInput("");
+      return true;
+    }
+    if (setup.field === "targetModel") {
+      const parsed = parseTargetModelChoice(setup, trimmed);
+      if ("error" in parsed) {
+        applySetup({ ...setup, error: parsed.error });
+        setInput("");
+        return true;
+      }
+      await complete({ ...setup, targetModel: parsed.selectedModelIds[0] }, parsed.selectedModelIds);
       return true;
     }
     if (setup.field === "displayName") {
       const next = { ...setup, displayName: trimmed };
-      setCustomModelSetup(next);
-      setInput("");
       await complete(next);
       return true;
     }
     const thinkingLevel = parseThinkingLevel(trimmed, setup.reasoningLevels);
     if (!thinkingLevel) {
-      setCustomModelSetup({ ...setup, error: `Choose off or one of: ${setup.reasoningLevels.join(", ")}.` });
+      applySetup({ ...setup, error: `Choose off or one of: ${setup.reasoningLevels.join(", ")}.` });
       setInput("");
       return true;
     }
-    setCustomModelSetup(enterField({ ...setup, thinkingLevel, field: "displayName" as const }));
+    applySetup(enterField({ ...setup, thinkingLevel, field: "capabilities" as const }));
     setInput("");
     return true;
-  }, [customModelSetup, dispatch, onSaved, setAcMode, setInput]);
+  }, [applySetup, customModelSetup, dispatch, onSaved, setAcMode, setInput]);
 
   return {
     customModelSetup,

@@ -4,7 +4,7 @@ import type { LlmConfig, ModelSwitchOverrides } from "../llm/index.ts";
 import type { ModelRef } from "../models.ts";
 import type { ModelSetupState } from "./types.ts";
 import { modelProtocolChoiceIndex } from "./model-protocol-choices.ts";
-import { activateProfile, saveProfile, listProfiles, loadProfileStore, removeProfile } from "../profile-store.ts";
+import { activateProfile, saveProfile, listProfiles, loadProfileStore, loadProfileStoreSync, removeProfile } from "../profile-store.ts";
 import type { CustomProviderProtocol } from "../profile-store.ts";
 import { switchLlmModel, loadLlmConfigFromEnv } from "../llm/index.ts";
 import { adaptHistoryForModel } from "../message-adapter.ts";
@@ -158,7 +158,8 @@ export async function commitModelSetup(
 
   try {
     const typedApiKey = apiKey.trim();
-    if (setup.requireExplicitApiKey && !typedApiKey) {
+    const keyless = setup.model.keyless === true;
+    if (setup.requireExplicitApiKey && !typedApiKey && !keyless) {
       setModelSetup({
         ...setup,
         apiKey: "",
@@ -172,9 +173,10 @@ export async function commitModelSetup(
     const effectiveApiKey = typedApiKey || setup.apiKey.trim();
     const switched = switchLlmModel(llm, setup.model, {
       baseUrl: setup.baseUrl,
-      apiKey: effectiveApiKey,
+      apiKey: keyless ? "" : effectiveApiKey,
+      ...(keyless ? { keyless: true } : {}),
       ...(setup.protocol ? { protocol: setup.protocol } : {}),
-      ...(setup.requireExplicitApiKey ? { disallowApiKeyFallback: true } : {}),
+      ...(setup.requireExplicitApiKey && !keyless ? { disallowApiKeyFallback: true } : {}),
     });
     // When the setup flow ends with an Effort-slider pick, bake the chosen
     // reasoning level into the freshly switched config (and the saved profile).
@@ -207,10 +209,16 @@ export async function commitModelSetup(
     const defaultName = savedModelProfileName(setup.model);
     try {
       const savedProtocol = savedProtocolForModelSetup(setup, newLlmConfig);
+      const persistedStore = loadProfileStoreSync();
+      const providerName = setup.model.provider && persistedStore?.customProviders?.[setup.model.provider]
+        ? setup.model.provider
+        : undefined;
       await saveProfile(defaultName, {
         model: `${setup.model.provider}/${setup.model.id}`,
         baseUrl: newLlmConfig.baseUrl,
         apiKey: newLlmConfig.apiKey,
+        ...(providerName ? { providerName } : {}),
+        ...(keyless || newLlmConfig.keyless ? { keyless: true } : {}),
         ...(savedProtocol ? { protocol: savedProtocol } : {}),
         thinkingLevel: newLlmConfig.thinkingLevel,
         ...(newLlmConfig.timeoutMs !== undefined ? { timeoutMs: newLlmConfig.timeoutMs } : {}),
@@ -258,7 +266,7 @@ export async function activateSavedModelProfile(
   dispatch({
     type: "ADD_NOTICE",
     title: "Model",
-    text: `Activated saved profile "${profileName}" (${newLlm.baseUrl}); using its saved API key.`,
+    text: `Activated saved profile "${profileName}" (${newLlm.baseUrl}); ${newLlm.keyless ? "no API key required." : "using its saved API key."}`,
   });
   if (historyRef.current.length > 1) {
     historyRef.current = adaptHistoryForModel(historyRef.current, {

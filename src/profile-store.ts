@@ -49,6 +49,10 @@ export type ModelProfile = {
   firstResponseTimeoutMs?: number;
   /** Optional per-model stream-idle timeout (ms). */
   streamIdleTimeoutMs?: number;
+  /** Links this profile to a persisted custom provider for shared endpoint/key sync. */
+  providerName?: string;
+  /** True when the endpoint requires no API key (e.g. local Ollama or LM Studio). */
+  keyless?: boolean;
 };
 
 export type CustomProviderProtocol = "openai-completions" | "openai-responses" | "anthropic-messages";
@@ -75,6 +79,8 @@ export type CustomProviderProfile = {
   baseUrl: string;
   protocol: CustomProviderProtocol;
   apiKey: string;
+  /** When true, requests omit auth headers and apiKey is stored as "". */
+  keyless?: boolean;
   compat?: CustomThinkingCompat;
   models: CustomProviderModel[];
 };
@@ -133,6 +139,12 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
   if (typeof p.apiKey !== "string") {
     throw new ProfileStoreValidationError(`Profile "${name}".apiKey must be a string`);
   }
+  if (p.providerName !== undefined && (typeof p.providerName !== "string" || !p.providerName.trim())) {
+    throw new ProfileStoreValidationError(`Profile "${name}".providerName must be a non-empty string`);
+  }
+  if (p.keyless !== undefined && typeof p.keyless !== "boolean") {
+    throw new ProfileStoreValidationError(`Profile "${name}".keyless must be a boolean`);
+  }
   const validProtocols = new Set(["openai-completions", "openai-responses", "anthropic-messages"]);
   if (p.protocol !== undefined && !validProtocols.has(p.protocol as string)) {
     throw new ProfileStoreValidationError(
@@ -170,6 +182,8 @@ function validateProfile(name: string, raw: unknown): ModelProfile {
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(firstResponseTimeoutMs !== undefined ? { firstResponseTimeoutMs } : {}),
     ...(streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs } : {}),
+    ...(typeof p.providerName === "string" ? { providerName: p.providerName.trim().toLowerCase() } : {}),
+    ...(p.keyless === true ? { keyless: true } : {}),
   };
 }
 
@@ -281,7 +295,10 @@ export function validateCustomProvider(
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
     throw new ProfileStoreValidationError(`Custom provider "${provider}".baseUrl must use http or https`);
   }
-  if (typeof value.apiKey !== "string" || !value.apiKey.trim()) {
+  if (value.keyless !== undefined && typeof value.keyless !== "boolean") {
+    throw new ProfileStoreValidationError(`Custom provider "${provider}".keyless must be a boolean`);
+  }
+  if (value.keyless !== true && (typeof value.apiKey !== "string" || !value.apiKey.trim())) {
     throw new ProfileStoreValidationError(`Custom provider "${provider}".apiKey must be a non-empty string`);
   }
   if (value.protocol !== "openai-completions" && value.protocol !== "openai-responses" && value.protocol !== "anthropic-messages") {
@@ -309,7 +326,8 @@ export function validateCustomProvider(
     baseUrl: normalizeUrl(parsedUrl.toString()),
     protocol: value.protocol,
     ...(value.compat !== undefined ? { compat: validateThinkingCompat(value.compat, value.protocol) } : {}),
-    apiKey: value.apiKey,
+    apiKey: value.keyless === true ? "" : (value.apiKey as string),
+    ...(value.keyless === true ? { keyless: true } : {}),
     models,
   };
 }
@@ -458,7 +476,7 @@ export function clearProfileStoreSyncCache(): void {
 // ─── Save (Atomic) ────────────────────────────────────────────────────────────
 
 /**
- * Atomically write the store: write to a temp file, chmod 0600, then rename.
+ * Atomically write the store: write to a 0600 temp file, then rename.
  * Creates the directory if it does not exist.
  */
 export async function saveProfileStore(
@@ -466,7 +484,7 @@ export async function saveProfileStore(
   storePath = resolveProfileStorePath()
 ): Promise<void> {
   const dir = path.dirname(storePath);
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
 
   const content = JSON.stringify(store, null, 2) + "\n";
   // The rename below changes the file identity; drop the cached read so the
@@ -475,7 +493,7 @@ export async function saveProfileStore(
   clearProfileStoreSyncCache();
   const tmpPath = `${storePath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmpPath, content, { encoding: "utf8" });
+    await writeFile(tmpPath, content, { encoding: "utf8", mode: 0o600 });
     await chmod(tmpPath, 0o600);
     await rename(tmpPath, storePath);
   } catch (err) {
@@ -494,7 +512,33 @@ export async function saveProfileStore(
  */
 export function getActiveProfile(store: ModelProfileStore): ModelProfile | null {
   if (!store.activeProfile) return null;
-  return store.profiles[store.activeProfile] ?? null;
+  return getEffectiveProfile(store, store.activeProfile) ?? null;
+}
+
+/**
+ * Resolve a profile against its linked custom provider so provider-level
+ * endpoint, key, protocol, and keyless edits apply to existing profiles.
+ */
+export function getEffectiveProfile(
+  store: ModelProfileStore,
+  profileName: string,
+): ModelProfile | undefined {
+  const profile = store.profiles[profileName];
+  if (!profile) return undefined;
+  if (!profile.providerName) return profile;
+  const provider = store.customProviders?.[profile.providerName]
+    ?? Object.entries(store.customProviders ?? {}).find(
+      ([key]) => key.toLowerCase() === profile.providerName!.toLowerCase(),
+    )?.[1];
+  if (!provider) return undefined;
+  const { keyless: _profileKeyless, ...rest } = profile;
+  return {
+    ...rest,
+    baseUrl: provider.baseUrl,
+    apiKey: provider.keyless ? "" : provider.apiKey,
+    protocol: provider.protocol,
+    ...(provider.keyless ? { keyless: true } : {}),
+  };
 }
 
 /**
@@ -552,13 +596,18 @@ export function deleteProfile(store: ModelProfileStore, name: string): ModelProf
  */
 export function listProfiles(
   store: ModelProfileStore
-): Array<{ name: string; active: boolean; model: string; baseUrl: string }> {
-  return Object.entries(store.profiles).map(([name, profile]) => ({
-    name,
-    active: name === store.activeProfile,
-    model: profile.model,
-    baseUrl: profile.baseUrl,
-  }));
+): Array<{ name: string; active: boolean; model: string; baseUrl: string; providerName?: string; keyless?: boolean }> {
+  return Object.entries(store.profiles).flatMap(([name, profile]) => {
+    const effective = getEffectiveProfile(store, name) ?? profile;
+    return [{
+      name,
+      active: name === store.activeProfile,
+      model: profile.model,
+      baseUrl: effective.baseUrl,
+      ...(profile.providerName ? { providerName: profile.providerName } : {}),
+      ...(effective.keyless ? { keyless: true } : {}),
+    }];
+  });
 }
 
 export function upsertCustomProvider(
@@ -586,6 +635,132 @@ export function deleteCustomProvider(store: ModelProfileStore, provider: string)
   return {
     ...store,
     ...(Object.keys(remaining).length > 0 ? { customProviders: remaining } : { customProviders: undefined }),
+  };
+}
+
+function profileOwnedByProvider(profile: ModelProfile, provider: string): boolean {
+  return profile.providerName?.toLowerCase() === provider.toLowerCase();
+}
+
+function buildProviderProfileDraft(
+  provider: string,
+  profile: CustomProviderProfile,
+  draft: { model: string; thinkingLevel?: ModelThinkingLevel },
+): ModelProfile {
+  return {
+    model: draft.model,
+    baseUrl: profile.baseUrl,
+    apiKey: profile.keyless ? "" : profile.apiKey,
+    protocol: profile.protocol,
+    providerName: provider,
+    ...(profile.keyless ? { keyless: true } : {}),
+    ...(draft.thinkingLevel !== undefined ? { thinkingLevel: draft.thinkingLevel } : {}),
+  };
+}
+
+/**
+ * Upsert a custom provider and its derived profiles in memory in one pass.
+ * Draft names already owned by another provider or standalone profile are
+ * disambiguated with a numeric suffix instead of silently overwriting them.
+ */
+export function upsertCustomProviderWithProfiles(
+  store: ModelProfileStore,
+  provider: string,
+  profile: CustomProviderProfile,
+  profileDrafts: Array<{ name: string; model: string; thinkingLevel?: ModelThinkingLevel }> = [],
+  preferredActiveProfileName?: string,
+): ModelProfileStore {
+  let next = upsertCustomProvider(store, provider, profile);
+  const normalizedProvider = provider.trim().toLowerCase();
+  const storedProvider = next.customProviders![normalizedProvider]!;
+  let firstDraftName: string | undefined;
+
+  for (const draft of profileDrafts) {
+    const baseName = draft.name.trim() || `${normalizedProvider}-${draft.model.split("/").pop() ?? "model"}`;
+    let candidate = baseName;
+    let suffix = 2;
+    while (next.profiles[candidate] && !profileOwnedByProvider(next.profiles[candidate], normalizedProvider)) {
+      candidate = `${baseName} ${suffix++}`;
+    }
+    const profileValue = buildProviderProfileDraft(normalizedProvider, storedProvider, draft);
+    next = upsertProfile(next, candidate, profileValue, false);
+    if (!firstDraftName) firstDraftName = candidate;
+  }
+
+  const preferred = preferredActiveProfileName
+    ?? (firstDraftName ? firstDraftName : undefined);
+  if (preferred && next.profiles[preferred]) {
+    next = { ...next, activeProfile: preferred };
+  }
+  return next;
+}
+
+/** Keep linked profiles pointing at the provider's current connection settings. */
+export function syncExistingProfilesForCustomProvider(
+  store: ModelProfileStore,
+  provider: string,
+  next: CustomProviderProfile,
+): ModelProfileStore {
+  const normalizedProvider = provider.trim().toLowerCase();
+  const validated = validateCustomProvider(normalizedProvider, next);
+  const profiles: Record<string, ModelProfile> = {};
+  for (const [name, profile] of Object.entries(store.profiles)) {
+    if (!profileOwnedByProvider(profile, normalizedProvider)) {
+      profiles[name] = profile;
+      continue;
+    }
+    const { keyless: _keyless, ...rest } = profile;
+    profiles[name] = {
+      ...rest,
+      baseUrl: validated.baseUrl,
+      apiKey: validated.keyless ? "" : validated.apiKey,
+      protocol: validated.protocol,
+      ...(validated.keyless ? { keyless: true } : {}),
+    };
+  }
+  return { ...store, profiles };
+}
+
+/**
+ * Remove a custom provider together with every profile linked to it.
+ * Clears dangling activeProfile and subagentRoles references.
+ */
+export function removeCustomProviderCascade(
+  store: ModelProfileStore,
+  provider: string,
+): ModelProfileStore {
+  const normalizedProvider = provider.trim().toLowerCase();
+  const existingKey = Object.keys(store.customProviders ?? {}).find(
+    (key) => key.toLowerCase() === normalizedProvider,
+  );
+  if (!existingKey) {
+    throw new Error(`Custom provider "${normalizedProvider}" does not exist`);
+  }
+  const { [existingKey]: _removed, ...remainingProviders } = store.customProviders ?? {};
+  const removedProfileNames = new Set(
+    Object.entries(store.profiles)
+      .filter(([, profile]) => profileOwnedByProvider(profile, normalizedProvider))
+      .map(([name]) => name),
+  );
+  const remainingProfiles: Record<string, ModelProfile> = {};
+  for (const [name, profile] of Object.entries(store.profiles)) {
+    if (!removedProfileNames.has(name)) remainingProfiles[name] = profile;
+  }
+  const activeStillExists = store.activeProfile !== null && store.activeProfile in remainingProfiles;
+  const nextActive = activeStillExists
+    ? store.activeProfile
+    : Object.keys(remainingProfiles)[0] ?? null;
+  const remainingRoles = Object.fromEntries(
+    Object.entries(store.subagentRoles ?? {}).filter(
+      ([, profileName]) => !removedProfileNames.has(profileName) && profileName in remainingProfiles,
+    ),
+  );
+  return {
+    ...store,
+    activeProfile: nextActive,
+    profiles: remainingProfiles,
+    ...(Object.keys(remainingProviders).length > 0 ? { customProviders: remainingProviders } : { customProviders: undefined }),
+    ...(Object.keys(remainingRoles).length > 0 ? { subagentRoles: remainingRoles } : { subagentRoles: undefined }),
   };
 }
 
@@ -649,6 +824,34 @@ export async function removeCustomProvider(
   return updated;
 }
 
+/** Load, upsert a custom provider and its profiles, and persist once. */
+export async function saveCustomProviderWithProfiles(
+  provider: string,
+  profile: CustomProviderProfile,
+  profileDrafts: Array<{ name: string; model: string; thinkingLevel?: ModelThinkingLevel }> = [],
+  options: { activate?: boolean } = {},
+  storePath = resolveProfileStorePath(),
+): Promise<ModelProfileStore> {
+  const store = await loadProfileStore(storePath);
+  let updated = upsertCustomProviderWithProfiles(store, provider, profile, profileDrafts);
+  if (options.activate === false || profileDrafts.length === 0) {
+    updated = { ...updated, activeProfile: store.activeProfile };
+  }
+  await saveProfileStore(updated, storePath);
+  return updated;
+}
+
+/** Load, remove a custom provider and its linked profiles, and persist once. */
+export async function removeCustomProviderAndProfiles(
+  provider: string,
+  storePath = resolveProfileStorePath(),
+): Promise<ModelProfileStore> {
+  const store = await loadProfileStore(storePath);
+  const updated = removeCustomProviderCascade(store, provider);
+  await saveProfileStore(updated, storePath);
+  return updated;
+}
+
 // ─── Subagent Role Bindings ───────────────────────────────────────────────────
 
 /**
@@ -682,7 +885,7 @@ export function resolveSubagentRoleLlmConfigs(
   const result: Record<string, ModelProfile> = {};
   if (!store.subagentRoles) return result;
   for (const [role, profileName] of Object.entries(store.subagentRoles)) {
-    const profile = store.profiles[profileName];
+    const profile = getEffectiveProfile(store, profileName);
     if (profile) result[role] = profile;
   }
   return result;

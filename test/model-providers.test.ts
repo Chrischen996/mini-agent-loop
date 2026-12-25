@@ -53,7 +53,7 @@ describe("custom model providers", () => {
       const providers = await request(app).get("/api/model-providers");
       assert.equal(providers.status, 200);
       assert.deepEqual((providers.body as { providers: Array<{ provider: string; keyConfigured: boolean }> }).providers, [
-          { provider: "team-gateway", displayName: "Team Gateway", baseUrl: "https://llm.example", protocol: "openai-completions", keyConfigured: true, models: [{ id: "team-chat", name: "Team Chat", contextWindow: 64000, maxTokens: 16384, input: ["text"], tools: true, reasoning: false }] },
+          { provider: "team-gateway", displayName: "Team Gateway", baseUrl: "https://llm.example", protocol: "openai-completions", keyConfigured: true, keyless: false, models: [{ id: "team-chat", name: "Team Chat", contextWindow: 64000, maxTokens: 16384, input: ["text"], tools: true, reasoning: false }] },
       ]);
       assert.doesNotMatch(providers.text, /team-secret/);
 

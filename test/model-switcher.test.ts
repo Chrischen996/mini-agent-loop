@@ -104,6 +104,39 @@ describe("model selection reuses saved profiles", () => {
     assert.deepEqual(calls, ["setup:forced"]);
   });
 
+  it("reuses a persisted custom provider key from the All models section", async () => {
+    await writeFile(path.join(storeDir, "models.json"), JSON.stringify({
+      version: 1,
+      activeProfile: null,
+      profiles: {},
+      customProviders: {
+        team: {
+          displayName: "Team Gateway",
+          baseUrl: "https://gateway.example/v1",
+          protocol: "openai-completions",
+          apiKey: "sk-team-secret",
+          models: [{ id: "model-b", name: "Model B" }],
+        },
+      },
+    }));
+    const calls: string[] = [];
+    let committed: Parameters<ModelSwitcherCallbacks["commitModelSetup"]>[0] | undefined;
+    const handlers = callbacks(calls);
+    handlers.commitModelSetup = async (setup) => {
+      committed = setup;
+      calls.push("commit-custom");
+    };
+
+    selectModel("team/model-b", {}, handlers, { forceSetup: true });
+
+    assert.deepEqual(calls, ["commit-custom"]);
+    assert.equal(committed?.model.provider, "team");
+    assert.equal(committed?.model.id, "model-b");
+    assert.equal(committed?.baseUrl, "https://gateway.example/v1");
+    assert.equal(committed?.apiKey, "sk-team-secret");
+    assert.equal(committed?.protocol, "openai-compatible");
+  });
+
   it("still opens the forced setup form when gateway overrides are supplied", async () => {
     const calls: string[] = [];
 
