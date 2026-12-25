@@ -1,0 +1,483 @@
+src/web-access/index.ts
+  s_7a26f6a5fb79f5::t_32b15761ea7159 589-590,592-593,604
+  s_7a26f6a5fb79f5::t_2826a4f6f0643d 543,548,550
+  s_7a26f6a5fb79f5::t_dadad9e85eb82c 8,13-14,206-225,227-232,242-265
+  s_7a26f6a5fb79f5::t_f8a0f69adcc95f 368,420
+  s_7a26f6a5fb79f5::t_c174ca0327db68 740,750-754,756-775,777-778
+  s_7a26f6a5fb79f5::t_065989b93f20df 266,559-571
+  s_7a26f6a5fb79f5::t_5b35714e1e7d56 267-268
+src/orchestration/types.ts
+  s_d64aa859dd6638::t_b9f273423a0946 19-20
+test/auto-subagent.test.ts
+  s_d64aa859dd6638::t_ef1f0d8c924a29 46,48-53,56-61
+src/tui/components/TasksPane.tsx
+  s_d64aa859dd6638::t_d210ddb613f8c3 137-138,146
+test/subagent-worktree.test.ts
+  s_d64aa859dd6638::t_d837631c041cbf 175-180,190-191
+test/server-run-lifecycle.test.ts
+  s_d64aa859dd6638::t_53d8db2e4432fa 23-25,46,57-58,63,73,98-99,103
+src/subagent/runtime-context.ts
+  s_d64aa859dd6638::t_647d0bb28e3c84 1-180,193-201
+  s_d64aa859dd6638::t_34cd884882bebd 181-192
+src/tui/subagent-lines.ts
+  s_d64aa859dd6638::t_77bd0445ee55a8 41
+  s_d64aa859dd6638::t_d210ddb613f8c3 168,273
+docs/harness-unhobbling-development.md
+  s_d64aa859dd6638::t_125f7a19894200 14-15,66-68,72,78-80,162-165
+  s_d64aa859dd6638::t_731fc0ba7a3cea 24-26,29-31,73-74,82-83
+test/tui-store-slices.test.ts
+  s_d64aa859dd6638::t_64c3515e7694c0 244-245
+docs/agy-fast-agent-efficiency-design.md
+  s_d64aa859dd6638::t_b416ad9bef4e95 3-5
+src/tui/state/turn-actions.ts
+  s_d64aa859dd6638::t_28f8f4cd4a635b 3-5
+src/orchestration/pipeline/orchestrator.ts
+  s_d64aa859dd6638::t_a39634e7822123 34,1246
+  s_d64aa859dd6638::t_5ad9077040b967 33,70,664-665,667,1242-1243,1245
+  s_d64aa859dd6638::t_d627dc8611aaba 80
+src/skills/types.ts
+  s_d64aa859dd6638::t_d86c89904afc14 20-26,29
+docs/project-analysis.md
+  s_d64aa859dd6638::t_7d099ff65a8c49 38
+src/tui/hooks/useCommandCascadeContext.ts
+  s_d64aa859dd6638::t_8463f2ecb959d7 88
+src/orchestration/search-orchestrator.ts
+  s_d64aa859dd6638::t_21f85cbf3be714 390-401,438-441,444,470,484-487,560-561,572-573
+  s_d64aa859dd6638::t_f1fb9536313e70 239-240,257,264-267,272-275,277,279,291
+  s_d64aa859dd6638::t_ea09e288f9922c 23-25,36-37,71,80,120,168,178
+src/server/run-policy.ts
+  s_d64aa859dd6638::t_4c594ecfe4d00e 88
+test/web-access.test.ts
+  s_7a26f6a5fb79f5::t_d0b14121a9fc85 2-4,11-17,20-21,24,26-27,83-98,137-193
+  s_99367e7def064c::t_2ea6f0791be5f6 194
+test/web-run-policy-api.test.ts
+  s_d64aa859dd6638::t_dd9135a5e52f0e 59,101
+test/orchestration-server.test.ts
+  s_d64aa859dd6638::t_cfbe0db7cfe82e 161,186-190,203-204,242
+  s_d64aa859dd6638::t_abf0d99b35fef8 222
+docs/architecture.md
+  s_d64aa859dd6638::t_1c6b6ce41f5746 48-49
+  s_d64aa859dd6638::t_731fc0ba7a3cea 50-54,62-65,95
+AGENTS.md
+  s_d64aa859dd6638::t_731fc0ba7a3cea 37
+docs/web-run-policy.md
+  s_d64aa859dd6638::t_1c6b6ce41f5746 34-44,113-116
+  s_d64aa859dd6638::t_731fc0ba7a3cea 5-7,69-70,76-77,109,120-125
+.env.example
+  s_d64aa859dd6638::t_c3d74a5acf60fa 14-17
+  s_d64aa859dd6638::t_e23ff0f73eb7be 10
+  s_d64aa859dd6638::t_e0d16be4a259f6 11-12
+  s_d64aa859dd6638::t_a05a97a34a6af6 13
+README.zh-CN.md
+  s_d64aa859dd6638::t_e23ff0f73eb7be 15,137,250,266,272,276
+  s_d64aa859dd6638::t_b416ad9bef4e95 217-218,254
+  s_d64aa859dd6638::t_d2ad29d59428ab 214-216,260,262,264,268,284,287,841-842,844
+  s_d64aa859dd6638::t_e0d16be4a259f6 258,270,282,738
+  s_d64aa859dd6638::t_c7975325fc19fa 280
+src/server/serialization.ts
+  s_d64aa859dd6638::t_4c594ecfe4d00e 103,110,183-185
+docs/web-ui-development.md
+  s_d64aa859dd6638::t_1c6b6ce41f5746 29
+test/tui-run-policy.test.ts
+  s_d64aa859dd6638::t_dbbadc8c043809 115
+  s_d64aa859dd6638::t_668791abc45f30 4
+  s_d64aa859dd6638::t_64c3515e7694c0 24,26,52,54,62,67,87,140-142,145-149,151-153
+src/subagent/types.ts
+  s_d64aa859dd6638::t_2d8ba63977f9fd 43-44,216-217,231,277,371
+  s_d64aa859dd6638::t_ad68c4a56b5746 5-7,25,33,38,149,151,154,169-176,181,183,187,196,259-264,380-382
+  s_d64aa859dd6638::t_d8a83e204c7c47 165-168
+  s_d64aa859dd6638::t_d627dc8611aaba 146-148
+test/subagent-auto.test.ts
+  s_d64aa859dd6638::t_5d7a0020203f17 18,25-26,28,53,63-75,88,97,118,133,188-194,205-206,210,214,223-227,283,287-288,299,301-304
+  s_d64aa859dd6638::t_d063ac002282d3 84,102,110-114
+  s_d64aa859dd6638::t_23ac9b3d72255b 115
+src/tui/requirement-continue.ts
+  s_d64aa859dd6638::t_8463f2ecb959d7 33,146,148,150,171,173,175
+test/loop.test.ts
+  s_d64aa859dd6638::t_152bdff306e52f 1546-1606
+  s_d64aa859dd6638::t_a40020c2e8711f 14-15,30,101-102,108-109,115-120,123-126,1319-1545
+  s_d64aa859dd6638::t_16d0b0d3a0adeb 477,482-499,502,507,1695
+  s_d64aa859dd6638::t_925deb42aa0e64 1607-1608
+test/subagent.test.ts
+  s_d64aa859dd6638::t_c074e39d74670f 466-467,470-471
+  s_d64aa859dd6638::t_b25fc0fc253339 658,679-683,686,705,710,712,720,724,728-732,778,840,850-851,875,899,917,926,932,937-941,946-949,967,990,1003,1114,1132-1135
+  s_d64aa859dd6638::t_b7007fec1cd789 361,363-364,367-368,371-373,375-377,379-381,405,408-409,412-416,419-420,423-426,429-433,435-443,445-446,449-451,454-460,463-465,468-469,473,477-485,490-493,495,498,500-506,508-511,514-522,526-531,534-549,552,554-561,563-574,578-581,584-585,588-629
+  s_d64aa859dd6638::t_c6e3904097b38b 1156,1164,1185,1193,1198,1213-1217,1222,1225,1240-1244,1249-1251,1253,1256,1258-1259,1265,1269-1277,1302-1306,1428,1431,1456-1457,1482,1487,1492,1500-1502,1534
+  s_d64aa859dd6638::t_bdfee0201644a3 1011-1093,1918,1920-1921
+  s_d64aa859dd6638::t_3eff02172c7164 100,109-114,116-117,123-125,127-128,133,140-155,185,200,220,246-249,275,297,312,335,355
+  s_d64aa859dd6638::t_730ede9438b3a9 3-4,8,11,115,121-122,158-159,165-171,382-385,388-392,395-402,736-755
+  s_d64aa859dd6638::t_e8ff4fb81673f8 2227,2229-2262,2610,2644,2843-2847,2861-2873
+  s_d64aa859dd6638::t_e4b5dcaed570d5 472,721
+  s_d64aa859dd6638::t_8d1e10f24a0da4 1616-1620,1655,1674,1702,1739-1742,1777-1780,1804-1807,1826,1845,1877,1912-1915,1948-1949,1973,1985-1988,2004,2025-2029,2053,2078,2100-2104,2123,2153,2190-2193
+  s_d64aa859dd6638::t_731fc0ba7a3cea 2228
+  s_d64aa859dd6638::t_ae794ffb921776 756,2263-2373
+  s_d64aa859dd6638::t_602c91aed66eb4 1320-1407
+src/tui/tui-core/command-runners.ts
+  s_d64aa859dd6638::t_87e6e58def8022 256,258
+  s_d64aa859dd6638::t_20f76299e52e05 212,257
+src/todos/execute.ts
+  s_d64aa859dd6638::t_87e6e58def8022 18-19,51
+test/subagent-tasks.test.ts
+  s_d64aa859dd6638::t_d837631c041cbf 27-29,57-61,64-66,88-89,94,96-97,104-108,112-115,646-650,653-657,698-703,712-713
+  s_d64aa859dd6638::t_dd277ac419f996 123-180,277-280,285,294-312,720-760,762-773
+  s_d64aa859dd6638::t_883a41ad751da6 761
+  s_d64aa859dd6638::t_e28b1e9920ac75 2,6-12,14
+  s_d64aa859dd6638::t_1681b25992169c 774-777,779-840
+  s_d64aa859dd6638::t_20fcc66a6d0902 181-271,313-405
+  s_d64aa859dd6638::t_349356d1048273 778
+src/subagent/task-registry.ts
+  s_d64aa859dd6638::t_f53ca6f687907c 13-19
+  s_d64aa859dd6638::t_cc0c1a92005727 21-22,355
+src/loop/coordinator.ts
+  s_d64aa859dd6638::t_e393fb78bd56f8 21,30-31,48,67,112,138
+src/orchestration/pipeline/splitter.ts
+  s_d64aa859dd6638::t_d627dc8611aaba 46
+  s_d64aa859dd6638::t_b85e2dce907a37 20,30,260-277
+test/web-run-policy.test.ts
+  s_d64aa859dd6638::t_dd9135a5e52f0e 34,38,46,65,72,83,89,107,115,118
+test/server-execution-lifecycle.test.ts
+  s_d64aa859dd6638::t_dd9135a5e52f0e 26,38,55,61,65
+src/tui/state/subagent-events.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 37-38
+src/tui/requirement-commands.ts
+  s_d64aa859dd6638::t_729887c4aec425 17-19
+  s_d64aa859dd6638::t_8463f2ecb959d7 20-21,54-66,78-97,101-103,219,431,433,616,618-621,625,775,777,779,784,786,788,790
+  s_d64aa859dd6638::t_87bcd56c8e3b35 67-77,98-100
+src/subagent/tool.ts
+  s_d64aa859dd6638::t_364e63c4d58a6f 29,49-55,57-64,66-67
+  s_d64aa859dd6638::t_04b1c711814fed 658
+  s_d64aa859dd6638::t_424fb366aa5b4c 279
+  s_d64aa859dd6638::t_5e5668d3fa6bcb 631,637,734-736,738
+  s_d64aa859dd6638::t_af18d5f6cb2b27 871,922
+  s_d64aa859dd6638::t_38f8cb3da2cc37 282-283
+  s_d64aa859dd6638::t_7f3fc8c60fc6c3 634,678,858-865
+  s_d64aa859dd6638::t_0f95320abc9b14 56,65,176-180,286,289-295,436,632-633,656-657,710-714,739,741-745,866,872-889,893,895,897,923,926,930-937
+  s_d64aa859dd6638::t_538e49256bd014 197-205,207,277-278,280-281,284-285,287-288,426
+  s_d64aa859dd6638::t_ee8e788691c421 362-363,369-372,407-409,422-425,449-452,461,508,592
+  s_d64aa859dd6638::t_593e214af31f43 157,169-175,182-196,206,208-214,223,232-233,235,276,298,300,303,306-309,314,320,326,334
+  s_d64aa859dd6638::t_2e3058d9539db4 13-14,75,120,122-123,130,136
+  s_d64aa859dd6638::t_970e19a977706b 867
+docs/build-agent-guide.md
+  s_d64aa859dd6638::t_731fc0ba7a3cea 48-52,74-77,104-121,149-152
+docs/harness-unhobbling-simulated-data.md
+  s_d64aa859dd6638::t_71ecebd7c87264 5
+  s_d64aa859dd6638::t_125f7a19894200 9-13,27-28,33-48,90-94
+src/tui/state/helpers.ts
+  s_d64aa859dd6638::t_dbbadc8c043809 672
+src/profile-store.ts
+  s_d64aa859dd6638::t_d627dc8611aaba 87-88,90-91
+  s_d64aa859dd6638::t_5b076eb43a579a 655-656
+src/tui/tui-core/store-slices.ts
+  s_d64aa859dd6638::t_28f8f4cd4a635b 143
+test/search-providers.test.ts
+  s_7a26f6a5fb79f5::t_6308eba1791864 3-8,10,82-141
+  s_99367e7def064c::t_ebfd30b2f402de 142
+test/tui-ink-app.test.ts
+  s_d64aa859dd6638::t_692e19715aff12 961
+src/tui/render-model.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 26
+test/orchestration.test.ts
+  s_d64aa859dd6638::t_cfbe0db7cfe82e 129-134,146-149,151-153,158-170,179-180,191
+src/tui/background-task-launch.ts
+  s_d64aa859dd6638::t_20f76299e52e05 30-41,53-59
+src/cli.ts
+  s_d64aa859dd6638::t_16f0a8b002df4d 66-67,548,550,579,811-814,835-838,934-936,1103-1104
+  s_d64aa859dd6638::t_34cd884882bebd 68,151,156,174,302-305,577
+src/session-store/types.ts
+  s_d64aa859dd6638::t_d86c89904afc14 27
+  s_d64aa859dd6638::t_dbbadc8c043809 22,28
+src/tui/slash-commands.ts
+  s_d64aa859dd6638::t_5b076eb43a579a 72
+scripts/simulate-specdev.ts
+  s_d64aa859dd6638::t_3107d07203a340 373-374,377
+  s_d64aa859dd6638::t_e23ff0f73eb7be 41,48-49,55-57,172-177,206-213,324-325,335,361-362,369,372,409-410,441-442,477-478,483,486,496,499
+  s_d64aa859dd6638::t_729887c4aec425 34,40,549-598,615
+  s_d64aa859dd6638::t_be65378b263825 30-33,35-36,375-376
+src/subagent/tool-helpers.ts
+  s_d64aa859dd6638::t_92ed2633f752df 125-130,211-212
+  s_d64aa859dd6638::t_130d5256011ac4 1-6,13-23,34-70,73-85,213-221,225-376
+  s_d64aa859dd6638::t_9a5bd85eef6bcc 7-12,86-124,131-150,152-163,167-210
+  s_d64aa859dd6638::t_a39634e7822123 24-33
+  s_d64aa859dd6638::t_564a8808644712 71-72,151,164-166,222-224
+docs/images/subagent-model-isolation.svg
+  s_d64aa859dd6638::t_b0c8f336e395e0 2-3,5-6,11-12,14,17-19,22-23,27-29,44-45,47-54,57-59,62
+test/sdk-entry.test.ts
+  s_d64aa859dd6638::t_dd9135a5e52f0e 12,33
+test/search-orchestrator.test.ts
+  s_d64aa859dd6638::t_4362b2741daaeb 22,25,85-86,89-92,97-101,103,113-114,120,127,132,135-137,140-160,165,174,182-183,194-195,202,207,215,248-249,291,305,331-332,348,369-370,393-394,398,400-443,468,470-471,499-503,514,548-552,559
+src/loop.ts
+  s_d64aa859dd6638::t_f00cbbb0a82035 303
+  s_d64aa859dd6638::t_152bdff306e52f 1616-1619,1630-1633
+  s_d64aa859dd6638::t_3e2977d7a05198 1445
+  s_d64aa859dd6638::t_0a81e584e83758 394,399,688
+  s_d64aa859dd6638::t_a40020c2e8711f 205-206,1590-1595,1635
+  s_d64aa859dd6638::t_752e36383f50e4 895-896,1224,1640
+  s_d64aa859dd6638::t_a6da79c1c8ff21 347-348
+  s_d64aa859dd6638::t_24f8556da8a728 950-954,982-988,1113,1123,1135,1195,1240-1244,1325,1439,1449,1609,1620-1626,1634
+  s_d64aa859dd6638::t_46dad4d657d93e 279-280
+  s_d64aa859dd6638::t_e8e23124c1e278 1292,1304,1307,1314-1315,1376
+  s_d64aa859dd6638::t_d627dc8611aaba 933-934,1231,1389
+test/server-turn-runner.test.ts
+  s_d64aa859dd6638::t_534730e99bfc80 125,280-281
+  s_d64aa859dd6638::t_dd9135a5e52f0e 4,6,20-21,29,51-52,56,63,66,70,77-79,82,87,90,92,95-99,104,106-108,113,117,186,195,208,220,241,248,262-279,282-284
+  s_d64aa859dd6638::t_a40020c2e8711f 121-122,131,133-142,146-183,285-286
+src/subagent/task-tools.ts
+  s_d64aa859dd6638::t_a8bc58cbcde273 53
+src/subagent/auto.ts
+  s_d64aa859dd6638::t_1419a651cd9455 28-29,106,118,210-211,216,218,220,225-226,247-248
+  s_d64aa859dd6638::t_729887c4aec425 33
+  s_d64aa859dd6638::t_328805eb80119c 1,3,38,260-261,263-264,267
+test/subagent-improvements.test.ts
+  s_d64aa859dd6638::t_ef1f0d8c924a29 24-26,34,37,41-42,81,84,87-92
+src/subagent/index.ts
+  s_d64aa859dd6638::t_bc84dee41461e2 13
+  s_d64aa859dd6638::t_39368b4cb4945c 30-33,35-36
+  s_d64aa859dd6638::t_34cd884882bebd 34
+src/tui/session/agent-execution.ts
+  s_d64aa859dd6638::t_8463f2ecb959d7 2,10,12-27,87-88,97-98,113,116
+  s_d64aa859dd6638::t_0314515e547fae 77-79
+  s_d64aa859dd6638::t_87bcd56c8e3b35 11,71-73,81-83,110,112
+  s_d64aa859dd6638::t_729887c4aec425 65-70,74-76,80
+test/tui-state.test.ts
+  s_d64aa859dd6638::t_dbbadc8c043809 907,946,948,953
+  s_d64aa859dd6638::t_64c3515e7694c0 476,481-487,494
+src/server.ts
+  s_d64aa859dd6638::t_4c594ecfe4d00e 123,274,449,743,955,957-963,1612,1797,1800,1923,1926
+test/requirement-commands.test.ts
+  s_d64aa859dd6638::t_2b094f95c13c3e 7,22-24,27,230-242,244-245,254-256,260-262,391,463,471,488-491
+  s_d64aa859dd6638::t_828a1741e26d19 59-62,64,75-78,80,369,380-381,387-390,392-397,400,403-404,406,409,470,472,861,901,1116,1187,1208-1209,1213-1217,1379,1388-1392,1444,1511
+  s_d64aa859dd6638::t_729887c4aec425 243,246-253,257-259
+test/tui-subagent-injection.test.ts
+  s_d64aa859dd6638::t_668791abc45f30 4,57-64,71-72,115-119,158-161
+  s_d64aa859dd6638::t_8582c2973ed8c1 162
+src/tui/session/turn-execution.ts
+  s_d64aa859dd6638::t_20f76299e52e05 4,9,288,290,297,452-453
+  s_d64aa859dd6638::t_28f8f4cd4a635b 526
+src/tui/state/loop-events.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 213,306-308,374,376,384
+src/server/turn-runner.ts
+  s_d64aa859dd6638::t_713d9206b056db 37,40,44-48,55-56,58-62,75-77,86-88,90,97-101,105-116,128-153,155-161,163-183,185,187-188,190,192-197,199-200
+README.md
+  s_d64aa859dd6638::t_647ef448bc56b4 462,470-477
+  s_d64aa859dd6638::t_367d844e51b98f 362-364
+  s_d64aa859dd6638::t_fc2d0297785a72 432
+  s_d64aa859dd6638::t_c7975325fc19fa 468
+  s_d64aa859dd6638::t_bec3133aa90b6e 279-281,394,396-398,400-408,426,481-482,485,1506-1507,1510-1511
+  s_d64aa859dd6638::t_22748a38a9474f 388-390,436,1420
+  s_7a26f6a5fb79f5::t_df37ef676a476f 1058-1101
+  s_d64aa859dd6638::t_4b38c1f5ff8dd3 386,416,1321
+  s_d64aa859dd6638::t_b416ad9bef4e95 282-283,372-377
+  s_d64aa859dd6638::t_c6fcf02dffabb1 429-431,433
+  s_d64aa859dd6638::t_1981d8a5fe3317 188
+test/stream-buffer.test.ts
+  s_d64aa859dd6638::t_64c3515e7694c0 62
+test/todos-runner.test.ts
+  s_d64aa859dd6638::t_87e6e58def8022 536-537
+src/skills/index.ts
+  s_d64aa859dd6638::t_d5319a84ecf960 8-14
+docs/subagent-next-gen-upgrade.md
+  s_d64aa859dd6638::t_b416ad9bef4e95 6-9
+  s_d64aa859dd6638::t_663fa491e8a3de 3
+docs/multi-agent-orchestration-design.md
+  s_d64aa859dd6638::t_b416ad9bef4e95 4-7
+src/tui/session/command-cascade.ts
+  s_d64aa859dd6638::t_8463f2ecb959d7 28,112
+test/cli-subagent-worker.test.ts
+  s_d64aa859dd6638::t_80d4e62ec1bebc 15-19,177-256
+src/tui/stream-buffer.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 50
+src/tui/transcript-search.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 80
+src/search-config/index.ts
+  s_7a26f6a5fb79f5::t_2995e9dfd24a15 9,14-17,24,26
+examples/build-agent.ts
+  s_d64aa859dd6638::t_e0d16be4a259f6 66,69-70
+  s_d64aa859dd6638::t_5d8b719dce957b 89,129
+  s_d64aa859dd6638::t_c3d74a5acf60fa 28,61
+test/run-policy-stall.test.ts
+  s_d64aa859dd6638::t_16d0b0d3a0adeb 81,87-88
+src/web-access/search-providers.ts
+  s_7a26f6a5fb79f5::t_efa985dbb53227 2,4-6,8-9,40,60-105,123
+  s_7a26f6a5fb79f5::t_b57d69123dc6a7 41-59
+  s_7a26f6a5fb79f5::t_e7f33366f96817 152,182,184,310,331-333,336,338,353,356-361,364-370,375-382,384,391
+src/loop/prompt.ts
+  s_d64aa859dd6638::t_a3cde6195216fb 147-148
+src/orchestration/workflow.ts
+  s_d64aa859dd6638::t_b9f273423a0946 32-37,53-54,64-66,76-78,100-102
+src/loop/skill-resolution.ts
+  s_d64aa859dd6638::t_d86c89904afc14 3,74,76-77,79-86
+src/subagent/batch-tool.ts
+  s_d64aa859dd6638::t_a49507251a7a37 238,258,303,305-306,518,520-521
+  s_d64aa859dd6638::t_48a38ce9dd571a 16-22,271-276,283-285,302,314,407-410,420,517
+  s_d64aa859dd6638::t_1bb87cd18884f7 23,278-282,286-291,419,529
+src/tui/state/types.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 105
+scripts/check-file-sizes.ts
+  s_d64aa859dd6638::t_93c34f11e52a86 50-53
+test/subagent-budget.test.ts
+  s_d64aa859dd6638::t_d837631c041cbf 63-64,69,84,86,472,498
+src/subagent/async-batch.ts
+  s_d64aa859dd6638::t_70025d08a61fe2 7,27,64,154,184,210,218,226,262,281,288,377
+  s_d64aa859dd6638::t_93e116838c8c29 8-13,77-86,88-94,103-114,229-232,234,240-241,245,287
+src/tui/agent-turn.ts
+  s_d64aa859dd6638::t_bc6d26c996cd38 27,29,31,41,53
+src/tui/subagent-tools-factory.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 5
+test/tui-terminal-render-model.test.ts
+  s_d64aa859dd6638::t_77bd0445ee55a8 651,723-724,734,766,777,790,813,822,835
+src/loop/stall-policy.ts
+  s_d64aa859dd6638::t_d86c89904afc14 7
+test/faux-model.ts
+  s_d64aa859dd6638::t_e23ff0f73eb7be 99
+src/tui/types.ts
+  s_d64aa859dd6638::t_5b076eb43a579a 106
+src/tui/transcript-lines.ts
+  s_d64aa859dd6638::t_d210ddb613f8c3 56
+src/subagent/tool-schemas.ts
+  s_d64aa859dd6638::t_c09c8fba118526 2,9-10,14-20,22-31,44,55,101,107,135-136
+  s_d64aa859dd6638::t_760658e9a5c12e 3-4,87,134,162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "32b08fd4db7ce385d0057af5ce3745b5c4030bc5",
+  "prompts": {},
+  "sessions": {
+    "s_7a26f6a5fb79f5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a1b0-7bad-7980-a2b5-bb377625cfff",
+        "model": "workbuddy-ai/deepseek-v4.1-flash-sg"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_99367e7def064c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29b72-2f58-7c53-9178-c93fe05fd0b9",
+        "model": "workbuddy-ai/deepseek-v4.1-flash-sg"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    },
+    "s_d64aa859dd6638": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5ea-0698-7ec0-8ff2-e3305fc546eb",
+        "model": "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_065989b93f20df": 4,
+    "t_0a81e584e83758": 6,
+    "t_130d5256011ac4": 6,
+    "t_1419a651cd9455": 6,
+    "t_152bdff306e52f": 1,
+    "t_16ce311460360e": 1,
+    "t_16d0b0d3a0adeb": 7,
+    "t_1981d8a5fe3317": 7,
+    "t_1bb87cd18884f7": 7,
+    "t_1c6b6ce41f5746": 7,
+    "t_20f76299e52e05": 1,
+    "t_21f85cbf3be714": 6,
+    "t_22748a38a9474f": 7,
+    "t_2826a4f6f0643d": 4,
+    "t_28f8f4cd4a635b": 11,
+    "t_2995e9dfd24a15": 4,
+    "t_2e3058d9539db4": 6,
+    "t_3028a915701ad6": 4,
+    "t_32b15761ea7159": 4,
+    "t_364e63c4d58a6f": 6,
+    "t_367d844e51b98f": 7,
+    "t_38f8cb3da2cc37": 7,
+    "t_3e2977d7a05198": 6,
+    "t_3eff02172c7164": 1,
+    "t_424fb366aa5b4c": 7,
+    "t_4362b2741daaeb": 1,
+    "t_4b38c1f5ff8dd3": 4,
+    "t_4c594ecfe4d00e": 1,
+    "t_534730e99bfc80": 1,
+    "t_538e49256bd014": 7,
+    "t_53d8db2e4432fa": 7,
+    "t_593e214af31f43": 6,
+    "t_5ad9077040b967": 6,
+    "t_5b076eb43a579a": 11,
+    "t_5d7a0020203f17": 1,
+    "t_5e5668d3fa6bcb": 6,
+    "t_6308eba1791864": 4,
+    "t_647ef448bc56b4": 7,
+    "t_64c3515e7694c0": 1,
+    "t_65c7cdb5bd0011": 6,
+    "t_663fa491e8a3de": 1,
+    "t_668791abc45f30": 1,
+    "t_692e19715aff12": 1,
+    "t_70025d08a61fe2": 7,
+    "t_713d9206b056db": 6,
+    "t_731fc0ba7a3cea": 1,
+    "t_752e36383f50e4": 6,
+    "t_77bd0445ee55a8": 1,
+    "t_7d099ff65a8c49": 7,
+    "t_7e36cf9b44e09d": 6,
+    "t_828a1741e26d19": 1,
+    "t_8463f2ecb959d7": 1,
+    "t_87e6e58def8022": 7,
+    "t_883a41ad751da6": 7,
+    "t_8d1e10f24a0da4": 1,
+    "t_92ed2633f752df": 6,
+    "t_93c34f11e52a86": 7,
+    "t_980db59555edf8": 6,
+    "t_9a4d6873293084": 1,
+    "t_a39634e7822123": 7,
+    "t_a3cde6195216fb": 7,
+    "t_a49507251a7a37": 6,
+    "t_a6da79c1c8ff21": 6,
+    "t_a8bc58cbcde273": 6,
+    "t_abf0d99b35fef8": 1,
+    "t_af18d5f6cb2b27": 6,
+    "t_b0c8f336e395e0": 11,
+    "t_b25fc0fc253339": 1,
+    "t_b416ad9bef4e95": 1,
+    "t_b57d69123dc6a7": 4,
+    "t_b7007fec1cd789": 1,
+    "t_b85e2dce907a37": 6,
+    "t_b9f273423a0946": 6,
+    "t_bb85805d43043d": 6,
+    "t_bc6d26c996cd38": 1,
+    "t_bc84dee41461e2": 6,
+    "t_c074e39d74670f": 1,
+    "t_c174ca0327db68": 4,
+    "t_c6e3904097b38b": 1,
+    "t_c6fcf02dffabb1": 4,
+    "t_c7975325fc19fa": 11,
+    "t_cc0c1a92005727": 7,
+    "t_cfbe0db7cfe82e": 1,
+    "t_d0b14121a9fc85": 4,
+    "t_d210ddb613f8c3": 1,
+    "t_d5319a84ecf960": 8,
+    "t_d61fd8752bc589": 11,
+    "t_d627dc8611aaba": 11,
+    "t_d8a83e204c7c47": 6,
+    "t_dadad9e85eb82c": 4,
+    "t_dbbadc8c043809": 11,
+    "t_dd277ac419f996": 7,
+    "t_dd9135a5e52f0e": 1,
+    "t_df37ef676a476f": 4,
+    "t_e393fb78bd56f8": 6,
+    "t_e425d278e00aa5": 6,
+    "t_e4b5dcaed570d5": 1,
+    "t_e7f33366f96817": 4,
+    "t_e8e23124c1e278": 6,
+    "t_e8ff4fb81673f8": 1,
+    "t_ea09e288f9922c": 6,
+    "t_ee8e788691c421": 6,
+    "t_ef1f0d8c924a29": 1,
+    "t_efa985dbb53227": 4,
+    "t_f00cbbb0a82035": 7,
+    "t_f09ecd675865c9": 11,
+    "t_f1b3e1f80144d5": 6,
+    "t_f1fb9536313e70": 6,
+    "t_f53ca6f687907c": 6,
+    "t_f8a0f69adcc95f": 4
+  }
+}
