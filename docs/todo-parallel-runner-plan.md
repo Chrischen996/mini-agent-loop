@@ -2,6 +2,9 @@
 
 > Status: **Plan only** (no code changes yet). The working tree currently has unrelated
 > changes; this plan is written against the code as of 2026-10-21.
+> Historical note: `SubagentProfile`, `profile`, and `maxTurns` references below describe
+> the pre-refactor baseline. Current subagents use dynamic `task_name` + `message` and
+> run without a turn-count cap.
 >
 > Companion docs: `docs/multi-agent-orchestration-design.md` (DAG dispatch §4.5, file
 > conflicts §4.7, acceptance gates §6, rollback §7), `docs/subagent-next-gen-upgrade.md`.
@@ -37,8 +40,8 @@
   in-process `subagent_batch` + `bg_start`; cross-machine dispatch is out of scope.
 - No changes to `TodoWrite` tool semantics; the model keeps replacing the list,
   the runner just *executes* items.
-- No new model/agent profile system; we reuse `SubagentProfile` and
-  `roleLlmConfigs` (light/standard/flagship mapping) as-is.
+- No new model/agent profile system; use dynamic `task_name` + `message` and
+  `roleLlmConfigs` for model bindings.
 - No new TUI panel framework; we extend `BgTaskLivePanel` rendering and add a
   compact runner status row/section inside the existing panel.
 
@@ -267,8 +270,8 @@ The executor mapping in `execute.ts` takes a `TaskRunnerSpec`:
 
 ```ts
 export type TaskRunnerSpec =
-  | { kind: "subagent"; label: string; task: string; profile?: string; model?: string;
-      maxTurns?: number; sharedContext?: string; dependsOn?: string[];
+  | { kind: "subagent"; label: string; task_name: string; message: string; agent_type?: string; model?: string;
+      sharedContext?: string; dependsOn?: string[];
       worktreePath?: string;       // set when isolated
       tokenBudget?: number }
   | { kind: "bg"; command: string; name: string; cwd?: string;
