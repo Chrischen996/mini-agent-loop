@@ -12,6 +12,7 @@ import { isTodoRevisionNewer, nextTodoRevision, type TodoItem, type TodoViewMode
 import { compactText } from "../text-utils.ts";
 import { MAX_PERSISTED_MESSAGES } from "../session/limits.ts";
 import type { TuiLayoutMode } from "../layout-mode.ts";
+import { formatCompletionPromptForDisplay } from "../subagent-prompts.ts";
 import type {
   ChatMessage,
   ImageAttachment,
@@ -170,7 +171,13 @@ export function chatMessagesFromAgentHistory(history: readonly AgentMessage[]): 
   for (const message of history) {
     if (message.role === "system") continue;
     if (message.role === "user") {
-      messages.push({ kind: "user", text: contentAsString(message.content) });
+      const text = contentAsString(message.content);
+      const displayText = formatCompletionPromptForDisplay(text);
+      messages.push({
+        kind: "user",
+        text,
+        ...(displayText ? { displayText } : {}),
+      });
       continue;
     }
     if (message.role === "assistant") {

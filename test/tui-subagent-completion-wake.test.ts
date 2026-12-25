@@ -96,7 +96,12 @@ describe("TUI background sub-agent completion wake (mounted app)", () => {
     }));
   }
 
-  function backgroundRecord(taskId: string, sessionId: string, status: "running" | "completed") {
+  function backgroundRecord(
+    taskId: string,
+    sessionId: string,
+    status: "running" | "completed",
+    result = "background result marker",
+  ) {
     const now = new Date().toISOString();
     return {
       taskId,
@@ -107,7 +112,7 @@ describe("TUI background sub-agent completion wake (mounted app)", () => {
       runInBackground: true,
       createdAt: now,
       startedAt: now,
-      ...(status === "completed" ? { result: "background result marker" } : {}),
+      ...(status === "completed" ? { result } : {}),
       killed: false,
       blockWaited: false,
       completionConsumed: false,
@@ -119,7 +124,12 @@ describe("TUI background sub-agent completion wake (mounted app)", () => {
     const sessionId = "wake-mount-idle";
     const taskId = "sub_aaaaaaaa-1111-4111-8111-111111111111";
     const registry = new SubagentTaskRegistry(cwd);
-    await registry.start(backgroundRecord(taskId, sessionId, "completed"));
+    await registry.start(backgroundRecord(
+      taskId,
+      sessionId,
+      "completed",
+      "background result marker\n@types/node stays intact",
+    ));
 
     const requests: RequestBody[] = [];
     globalThis.fetch = (async (_input, init) => {
@@ -134,6 +144,16 @@ describe("TUI background sub-agent completion wake (mounted app)", () => {
       }
       assert.match(view.lastFrame() ?? "", /idle-wake-reviewed/);
       assert.ok(hasCompletionPrompt(requests), "the idle session should submit the completion prompt");
+      const completionText = requests
+        .flatMap((request) => userTexts(request))
+        .find((text) => text.includes("Background sub-agent"));
+      assert.ok(completionText?.includes("<system-reminder>"));
+      assert.ok(completionText?.includes(
+        "<task-output>\nbackground result marker\n@types/node stays intact\n</task-output>",
+      ));
+      const frame = view.lastFrame() ?? "";
+      assert.match(frame, /Background sub-agent completed · detached background work/);
+      assert.ok(!frame.includes("<system-reminder>"));
     } finally {
       view.cleanup();
     }

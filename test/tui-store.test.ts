@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { chatMessagesFromAgentHistory, createInitialState, createTuiStore, tuiReducer } from "../src/tui/state.ts";
+import { makeSubagentCompletionPrompt } from "../src/tui/subagent-prompts.ts";
 
 describe("TUI store adapter", () => {
   it("notifies standalone render subscribers without changing reducer semantics", () => {
@@ -73,6 +74,23 @@ describe("TUI store adapter", () => {
       { role: "user", content: "hello" },
     ]);
     assert.deepEqual(messages, [{ kind: "user", text: "hello" }]);
+  });
+
+  it("restores completion prompts with a compact display projection", () => {
+    const prompt = makeSubagentCompletionPrompt(
+      "sub_12345678-1234-1234-1234-123456789abc",
+      "inspect cache",
+      "finished with result",
+      "completed",
+    );
+    const messages = chatMessagesFromAgentHistory([{ role: "user", content: prompt }]);
+
+    assert.equal(messages[0]?.kind, "user");
+    assert.equal(messages[0]?.kind === "user" ? messages[0].text : undefined, prompt);
+    assert.match(
+      messages[0]?.kind === "user" ? messages[0].displayText ?? "" : "",
+      /^Background sub-agent completed · inspect cache · sub_12345678-1234… — finished with result$/,
+    );
   });
 
   it("projects persisted thinking into restored assistant reasoning", () => {

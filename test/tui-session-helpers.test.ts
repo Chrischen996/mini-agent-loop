@@ -6,10 +6,12 @@ import {
   autoWakeEnabled,
   COMPLETION_OUTPUT_LIMIT_BYTES,
   escapePromptMarkup,
+  formatCompletionPromptForDisplay,
   makeBgTaskCompletionPrompt,
   makeSubagentCompletionPrompt,
   subagentWakeId,
 } from "../src/tui/subagent-prompts.ts";
+import { renderCompletionMessage } from "../src/session/completion-mailbox.ts";
 
 describe("formatLlmTimeoutMessage (shared module)", () => {
   it("includes the timeout phase, duration, and partial preview", () => {
@@ -75,6 +77,58 @@ describe("subagent completion prompts", () => {
     assert.equal(subagentWakeId(prompt), id);
     assert.equal(subagentWakeId("Background sub-agent not-an-id did something"), undefined);
     assert.equal(subagentWakeId("plain prompt"), undefined);
+  });
+
+  it("projects a sub-agent completion into one compact TUI line", () => {
+    const prompt = makeSubagentCompletionPrompt(
+      "sub_12345678-1234-1234-1234-123456789abc",
+      "<inspect> cache",
+      "line one\n\u001b[31m@types/node\u001b[0m & <result>\u0007",
+      "completed",
+      { worktreePath: "/tmp/wt", worktreeBranch: "agent-cache" },
+    );
+    const display = formatCompletionPromptForDisplay(prompt);
+
+    assert.ok(display);
+    assert.match(display, /^Background sub-agent completed/);
+    assert.match(display, /<inspect> cache/);
+    assert.match(display, /@types\/node & <result>/);
+    assert.match(display, /worktree agent-cache/);
+    assert.ok(!display.includes("<system-reminder>"));
+    assert.ok(!display.includes("<task-output>"));
+    assert.ok(!display.includes("&lt;"));
+    assert.ok(!display.includes("\n"));
+    assert.ok(!display.includes("\u001b"));
+    assert.ok(!display.includes("\u0007"));
+  });
+
+  it("projects background-task and wrapped completion prompts for display", () => {
+    const background = makeBgTaskCompletionPrompt({
+      taskName: "npm test",
+      taskId: "bg_1234",
+      status: "completed",
+      exit: " (exit 1)",
+      outputLabel: "Output (final 4 kB)",
+      outputText: "ok 42 tests",
+    });
+    assert.equal(
+      formatCompletionPromptForDisplay(background),
+      "Background task completed (exit 1) · npm test · bg_1234 — ok 42 tests",
+    );
+
+    const wrapped = renderCompletionMessage({
+      id: "completion:sub:1",
+      sender: "background task npm test",
+      status: "completed",
+      payload: "done",
+      triggerTurn: true,
+      createdAt: 1,
+    });
+    assert.equal(
+      formatCompletionPromptForDisplay(wrapped),
+      "Background completion completed · background task npm test · completion:sub:1 — done",
+    );
+    assert.equal(formatCompletionPromptForDisplay("ordinary user prompt"), undefined);
   });
 
   it("wraps background task output in the untrusted-data envelope", () => {

@@ -17,6 +17,7 @@ import {
   withSubagentParentRuntime,
   withWorkerRecordAgentPath,
 } from "../src/subagent/runtime-context.ts";
+import { formatCompletionPromptForDisplay } from "../src/tui/subagent-prompts.ts";
 
 function workerOptionsEnv(value: unknown): NodeJS.ProcessEnv {
   return { [SUBAGENT_WORKER_OPTIONS_ENV]: JSON.stringify(value) };
@@ -173,6 +174,23 @@ describe("CLI detached sub-agent worker helpers", () => {
     assert.match(prompt, /\[Output truncated\]/);
     assert.match(prompt, /&lt;unsafe &amp; text&gt;/);
     assert.doesNotMatch(prompt, /<unsafe/);
+  });
+
+  it("projects a detached worker wake into a compact TUI display", () => {
+    const record = {
+      taskId: "sub_12345678-1234-1234-1234-123456789abc",
+      task: "review <input>",
+      result: "finished <output>",
+      status: "completed",
+      partial: false,
+      worktreePath: "/tmp/worktree",
+      worktreeBranch: "agent/review",
+    } as unknown as SubagentTaskRecord;
+
+    assert.equal(
+      formatCompletionPromptForDisplay(subagentWakePrompt(record)),
+      "Background sub-agent completed · review <input> · sub_12345678-1234… — finished <output> · worktree agent/review",
+    );
   });
 
   it("round-trips safe parent runtime fields through detached worker options", () => {

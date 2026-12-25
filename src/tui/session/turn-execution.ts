@@ -44,6 +44,7 @@ import type { PlanCapture } from "../requirement-commands.ts";
 import { imageAttachmentToPart } from "../image-attachments.ts";
 import { getWorkspaceSkillRegistry } from "../../skills/index.ts";
 import { formatLlmTimeoutMessage } from "../turn-messages.ts";
+import { formatCompletionPromptForDisplay } from "../subagent-prompts.ts";
 import type { TurnEventBuffer } from "../stream-buffer.ts";
 import type { ImageAttachment, TuiAction, TuiState } from "../state.ts";
 import { isAskUserToolName } from "../../communication/ask-user.ts";
@@ -189,6 +190,9 @@ export async function runSessionTurn(
     return { ran: false, succeeded: false };
   }
   const prompt = planTurnOverride?.prompt ?? (trimmed || defaultImagePrompt);
+  const completionDisplay = planTurnOverride
+    ? undefined
+    : formatCompletionPromptForDisplay(prompt);
   const parsedThinking = planTurnOverride
     ? { intensity: undefined as undefined }
     : parseThinkingIntensityPrompt(prompt);
@@ -227,17 +231,18 @@ export async function runSessionTurn(
   );
   permissionTurnRef.current = permissionTurn;
   // Collapse multi-line pastes into a summary for display, but keep full text for model context.
-  const displaySource = planTurnOverride?.displayText ?? prompt;
+  const displaySource = planTurnOverride?.displayText ?? completionDisplay ?? prompt;
   const normalizedPrompt = displaySource.replace(/\r\n/g, '\n');
-  const isMultiLine = !planTurnOverride && normalizedPrompt.includes('\n');
+  const isMultiLine = !planTurnOverride && completionDisplay === undefined && normalizedPrompt.includes('\n');
   const lineCount = isMultiLine ? normalizedPrompt.split('\n').length : 1;
   // Count graphemes properly (emoji = 1 char, not 2 UTF-16 units)
   const charCount = [...normalizedPrompt].length;
   const displayText = planTurnOverride
     ? planTurnOverride.displayText
-    : isMultiLine
-      ? `[Collapsed ${lineCount} lines / ${charCount} characters]`
-      : undefined;
+    : completionDisplay
+      ?? (isMultiLine
+        ? `[Collapsed ${lineCount} lines / ${charCount} characters]`
+        : undefined);
   dispatch({
     type: "USER_MESSAGE",
     text: planTurnOverride ? planTurnOverride.displayText : prompt,
@@ -249,7 +254,7 @@ export async function runSessionTurn(
   let runId = streamBuffer.start();
   let specClarificationRetried = false;
   let lastTerminalEvent: LoopEvent["type"] | undefined;
-  let currentUserText = planTurnOverride
+  let currentUserText = planTurnOverride || completionDisplay !== undefined
     ? prompt
     : prompt.replace(/@\S+/g, "").replace(/\s{2,}/g, " ").trim();
   const thinkingMode = planTurnOverride
@@ -358,7 +363,9 @@ export async function runSessionTurn(
   };
 
   try {
-    let currentUserContent = await resolveAtRefsRef(prompt, permissionTurn);
+    let currentUserContent = completionDisplay !== undefined
+      ? prompt
+      : await resolveAtRefsRef(prompt, permissionTurn);
     if (imageParts.length > 0) {
       const contentParts = typeof currentUserContent === "string"
         ? [{ type: "text" as const, text: currentUserContent }]
@@ -417,10 +424,11 @@ export async function runSessionTurn(
         ...steerExpanded,
       ];
       for (const message of completionMessages) {
+        const display = formatCompletionPromptForDisplay(message) ?? message;
         dispatch({
           type: "STEER_MESSAGE",
           text: message,
-          displayText: steeringDisplayText(message),
+          displayText: steeringDisplayText(display),
         });
       }
       steerRaw.forEach((raw, index) => {
