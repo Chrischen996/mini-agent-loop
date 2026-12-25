@@ -1,0 +1,96 @@
+test/orchestration-server.test.ts
+  s_95d9ab2e014a10::t_f2d1c7aafb6466 31,38,165-175,179,204-205
+test/add-custom-model-advanced.test.ts
+  s_95d9ab2e014a10::t_441f84d04b04a1 292-343,346-385,388-429
+  s_95d9ab2e014a10::t_9f2b20a0954e7d 344-345
+  s_95d9ab2e014a10::t_29f18c192b9c3f 386-387
+src/orcarouter-models.ts
+  s_95d9ab2e014a10::t_22ebe65d8a95ba 11,17-21,48-49,53-54,56,63,71
+README.md
+  s_95d9ab2e014a10::t_22ebe65d8a95ba 588,594-596
+  s_95d9ab2e014a10::t_441f84d04b04a1 705-716
+README.zh-CN.md
+  s_95d9ab2e014a10::t_441f84d04b04a1 440
+  s_95d9ab2e014a10::t_22ebe65d8a95ba 373,379-381
+test/custom-provider-discovery.test.ts
+  s_95d9ab2e014a10::t_850d972791a3b8 54-90
+src/tui/features/model-profile/manual-model-check.ts
+  s_95d9ab2e014a10::t_9a29de271dbce1 1-219
+src/bg-tasks/log-utils.ts
+  s_95d9ab2e014a10::t_c217933bac2284 1-74
+src/bg-tasks/manager-utils.ts
+  s_95d9ab2e014a10::t_c217933bac2284 1-109
+src/tui/types.ts
+  s_95d9ab2e014a10::t_07a36ebf1f161b 64-73
+src/tui/features/model-profile/index.ts
+  s_95d9ab2e014a10::t_2103b08dd56f43 18,35,260,330-339,343,431-444,448-494
+src/tui/terminal-overlay-lines.ts
+  s_95d9ab2e014a10::t_497fb97c9e76a2 44,551
+test/add-custom-model.test.ts
+  s_95d9ab2e014a10::t_ca20b93933720f 110,118,132-133,141-256
+  s_95d9ab2e014a10::t_a934f9913625f4 257
+src/bg-tasks/manager.ts
+  s_95d9ab2e014a10::t_d75e70d27bdf52 3,5,10-22,179,370,391,458,512,568,659,670
+src/custom-provider-discovery.ts
+  s_95d9ab2e014a10::t_59054e86bd1e43 9-61,68,105-107,148,165-175,182-188,194-195
+  s_95d9ab2e014a10::t_9a29de271dbce1 84,88,209-212
+test/models.test.ts
+  s_95d9ab2e014a10::t_22ebe65d8a95ba 298,315,318,322-324,326-336,343,345
+src/tui/features/model-profile/add-custom-model.ts
+  s_95d9ab2e014a10::t_cee51b6aca730d 399
+  s_95d9ab2e014a10::t_4b8ff813e22e12 17-20,23,377,381-386,444-449
+  s_95d9ab2e014a10::t_b8fff414ec6299 701-705,707,778-784,795,841,853-860,862-863,867-868,872,876-877,879,881
+  s_95d9ab2e014a10::t_535e91a99f2f21 516-518,556-595,687-689
+  s_95d9ab2e014a10::t_2487f1572b00e7 643-668
+  s_95d9ab2e014a10::t_37c000de95342c 861
+src/tui/hooks/useSessionLayout.ts
+  s_95d9ab2e014a10::t_497fb97c9e76a2 20-24,94
+src/tui/components/Overlays.tsx
+  s_95d9ab2e014a10::t_497fb97c9e76a2 28,300
+test/manual-model-check.test.ts
+  s_95d9ab2e014a10::t_850d972791a3b8 1-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d953dbedb80fa9d2583af4866bcf6d3a24bd04b8",
+  "prompts": {},
+  "sessions": {
+    "s_95d9ab2e014a10": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abc7-015b-7913-a61f-e44d1e39f7cf",
+        "model": "auto/deepseek-v4.1-flash-1214-free"
+      },
+      "human_author": "Jx_Kris <96044784+Chrischen996@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07a36ebf1f161b": 10,
+    "t_0f011b50267975": 9,
+    "t_2103b08dd56f43": 10,
+    "t_22ebe65d8a95ba": 10,
+    "t_2487f1572b00e7": 10,
+    "t_29f18c192b9c3f": 10,
+    "t_37c000de95342c": 10,
+    "t_422a0fc4de5de8": 9,
+    "t_441f84d04b04a1": 10,
+    "t_497fb97c9e76a2": 10,
+    "t_4b8ff813e22e12": 10,
+    "t_535e91a99f2f21": 10,
+    "t_59054e86bd1e43": 10,
+    "t_65be79793acc2e": 2,
+    "t_849b1c77422339": 9,
+    "t_850d972791a3b8": 10,
+    "t_9a29de271dbce1": 10,
+    "t_9f2b20a0954e7d": 10,
+    "t_b8fff414ec6299": 10,
+    "t_c217933bac2284": 2,
+    "t_c8b191fe060e1b": 2,
+    "t_ca20b93933720f": 10,
+    "t_cee51b6aca730d": 10,
+    "t_d75e70d27bdf52": 2,
+    "t_db4d03e30c018a": 2,
+    "t_f2d1c7aafb6466": 10
+  }
+}
